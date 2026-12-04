@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.OffsetDateTime
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,15 +16,33 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** حالة الجهاز كما يقرّرها الخادم. التطبيق يقرؤها فقط ولا يستطيع تغييرها. */
 data class DeviceState(
     val deviceId: String,
+    val publicId: Int = 0,
     val userName: String,
     val isActive: Boolean = true,
     val isPremium: Boolean = false,
+    val premiumUntilMs: Long = 0L,
     val allowedFeatures: List<String> = emptyList(),
     val synced: Boolean = false,
     val lastError: String? = null
 ) {
     fun hasFeature(key: String): Boolean = isPremium || allowedFeatures.contains(key)
+
+    /** الرقم الظاهر للمستخدم (6 أرقام). قبل أول اتصال بالخادم يظهر ------ */
+    fun shownId(): String = if (publicId in 100000..999999) publicId.toString() else "------"
+
+    /** الأيام المتبقية في الاشتراك المؤقت (0 = لا يوجد). */
+    fun daysLeft(now: Long = System.currentTimeMillis()): Int {
+        if (premiumUntilMs <= now) return 0
+        val day = 86_400_000L
+        return ((premiumUntilMs - now + day - 1) / day).toInt()
+    }
 }
+
+enum class NameResult { OK, TAKEN, INVALID, OFFLINE }
+
+enum class RedeemStatus { OK, NOT_FOUND, USED, INVALID, LOCKED, INACTIVE, NO_DEVICE, OFFLINE }
+
+data class RedeemResult(val status: RedeemStatus, val daysAdded: Int = 0, val premiumUntilMs: Long = 0L)
 
 /**
  * الاتصال بـ Supabase عبر دوال RPC فقط (بدون مكتبات إضافية).
@@ -36,6 +55,7 @@ object DeviceRepository {
         Thread(r, "pool-aim-heartbeat").apply { isDaemon = true }
     }
     private val inFlight = AtomicBoolean(false)
+    private val redeemBusy = AtomicBoolean(false)
     private val listeners = LinkedHashSet<(DeviceState) -> Unit>()
     private val holders = HashSet<String>()
     private var appCtx: Context? = null
@@ -45,9 +65,12 @@ object DeviceRepository {
 
     private const val PREFS = "pool_aim_device_state"
 
+    /** نفس قاعدة الخادم: 3 إلى 20 حرفاً، حروف إنجليزية أو عربية أو أرقام أو _ . - ومسافة */
+    private val NAME_RULE = Regex("^[A-Za-z0-9\\u0621-\\u064A\\u0660-\\u0669_ .-]{3,20}$")
+
     private val tick = object : Runnable {
         override fun run() {
-            sync(null)
+            sync()
             main.postDelayed(this, AppConfig.HEARTBEAT_INTERVAL_MS)
         }
     }
@@ -63,16 +86,18 @@ object DeviceRepository {
         }.getOrDefault(emptyList())
         val s = DeviceState(
             deviceId = DeviceIdentity.deviceId(app),
+            publicId = sp.getInt("public_id", 0),
             userName = DeviceIdentity.userName(app),
             isActive = sp.getBoolean("active", true),
             isPremium = sp.getBoolean("premium", false),
+            premiumUntilMs = sp.getLong("premium_until", 0L),
             allowedFeatures = features
         )
         state = s
         return s
     }
 
-    /** المستمع يُستدعى على الخيط الرئيسي. أزِله دائماً في onDestroy لتفادي تسريب الذاكرة. */
+    /** المستمع يُستدعى على الخيط الرئيسي. أزِله دائماً في onStop/onDestroy لتفادي تسريب الذاكرة. */
     fun addListener(l: (DeviceState) -> Unit) {
         listeners.add(l)
         state?.let(l)
@@ -99,28 +124,102 @@ object DeviceRepository {
         if (holders.isEmpty()) main.removeCallbacks(tick)
     }
 
-    /** يحفظ الاسم محلياً ثم في الخادم. onDone يُستدعى على الخيط الرئيسي. */
-    fun updateUserName(ctx: Context, name: String, onDone: (Boolean) -> Unit) {
-        val clean = DeviceIdentity.cleanName(name)
-        DeviceIdentity.setUserName(ctx, clean)
+    fun normalizeName(name: String): String =
+        name.replace(Regex("\\s+"), " ").trim()
+
+    fun isValidName(name: String): Boolean = NAME_RULE.matches(normalizeName(name))
+
+    /**
+     * يطلب حجز الاسم في الخادم. لا يُحفظ الاسم إلا إذا قبله الخادم (غير مكرر).
+     * onDone يُستدعى على الخيط الرئيسي.
+     */
+    fun updateUserName(ctx: Context, name: String, onDone: (NameResult) -> Unit) {
+        val clean = normalizeName(name)
+        if (!isValidName(clean)) {
+            onDone(NameResult.INVALID)
+            return
+        }
         val cur = init(ctx)
-        publish(cur.copy(userName = clean))
         if (!AppConfig.isSupabaseConfigured()) {
-            onDone(false)
+            onDone(NameResult.OFFLINE)
             return
         }
         io.execute {
-            val ok = runCatching {
+            val result = try {
                 val body = JSONObject().put("p_device_id", cur.deviceId).put("p_user_name", clean)
-                rpc("device_set_name", body).trim() == "true"
-            }.getOrDefault(false)
-            main.post { onDone(ok) }
+                when (rpc("device_set_name", body).trim().trim('"')) {
+                    "ok" -> NameResult.OK
+                    "taken" -> NameResult.TAKEN
+                    "invalid" -> NameResult.INVALID
+                    else -> NameResult.OFFLINE
+                }
+            } catch (e: Exception) {
+                NameResult.OFFLINE
+            }
+            if (result == NameResult.OK) DeviceIdentity.setUserName(ctx, clean)
+            main.post {
+                if (result == NameResult.OK) publish((state ?: cur).copy(userName = clean))
+                onDone(result)
+            }
         }
     }
 
-    fun refreshNow() = sync(null)
+    /** تفعيل مفتاح اشتراك (16 خانة). onDone يُستدعى على الخيط الرئيسي. */
+    fun redeemKey(ctx: Context, code: String, onDone: (RedeemResult) -> Unit) {
+        val clean = code.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }
+        if (clean.length != 16) {
+            onDone(RedeemResult(RedeemStatus.INVALID))
+            return
+        }
+        val cur = init(ctx)
+        if (!AppConfig.isSupabaseConfigured()) {
+            onDone(RedeemResult(RedeemStatus.OFFLINE))
+            return
+        }
+        // منع الضغط المتكرر: طلب واحد فقط في نفس الوقت
+        if (!redeemBusy.compareAndSet(false, true)) return
+        io.execute {
+            val result = try {
+                val body = JSONObject().put("p_device_id", cur.deviceId).put("p_code", clean)
+                val arr = JSONArray(rpc("redeem_key", body))
+                if (arr.length() == 0) throw IOException("empty response")
+                val o = arr.getJSONObject(0)
+                val st = when (o.optString("status")) {
+                    "ok" -> RedeemStatus.OK
+                    "not_found" -> RedeemStatus.NOT_FOUND
+                    "used" -> RedeemStatus.USED
+                    "invalid" -> RedeemStatus.INVALID
+                    "locked" -> RedeemStatus.LOCKED
+                    "inactive" -> RedeemStatus.INACTIVE
+                    "no_device" -> RedeemStatus.NO_DEVICE
+                    else -> RedeemStatus.OFFLINE
+                }
+                RedeemResult(st, o.optInt("days_added", 0), parseTime(o.opt("premium_until")))
+            } catch (e: Exception) {
+                RedeemResult(RedeemStatus.OFFLINE)
+            } finally {
+                redeemBusy.set(false)
+            }
+            main.post {
+                onDone(result)
+                // الخادم هو مصدر الحقيقة: نحدّث الحالة منه مباشرة بعد التفعيل
+                if (result.status == RedeemStatus.OK || result.status == RedeemStatus.NO_DEVICE) sync()
+            }
+        }
+    }
 
-    private fun sync(nameOverride: String?) {
+    fun refreshNow() = sync()
+
+    private fun parseTime(v: Any?): Long {
+        if (v == null || v == JSONObject.NULL) return 0L
+        val s = v.toString()
+        if (s.isBlank() || s == "null") return 0L
+        return runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }
+            .recoverCatching { OffsetDateTime.parse(s.replace(" ", "T")).toInstant().toEpochMilli() }
+            .getOrDefault(0L)
+    }
+
+    private fun sync() {
         val ctx = appCtx ?: return
         val cur = state ?: init(ctx)
         if (!AppConfig.isSupabaseConfigured()) return
@@ -131,26 +230,30 @@ object DeviceRepository {
                     .put("p_device_id", cur.deviceId)
                     .put("p_platform", AppConfig.PLATFORM)
                     .put("p_app_version", "${BuildConfig.UPDATE_TAG}-${BuildConfig.BUILD_NUMBER}")
-                val name = nameOverride ?: DeviceIdentity.userName(ctx)
-                if (name.isNotBlank()) body.put("p_user_name", name) else body.put("p_user_name", JSONObject.NULL)
                 val arr = JSONArray(rpc("device_heartbeat", body))
                 if (arr.length() == 0) throw IOException("empty response")
                 val o = arr.getJSONObject(0)
                 val fa = o.optJSONArray("allowed_features") ?: JSONArray()
                 val feats = List(fa.length()) { fa.optString(it) }.filter { it.isNotBlank() }
-                val serverName = o.optString("user_name", "")
-                val next = cur.copy(
-                    userName = if (name.isNotBlank()) name else serverName,
+                val serverName = o.optString("user_name", "").let { if (it == "null") "" else it }
+                val latest = state ?: cur
+                val next = latest.copy(
+                    publicId = o.optInt("public_id", latest.publicId),
+                    userName = serverName,
                     isActive = o.optBoolean("is_active", true),
                     isPremium = o.optBoolean("is_premium", false),
+                    premiumUntilMs = parseTime(o.opt("premium_until")),
                     allowedFeatures = feats,
                     synced = true,
                     lastError = null
                 )
-                if (name.isBlank() && serverName.isNotBlank()) DeviceIdentity.setUserName(ctx, serverName)
+                // الاسم المعتمد هو المحفوظ في الخادم فقط
+                DeviceIdentity.setUserName(ctx, serverName)
                 ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putInt("public_id", next.publicId)
                     .putBoolean("active", next.isActive)
                     .putBoolean("premium", next.isPremium)
+                    .putLong("premium_until", next.premiumUntilMs)
                     .putString("features", JSONArray(feats).toString())
                     .apply()
                 main.post { publish(next) }

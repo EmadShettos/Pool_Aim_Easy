@@ -14,8 +14,8 @@ object AppConfig {
     // ===== وسائل التواصل =====
     // رقم الواتساب بالصيغة الدولية بدون + ولا مسافات
     const val WHATSAPP_NUMBER = "201093532277"
-    // يوزر التليجرام بدون @
-    const val TELEGRAM_USERNAME = "YOUR_TELEGRAM_USERNAME"
+    // يوزر التليجرام بدون @ (الرابط: t.me/Shettos00)
+    const val TELEGRAM_USERNAME = "Shettos00"
     // البريد الإلكتروني
     const val SUPPORT_EMAIL = "YOUR_EMAIL@example.com"
 

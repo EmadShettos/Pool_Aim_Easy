@@ -15,10 +15,15 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.provider.Settings
+import android.text.Editable
 import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
@@ -206,15 +211,23 @@ object ProfileUi {
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
 
-    fun statusLabel(ctx: Context, s: DeviceState): String = when {
-        !s.isActive -> if (ar(ctx)) "موقوف" else "Suspended"
-        s.isPremium -> "Active - VIP/Premium"
-        else -> "Active - Free"
+    fun statusLabel(ctx: Context, s: DeviceState): String {
+        val days = s.daysLeft()
+        return when {
+            !s.isActive -> if (ar(ctx)) "موقوف" else "Suspended"
+            s.isPremium && days > 0 -> if (ar(ctx)) "Active - VIP • متبقٍ $days يوم" else "Active - VIP • $days days left"
+            s.isPremium -> "Active - VIP/Premium"
+            else -> "Active - Free"
+        }
     }
 
-    fun copyId(ctx: Context, id: String) {
+    fun copyId(ctx: Context, s: DeviceState) {
+        if (s.publicId !in 100000..999999) {
+            Toast.makeText(ctx, if (ar(ctx)) "الـ ID يظهر بعد أول اتصال بالإنترنت" else "Your ID appears after the first online sync", Toast.LENGTH_SHORT).show()
+            return
+        }
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("Device ID", id))
+        cm.setPrimaryClip(ClipData.newPlainText("ID", s.shownId()))
         Toast.makeText(ctx, if (ar(ctx)) "تم نسخ الـ ID" else "ID copied", Toast.LENGTH_SHORT).show()
     }
 
@@ -235,7 +248,7 @@ object ProfileUi {
         d.setContentView(box)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            val w = (act.resources.displayMetrics.widthPixels * if (bottom) 1f else 0.9f).toInt()
+            val w = (act.resources.displayMetrics.widthPixels * if (bottom) 1f else 0.92f).toInt()
             setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(if (bottom) Gravity.BOTTOM else Gravity.CENTER)
         }
@@ -250,6 +263,23 @@ object ProfileUi {
             background = round(bg, dp(ctx, 12).toFloat())
             setOnClickListener { onClick() }
         }
+
+    /** زر Entry Key: بنفسجي وعليه مفتاح ذهبي. */
+    fun entryKeyButton(act: Activity, compact: Boolean, onClick: () -> Unit): LinearLayout {
+        val b = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            val v = if (compact) 9 else 12
+            setPadding(dp(act, 12), dp(act, v), dp(act, 14), dp(act, v))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(HomeTheme.PURPLE, HomeTheme.PURPLE_DARK)).apply { cornerRadius = dp(act, 12).toFloat() }
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        b.addView(IconView(act, "key", HomeTheme.GOLD), LinearLayout.LayoutParams(dp(act, 22), dp(act, 22)))
+        b.addView(text(act, "Entry Key", if (compact) 13f else 15f, Color.WHITE, true).apply { setPadding(dp(act, 6), 0, 0, 0) })
+        return b
+    }
 
     fun showProfile(act: Activity) {
         if (act.isFinishing) return
@@ -275,28 +305,50 @@ object ProfileUi {
 
         box.addView(text(act, if (isAr) "اسم المستخدم" else "User name", 13f, HomeTheme.MUTED),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 18) })
+        val nameRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val nameEdit = EditText(act).apply {
             setText(s.userName); setSingleLine(true); textSize = 15f
             setTextColor(HomeTheme.TEXT); setHintTextColor(HomeTheme.MUTED)
             hint = if (isAr) "اكتب اسمك" else "Enter your name"
-            filters = arrayOf(InputFilter.LengthFilter(40))
+            filters = arrayOf(InputFilter.LengthFilter(20))
             setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 10))
             background = round(HomeTheme.TILE, dp(act, 10).toFloat(), dp(act, 1), HomeTheme.STROKE)
         }
-        box.addView(nameEdit, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 6) })
+        nameRow.addView(nameEdit, LinearLayout.LayoutParams(0, wrap, 1f))
+        nameRow.addView(entryKeyButton(act, true) { showKeyEntry(act) },
+            LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(act, 8) })
+        box.addView(nameRow, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 6) })
 
-        box.addView(text(act, "Device ID", 13f, HomeTheme.MUTED),
-            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 14) })
+        val nameError = text(act, "", 12f, HomeTheme.RED, true).apply { visibility = View.GONE }
+        box.addView(nameError, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 6) })
+        fun showNameError(msg: String?, color: Int = HomeTheme.RED) {
+            if (msg == null) {
+                nameError.visibility = View.GONE
+                nameEdit.background = round(HomeTheme.TILE, dp(act, 10).toFloat(), dp(act, 1), HomeTheme.STROKE)
+            } else {
+                nameError.text = msg; nameError.setTextColor(color); nameError.visibility = View.VISIBLE
+                nameEdit.background = round(HomeTheme.TILE, dp(act, 10).toFloat(), dp(act, 1), color)
+            }
+        }
+        nameEdit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) { showNameError(null) }
+        })
+
+        box.addView(text(act, "ID", 13f, HomeTheme.MUTED),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 10) })
         val idRow = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 10))
             background = round(HomeTheme.TILE, dp(act, 10).toFloat(), dp(act, 1), HomeTheme.STROKE)
             isClickable = true
-            setOnClickListener { copyId(act, s.deviceId) }
+            setOnClickListener { copyId(act, DeviceRepository.state ?: s) }
         }
-        idRow.addView(text(act, s.deviceId, 17f, HomeTheme.GOLD, true).apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) },
-            LinearLayout.LayoutParams(0, wrap, 1f))
+        idRow.addView(text(act, s.shownId(), 20f, HomeTheme.GOLD, true).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.12f
+        }, LinearLayout.LayoutParams(0, wrap, 1f))
         idRow.addView(IconView(act, "copy", HomeTheme.TEXT), LinearLayout.LayoutParams(dp(act, 24), dp(act, 24)))
         box.addView(idRow, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 6) })
 
@@ -306,17 +358,35 @@ object ProfileUi {
         }
 
         val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(actionButton(act, if (isAr) "حفظ" else "Save", HomeTheme.PURPLE, Color.WHITE) {
-            DeviceRepository.updateUserName(act, nameEdit.text.toString()) { ok ->
-                if (!act.isFinishing && !act.isDestroyed) {
-                    Toast.makeText(act,
-                        if (ok) (if (isAr) "تم حفظ الاسم" else "Name saved")
-                        else (if (isAr) "حُفظ الاسم على الجهاز، وسيُرفع للخادم عند الاتصال" else "Saved on device; it will sync when online"),
-                        Toast.LENGTH_SHORT).show()
+        var saving = false
+        val saveBtn = actionButton(act, if (isAr) "حفظ" else "Save", HomeTheme.PURPLE, Color.WHITE) {}
+        saveBtn.setOnClickListener {
+            if (saving) return@setOnClickListener
+            val wanted = DeviceRepository.normalizeName(nameEdit.text.toString())
+            if (wanted == s.userName && wanted.isNotEmpty()) { runCatching { d.dismiss() }; return@setOnClickListener }
+            if (!DeviceRepository.isValidName(wanted)) {
+                showNameError(if (isAr) "الاسم من 3 إلى 20 حرفاً (حروف وأرقام و _ . - فقط)" else "Name must be 3-20 characters (letters, digits, _ . - only)")
+                return@setOnClickListener
+            }
+            saving = true
+            saveBtn.alpha = 0.6f
+            showNameError(if (isAr) "جارٍ التحقق من الاسم..." else "Checking name...", HomeTheme.MUTED)
+            DeviceRepository.updateUserName(act, wanted) { res ->
+                saving = false
+                saveBtn.alpha = 1f
+                if (act.isFinishing || act.isDestroyed || !d.isShowing) return@updateUserName
+                when (res) {
+                    NameResult.OK -> {
+                        Toast.makeText(act, if (isAr) "تم حفظ الاسم" else "Name saved", Toast.LENGTH_SHORT).show()
+                        runCatching { d.dismiss() }
+                    }
+                    NameResult.TAKEN -> showNameError(if (isAr) "هذا الاسم مستخدم بالفعل، اختر اسماً آخر" else "This name is already taken, choose another one")
+                    NameResult.INVALID -> showNameError(if (isAr) "الاسم من 3 إلى 20 حرفاً (حروف وأرقام و _ . - فقط)" else "Name must be 3-20 characters (letters, digits, _ . - only)")
+                    NameResult.OFFLINE -> showNameError(if (isAr) "لا يوجد اتصال بالخادم، حاول مرة أخرى" else "No connection to the server, try again")
                 }
             }
-            runCatching { d.dismiss() }
-        }, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        row.addView(saveBtn, LinearLayout.LayoutParams(0, wrap, 1f))
         row.addView(View(act), LinearLayout.LayoutParams(dp(act, 10), 1))
         row.addView(actionButton(act, if (isAr) "إغلاق" else "Close", HomeTheme.TILE, HomeTheme.TEXT) { runCatching { d.dismiss() } },
             LinearLayout.LayoutParams(0, wrap, 1f))
@@ -324,12 +394,238 @@ object ProfileUi {
         d.show()
     }
 
+    /** نافذة «أدخل الكود»: 16 مربعاً (صفّان × 8) ثم زرّا Close و Activate. */
+    fun showKeyEntry(act: Activity) {
+        if (act.isFinishing || act.isDestroyed) return
+        val isAr = ar(act)
+        val (d, box) = baseDialog(act, false)
+        box.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        box.background = round(0xFF141418.toInt(), dp(act, 22).toFloat(), dp(act, 1), HomeTheme.STROKE)
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        val match = LinearLayout.LayoutParams.MATCH_PARENT
+
+        box.addView(text(act, if (isAr) "أدخل الكود" else "Enter your code", 18f, HomeTheme.TEXT, true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(match, wrap))
+        box.addView(text(act, if (isAr) "اكتب مفتاح الاشتراك المكوّن من 16 خانة" else "Type your 16-character subscription key", 12f, HomeTheme.MUTED).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 4) })
+
+        val holder = FrameLayout(act)
+        val grid = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        val cells = ArrayList<TextView>(16)
+        for (r in 0 until 2) {
+            val line = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 8) {
+                val cell = text(act, "", 17f, HomeTheme.TEXT, true).apply {
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                }
+                cells.add(cell)
+                line.addView(cell, LinearLayout.LayoutParams(0, dp(act, 42), 1f).apply { if (k > 0) marginStart = dp(act, 5) })
+            }
+            grid.addView(line, LinearLayout.LayoutParams(match, wrap).apply { if (r > 0) topMargin = dp(act, 8) })
+        }
+        holder.addView(grid, FrameLayout.LayoutParams(match, wrap))
+
+        // حقل إدخال واحد شفاف فوق المربعات: يستقبل الكتابة واللصق ويوزّعها على المربعات
+        val input = EditText(act).apply {
+            setTextColor(Color.TRANSPARENT); setHintTextColor(Color.TRANSPARENT)
+            background = null; isCursorVisible = false; isLongClickable = true
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            filters = arrayOf(InputFilter { src, start, end, _, _, _ ->
+                val sb = StringBuilder()
+                for (i in start until end) {
+                    val ch = src[i].uppercaseChar()
+                    if (ch in 'A'..'Z' || ch in '0'..'9') sb.append(ch)
+                }
+                if (sb.length == end - start && src.subSequence(start, end).toString() == sb.toString()) null else sb.toString()
+            }, InputFilter.LengthFilter(16))
+        }
+        holder.addView(input, FrameLayout.LayoutParams(match, ViewGroup.LayoutParams.MATCH_PARENT))
+        box.addView(holder, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
+
+        val msg = text(act, "", 13f, HomeTheme.MUTED, true).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        box.addView(msg, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 12) })
+        fun say(t: String?, color: Int) {
+            if (t == null) { msg.visibility = View.GONE; return }
+            msg.text = t; msg.setTextColor(color); msg.visibility = View.VISIBLE
+        }
+
+        var errorState = false
+        fun render() {
+            val v = input.text?.toString() ?: ""
+            for (i in 0 until 16) {
+                val c = cells[i]
+                c.text = if (i < v.length) v[i].toString() else ""
+                val active = i == v.length.coerceAtMost(15) && input.hasFocus()
+                val border = when {
+                    errorState -> HomeTheme.RED
+                    active -> HomeTheme.PURPLE
+                    i < v.length -> 0xFF4B4B57.toInt()
+                    else -> HomeTheme.STROKE
+                }
+                c.background = round(HomeTheme.TILE, dp(act, 8).toFloat(), dp(act, if (active) 2 else 1), border)
+            }
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) {
+                if (errorState) { errorState = false; say(null, HomeTheme.MUTED) }
+                render()
+                input.setSelection(input.text?.length ?: 0)
+            }
+        })
+        input.setOnFocusChangeListener { _, _ -> render() }
+        render()
+
+        val paste = text(act, if (isAr) "لصق" else "Paste", 13f, HomeTheme.BLUE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(act, 10), dp(act, 6), dp(act, 10), dp(act, 6))
+            setOnClickListener {
+                val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() }.getOrNull().orEmpty()
+                val clean = clip.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }.take(16)
+                if (clean.isEmpty()) say(if (isAr) "لا يوجد كود في الحافظة" else "No code in the clipboard", HomeTheme.MUTED)
+                else input.setText(clean)
+            }
+        }
+        box.addView(paste, LinearLayout.LayoutParams(wrap, wrap).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(act, 6) })
+
+        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        var busy = false
+        val close = actionButton(act, if (isAr) "إغلاق" else "Close", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } }
+        val activate = actionButton(act, if (isAr) "تفعيل" else "Activate", HomeTheme.PURPLE, Color.WHITE) {}
+        activate.setOnClickListener {
+            if (busy) return@setOnClickListener
+            val code = input.text?.toString() ?: ""
+            if (code.length != 16) {
+                errorState = true; render()
+                say(if (isAr) "الكود يجب أن يكون 16 خانة" else "The code must be 16 characters", HomeTheme.RED)
+                return@setOnClickListener
+            }
+            busy = true
+            activate.alpha = 0.6f
+            say(if (isAr) "جارٍ التفعيل..." else "Activating...", HomeTheme.MUTED)
+            DeviceRepository.redeemKey(act, code) { res ->
+                busy = false
+                activate.alpha = 1f
+                if (act.isFinishing || act.isDestroyed || !d.isShowing) {
+                    if (res.status == RedeemStatus.OK && !act.isFinishing && !act.isDestroyed)
+                        Toast.makeText(act, if (isAr) "تم التفعيل: أضيف ${res.daysAdded} يوم" else "Activated: ${res.daysAdded} days added", Toast.LENGTH_LONG).show()
+                    return@redeemKey
+                }
+                when (res.status) {
+                    RedeemStatus.OK -> {
+                        say(if (isAr) "تم التفعيل بنجاح ✓ أضيف ${res.daysAdded} يوم إلى اشتراكك" else "Activated ✓ ${res.daysAdded} days added to your subscription", HomeTheme.GREEN)
+                        input.isEnabled = false
+                        activate.isEnabled = false; activate.alpha = 0.4f
+                        Toast.makeText(act, if (isAr) "تم التفعيل: أضيف ${res.daysAdded} يوم" else "Activated: ${res.daysAdded} days added", Toast.LENGTH_LONG).show()
+                    }
+                    else -> {
+                        errorState = true; render()
+                        say(when (res.status) {
+                            RedeemStatus.USED -> if (isAr) "هذا المفتاح مستخدم من قبل ولا يمكن إدخاله مرة أخرى" else "This key has already been used"
+                            RedeemStatus.NOT_FOUND, RedeemStatus.INVALID -> if (isAr) "المفتاح غير صحيح" else "Invalid key"
+                            RedeemStatus.LOCKED -> if (isAr) "محاولات خاطئة كثيرة، حاول بعد 10 دقائق" else "Too many wrong attempts, try again in 10 minutes"
+                            RedeemStatus.INACTIVE -> if (isAr) "هذا الجهاز موقوف. تواصل مع المطور" else "This device is suspended. Contact the developer"
+                            RedeemStatus.NO_DEVICE -> if (isAr) "لم يُسجَّل جهازك بعد، انتظر ثوانٍ ثم حاول" else "Your device is not registered yet, wait a few seconds and retry"
+                            else -> if (isAr) "لا يوجد اتصال بالخادم، حاول مرة أخرى" else "No connection to the server, try again"
+                        }, HomeTheme.RED)
+                    }
+                }
+            }
+        }
+        row.addView(close, LinearLayout.LayoutParams(0, wrap, 1f))
+        row.addView(View(act), LinearLayout.LayoutParams(dp(act, 12), 1))
+        row.addView(activate, LinearLayout.LayoutParams(0, wrap, 1f))
+        box.addView(row, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 14) })
+
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show()
+        input.requestFocus()
+    }
+
+    /** نافذة الأذونات: إذن الظهور فوق التطبيقات + إذن تثبيت التطبيقات (اختياري). */
+    fun showPermissions(act: Activity) {
+        if (act.isFinishing || act.isDestroyed) return
+        val isAr = ar(act)
+        val (d, box) = baseDialog(act, false)
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        val match = LinearLayout.LayoutParams.MATCH_PARENT
+
+        box.addView(text(act, if (isAr) "الأذونات" else "Permissions", 18f, HomeTheme.TEXT, true), LinearLayout.LayoutParams(match, wrap))
+        box.addView(text(act, if (isAr) "يمكنك مراجعة أذونات التطبيق وتفعيلها من هنا." else "Review and enable the app permissions here.", 12f, HomeTheme.MUTED),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 4) })
+
+        val refreshers = ArrayList<() -> Unit>()
+        fun permRow(icon: String, title: String, sub: String, granted: () -> Boolean, open: () -> Unit) {
+            val r = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(act, 12), dp(act, 12), dp(act, 12), dp(act, 12))
+                background = round(HomeTheme.TILE, dp(act, 14).toFloat(), dp(act, 1), HomeTheme.STROKE)
+            }
+            r.addView(IconView(act, icon, HomeTheme.TEXT), LinearLayout.LayoutParams(dp(act, 30), dp(act, 30)))
+            val t = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(act, 12), 0, dp(act, 12), 0) }
+            t.addView(text(act, title, 14f, HomeTheme.TEXT, true))
+            t.addView(text(act, sub, 11f, HomeTheme.MUTED))
+            val status = text(act, "", 11f, HomeTheme.GREEN, true)
+            t.addView(status, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(act, 3) })
+            r.addView(t, LinearLayout.LayoutParams(0, wrap, 1f))
+            val btn = text(act, "", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(act, 12), dp(act, 8), dp(act, 12), dp(act, 8))
+                setOnClickListener { open() }
+            }
+            r.addView(btn, LinearLayout.LayoutParams(wrap, wrap))
+            r.setOnClickListener { open() }
+            val refresh = {
+                val ok = runCatching { granted() }.getOrDefault(false)
+                status.text = if (ok) (if (isAr) "مفعّل ✓" else "Enabled ✓") else (if (isAr) "غير مفعّل" else "Not enabled")
+                status.setTextColor(if (ok) HomeTheme.GREEN else HomeTheme.RED)
+                btn.text = if (ok) (if (isAr) "فتح" else "Open") else (if (isAr) "تفعيل" else "Enable")
+                btn.background = round(if (ok) 0xFF3A3A44.toInt() else HomeTheme.PURPLE, dp(act, 10).toFloat())
+            }
+            refreshers.add(refresh)
+            refresh()
+            box.addView(r, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 12) })
+        }
+
+        permRow("shield",
+            if (isAr) "الظهور فوق التطبيقات الأخرى" else "Display over other apps",
+            if (isAr) "مطلوب لتشغيل خطوط التصويب فوق اللعبة" else "Required to show the aim lines over the game",
+            { Settings.canDrawOverlays(act) },
+            { openSettings(act, Settings.ACTION_MANAGE_OVERLAY_PERMISSION) })
+        permRow("book",
+            if (isAr) "تثبيت التطبيقات من مصادر غير معروفة" else "Install unknown apps",
+            if (isAr) "اختياري: يسهّل تثبيت تحديثات التطبيق" else "Optional: makes installing app updates easier",
+            { act.packageManager.canRequestPackageInstalls() },
+            { openSettings(act, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) })
+
+        // عند العودة من شاشة الإعدادات تُحدَّث حالة الإذنين تلقائياً
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) refreshers.forEach { it() } }
+        d.setOnShowListener { d.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(focusListener) }
+        d.setOnDismissListener { runCatching { d.window?.decorView?.viewTreeObserver?.removeOnWindowFocusChangeListener(focusListener) } }
+
+        box.addView(actionButton(act, if (isAr) "إغلاق" else "Close", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
+        d.show()
+    }
+
+    private fun openSettings(act: Activity, action: String) {
+        val ok = tryStart(act, listOf(
+            Intent(action, Uri.parse("package:${act.packageName}")),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}"))
+        ))
+        if (!ok) Toast.makeText(act, if (ar(act)) "تعذر فتح الإعدادات" else "Could not open settings", Toast.LENGTH_LONG).show()
+    }
+
     fun subscribeMessage(ctx: Context, s: DeviceState): String {
         val name = s.userName.ifBlank { if (ar(ctx)) "بدون اسم" else "No name" }
         return if (ar(ctx))
-            "مرحباً، أرغب في تفعيل الاشتراك لتطبيق ${AppConfig.APP_NAME}.\nاسمي: $name\nمعرف جهازي هو: ${s.deviceId}"
+            "مرحباً، أرغب في تفعيل الاشتراك لتطبيق ${AppConfig.APP_NAME}.\nاسمي: $name\nالـ ID الخاص بي: ${s.shownId()}"
         else
-            "Hello, I would like to activate the subscription for ${AppConfig.APP_NAME}.\nMy name: $name\nMy device ID is: ${s.deviceId}"
+            "Hello, I would like to activate the subscription for ${AppConfig.APP_NAME}.\nMy name: $name\nMy ID: ${s.shownId()}"
     }
 
     private fun tryStart(act: Activity, intents: List<Intent>): Boolean {
@@ -402,14 +698,16 @@ object ProfileUi {
             else "Choose a contact method. A ready message with your name and device ID will be prepared.", 13f, HomeTheme.MUTED),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 6) })
 
-        val idRow = text(act, "ID: ${s.deviceId}", 15f, HomeTheme.GOLD, true).apply {
+        val idRow = text(act, "ID: ${s.shownId()}", 17f, HomeTheme.GOLD, true).apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER; layoutDirection = View.LAYOUT_DIRECTION_LTR
             setPadding(dp(act, 10), dp(act, 10), dp(act, 10), dp(act, 10))
             background = round(HomeTheme.TILE, dp(act, 10).toFloat())
-            setOnClickListener { copyId(act, s.deviceId) }
+            setOnClickListener { copyId(act, DeviceRepository.state ?: s) }
         }
         box.addView(idRow, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 12) })
+        box.addView(entryKeyButton(act, false) { runCatching { d.dismiss() }; showKeyEntry(act) },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 10) })
 
         val msg = subscribeMessage(act, s)
         fun option(icon: String, label: String, sub: String, go: () -> Unit) {

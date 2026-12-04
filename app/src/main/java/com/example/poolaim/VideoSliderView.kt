@@ -504,7 +504,7 @@ class VideoSliderView(ctx: Context) : FrameLayout(ctx) {
     }
 
     companion object {
-        private const val ASPECT = 536f / 1280f
+        private const val ASPECT = 644f / 1280f
         private const val IMAGE_MS = 4500L
         private val VIDEO_EXT = setOf("mp4", "m4v", "3gp", "webm", "mkv")
         private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")

@@ -410,7 +410,10 @@ class MainActivity : Activity() {
                         startUpdateFlow()
                     }
                 }
-            } catch (e: Exception) {}
+            } catch (e: Exception) {
+            } finally {
+                runOnUiThread { onUpdateCheckFinished() }
+            }
         }
     }
 
@@ -659,7 +662,7 @@ class MainActivity : Activity() {
     private val deviceListener: (DeviceState) -> Unit = { s -> applyDeviceState(s) }
 
     private fun applyDeviceState(s: DeviceState) {
-        idChip?.text = s.deviceId
+        idChip?.text = s.shownId()
         subscribeBtn?.text = if (s.isPremium) {
             if (ar()) "VIP مفعّل" else "VIP Active"
         } else {
@@ -698,7 +701,7 @@ class MainActivity : Activity() {
         }
         chip.addView(IconView(this, "user", HomeTheme.TEXT), LinearLayout.LayoutParams(dp(20), dp(20)))
         val idText = TextView(this).apply {
-            text = s.deviceId; textSize = 13f; setTextColor(HomeTheme.TEXT)
+            text = s.shownId(); textSize = 15f; setTextColor(HomeTheme.GOLD); letterSpacing = 0.08f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding(dp(8), 0, 0, 0)
         }
@@ -874,11 +877,82 @@ class MainActivity : Activity() {
         build(0)
     }
 
+    // ===== شاشة البداية: اسم التطبيق في المنتصف ودائرة تدور أثناء فحص التحديث =====
+    private var splashActive = false
+    private var splashStartedAt = 0L
+    private var updateCheckDone = false
+    private val SPLASH_MIN_MS = 1200L
+    private val SPLASH_MAX_MS = 6000L
+    private val splashTimeout = Runnable { endSplash() }
+
+    private fun showSplash() {
+        splashActive = true
+        splashStartedAt = System.currentTimeMillis()
+        updateCheckDone = false
+        val root = FrameLayout(this).apply { setBackgroundColor(HomeTheme.BG) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        col.addView(TextView(this).apply {
+            text = AppConfig.APP_NAME; textSize = 28f; setTextColor(HomeTheme.TEXT)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        col.addView(SpinnerView(this), LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+            topMargin = dp(18); gravity = Gravity.CENTER_HORIZONTAL
+        })
+        root.addView(col, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        setContentView(root)
+        ui.postDelayed(splashTimeout, SPLASH_MAX_MS)
+    }
+
+    private fun onUpdateCheckFinished() {
+        updateCheckDone = true
+        if (!splashActive) return
+        val left = SPLASH_MIN_MS - (System.currentTimeMillis() - splashStartedAt)
+        ui.removeCallbacks(splashTimeout)
+        if (left > 0) ui.postDelayed(splashTimeout, left) else endSplash()
+    }
+
+    private fun endSplash() {
+        if (!splashActive || isFinishing || isDestroyed) return
+        splashActive = false
+        ui.removeCallbacks(splashTimeout)
+        build(0)
+    }
+
+    /** عند وجود تحديث: شاشة التحديث فقط قبل الدخول إلى الواجهة. */
+    private fun buildUpdateOnly(isAr: Boolean) {
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(HomeTheme.BG)
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        screen.addView(TextView(this).apply {
+            text = AppConfig.APP_NAME; textSize = 28f; setTextColor(HomeTheme.TEXT)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        screen.addView(updateBox(isAr), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(24)
+        })
+        setContentView(screen)
+    }
+
     private fun build(restoreY: Int) {
         val isAr = isArSafe()
+        if (splashActive) return
         videoSlider?.release()
         videoSlider = null
         statusView = null
+        if (isUpdateRequired) {
+            scroll = null
+            idChip = null
+            subscribeBtn = null
+            buildUpdateOnly(isAr)
+            return
+        }
 
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -903,13 +977,14 @@ class MainActivity : Activity() {
             "settings" -> {
                 content.addView(sectionHeader(if (isAr) "الإعدادات" else "Settings", null), lp(0))
                 content.addView(settingsRow("user", if (isAr) "الملف الشخصي" else "Profile",
-                    DeviceRepository.init(this).deviceId) { ProfileUi.showProfile(this) }, lp())
+                    "ID: " + DeviceRepository.init(this).shownId()) { ProfileUi.showProfile(this) }, lp())
                 content.addView(settingsRow("lang", if (isAr) "اللغة" else "Language",
                     if (isAr) "العربية ← اضغط للتبديل إلى English" else "English → tap to switch to العربية") {
                     switchLang(!isAr)
                 }, lp())
-                content.addView(settingsRow("shield", T("grant"), null) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                content.addView(settingsRow("shield", if (isAr) "الأذونات" else "Permissions",
+                    if (isAr) "الظهور فوق التطبيقات • تثبيت التطبيقات" else "Display over apps • Install unknown apps") {
+                    ProfileUi.showPermissions(this)
                 }, lp())
                 content.addView(settingsRow("privacy", if (isAr) "سياسة الخصوصية" else "Privacy Policy", null) { openPrivacyPolicy() }, lp())
                 content.addView(settingsRow("whatsapp", T("dev"), T("whatsapp")) { ProfileUi.openWhatsApp(this, null) }, lp())
@@ -924,13 +999,9 @@ class MainActivity : Activity() {
                 content.addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 if (isUpdateRequired) content.addView(updateBox(isAr), lp())
                 val tools = listOf(
-                    tile(if (isUpdateRequired) "lock" else "play", T("start"), isUpdateRequired) { onStartPressed() },
+                    tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
                     tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
                     tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
-                    tile("shield", T("grant"), false) {
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                    },
-                    tile("gear", if (isAr) "الإعدادات" else "Settings", false) { selectTab("settings") },
                     tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
                 )
                 content.addView(sectionHeader(if (isAr) "أدوات التطبيق" else "App tools", tools.size), lp())
@@ -973,7 +1044,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        build(0)
+        showSplash()
     }
 
     override fun onResume() {
@@ -1015,6 +1086,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacks(manualPoll)
+        ui.removeCallbacks(splashTimeout)
         videoSlider?.release()
     }
 }
