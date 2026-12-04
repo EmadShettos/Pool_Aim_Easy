@@ -370,8 +370,22 @@ class OverlayService : Service() {
         if (key == Lang.KEY && ::controls.isInitialized && ::view.isInitialized) {
             rebuildControls()
             view.invalidate()
+        } else if (key == CapturePrivacy.KEY) {
+            // التغيير قد يأتي من القائمة العائمة أو من إعدادات الواجهة الرئيسية: نطبّقه فوراً ونحدّث الخانة
+            val on = CapturePrivacy.isEnabled(this)
+            applyCaptureToWindows(on)
+            captureCb?.let { cb ->
+                if (cb.isChecked != on) {
+                    captureSyncing = true
+                    cb.isChecked = on
+                    captureSyncing = false
+                }
+            }
         }
     }
+
+    private var captureCb: CheckBox? = null
+    private var captureSyncing = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -489,8 +503,7 @@ class OverlayService : Service() {
     }
 
     /** يطبّق الحماية فوراً على كل النوافذ العائمة المفتوحة دون إعادة تشغيل الخدمة */
-    private fun setCaptureProtection(on: Boolean) {
-        CapturePrivacy.setEnabled(this, on)
+    private fun applyCaptureToWindows(on: Boolean) {
         if (::view.isInitialized && ::overlayParams.isInitialized && CapturePrivacy.apply(overlayParams, on))
             runCatching { wm.updateViewLayout(view, overlayParams) }
         if (::controls.isInitialized && ::controlsParams.isInitialized && CapturePrivacy.apply(controlsParams, on))
@@ -498,7 +511,6 @@ class OverlayService : Service() {
         for (h in handles) {
             if (CapturePrivacy.apply(h.lp, on) && h.attached) runCatching { wm.updateViewLayout(h.v, h.lp) }
         }
-        Toast.makeText(this, T(if (on) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
     }
 
     private fun syncHandles() {
@@ -1042,9 +1054,14 @@ class OverlayService : Service() {
         list.addView(glow, panelLp())
         list.addView(btn(T("m_theme")) { view.nextTheme() })
         list.addView(btn(T("m_hud")) { view.toggle("hud") })
-        list.addView(checkRow(T("m_capture"), CapturePrivacy.isEnabled(this), true) { on ->
-            setCaptureProtection(on)
-        }.apply { setPadding((8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt()) })
+        val captureRow = checkRow(T("m_capture"), CapturePrivacy.isEnabled(this), true) { on ->
+            if (!captureSyncing) {
+                CapturePrivacy.setEnabled(this, on)
+                Toast.makeText(this, T(if (on) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
+            }
+        }.apply { setPadding((8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt()) }
+        captureCb = captureRow.getChildAt(1) as? CheckBox
+        list.addView(captureRow)
         list.addView(btn(T("m_reset")) {
             view.resetToDefaults()
             rebuildControls()

@@ -983,6 +983,15 @@ class MainActivity : Activity() {
                     if (isAr) "العربية ← اضغط للتبديل إلى English" else "English → tap to switch to العربية") {
                     switchLang(!isAr)
                 }, lp())
+                val captureOn = CapturePrivacy.isEnabled(this)
+                content.addView(settingsRow("lock", if (isAr) "إخفاء من التصوير والتسجيل" else "Hide from screenshots & recording",
+                    if (captureOn) (if (isAr) "مفعّل • اضغط للإيقاف" else "On • tap to turn off")
+                    else (if (isAr) "متوقف • اضغط للتفعيل" else "Off • tap to turn on")) {
+                    val next = !CapturePrivacy.isEnabled(this)
+                    CapturePrivacy.setEnabled(this, next)
+                    Toast.makeText(this, T(if (next) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
+                    build(scroll?.scrollY ?: 0)
+                }, lp())
                 content.addView(settingsRow("shield", if (isAr) "الأذونات" else "Permissions",
                     if (isAr) "الظهور فوق التطبيقات • تثبيت التطبيقات" else "Display over apps • Install unknown apps") {
                     ProfileUi.showPermissions(this)
