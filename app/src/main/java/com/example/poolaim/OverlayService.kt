@@ -439,6 +439,7 @@ class OverlayService : Service() {
     private fun startOverlay() {
         if (overlayStarted) return
         overlayStarted = true
+        DeviceRepository.acquire(this, "overlay")
         view = OverlayView(this)
         overlayParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -1005,6 +1006,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        DeviceRepository.release("overlay")
         gate?.cancel()
         gate = null
         runCatching { prefs().unregisterOnSharedPreferenceChangeListener(langListener) }
