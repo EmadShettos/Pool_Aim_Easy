@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>لوحة تحكم Pool Aim</title>
+
+<script>
+/* =====================================================================
+   الإعدادات — ضع بيانات مشروعك في Supabase هنا
+   Supabase > Project Settings > API
+   - SUPABASE_URL      : Project URL
+   - SUPABASE_ANON_KEY : anon / publishable key  (لا تضع مفتاح service_role هنا أبداً)
+   ===================================================================== */
+window.POOLAIM_CONFIG = Object.freeze({
+  SUPABASE_URL: "https://wnyzgcoakeoekgqcrubp.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_RudAFTL3yw6vkTmjPzwlSg_PnKx0AwZ",
+  ONLINE_REFRESH_MS: 15000,   // تحديث عدد المتصلين
+  STATS_REFRESH_MS: 60000,    // تحديث باقي البطاقات وجدول الأجهزة
+  DEVICES_PAGE_SIZE: 50,
+  KEYS_LIMIT: 500
+});
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+
+<style>
+/* VOICE: هادئ ودقيق، أداة عمل لمدير واحد
+   IDEA: طاولة البلياردو — جوخ أخضر داكن، إطار خشبي، كرة 8 سوداء، طباشير أزرق
+   PICTURE: بطاقات الأرقام الحية + مفتاح «احترافي للجميع» كقطعة رئيسية
+   COLOUR and TYPE: جوخ أخضر مسيطر، ذهبي للاشتراك، أحمر للحظر؛ IBM Plex Sans Arabic
+   LAYOUT: شريط علوي، صف بطاقات، عمودان للتحكم والمفاتيح، ثم جدولا الأجهزة والمفاتيح */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f3f1ea,#0b1310);--card:light-dark(#ffffff,#121d18);--card2:light-dark(#f7f5ef,#17241e);
+  --ink:light-dark(#13201b,#e7efe9);--mute:light-dark(#5a6a62,#94a79d);--line:light-dark(#e1dccf,#22332b);
+  --felt:light-dark(#0f6b47,#23a06d);--felt2:light-dark(#0a4f34,#0f5a3d);--gold:light-dark(#9a6200,#e9b64b);
+  --red:light-dark(#b8321f,#ff7262);--blue:light-dark(#1b5bc9,#78a8ff);--on:#ffffff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Arabic",system-ui,sans-serif;overflow-x:clip}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;direction:ltr;unicode-bidi:isolate}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;transition:filter .15s,opacity .15s;white-space:nowrap}
+.btn:disabled{opacity:.5;cursor:not-allowed}.btn:not(:disabled):hover{filter:brightness(1.08)}
+.btn-main{background:var(--felt);color:var(--on)}.btn-soft{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.btn-red{background:var(--red);color:#fff}.btn-gold{background:var(--gold);color:#111}
+.btn-sm{min-height:36px;padding:0 10px;border-radius:10px;font-size:13px}
+.inp{width:100%;min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-size:16px}
+.inp:focus,.btn:focus-visible,.chip:focus-visible,.sw:focus-visible{outline:3px solid color-mix(in srgb,var(--felt) 55%,transparent);outline-offset:2px}
+.lbl{font-size:13px;color:var(--mute);font-weight:500;display:block;margin-bottom:6px}
+.chip{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--felt);color:var(--on);border-color:var(--felt)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{font-size:13px;color:var(--mute);font-weight:600;text-align:start;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:700px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<!-- ===================== شاشة الدخول ===================== -->
+<style>
+.felt-bg{background:radial-gradient(120% 90% at 50% 0%,var(--felt) 0%,var(--felt2) 55%,#06261a 100%)}
+.rail{box-shadow:0 0 0 10px #5b3a1e,0 0 0 12px #3d2612,0 30px 60px -20px rgba(0,0,0,.55)}
+</style>
+<section id="loginView" class="felt-bg min-h-screen flex items-center justify-center p-5">
+  <div class="w-full max-w-[420px]">
+    <svg viewBox="0 0 120 120" class="w-20 h-20 mx-auto mb-5" aria-hidden="true">
+      <defs><radialGradient id="g8" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#555"/><stop offset=".55" stop-color="#111"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+      <ellipse cx="60" cy="112" rx="34" ry="6" fill="rgba(0,0,0,.35)"/>
+      <circle cx="60" cy="58" r="50" fill="url(#g8)"/>
+      <circle cx="60" cy="52" r="22" fill="#fff"/>
+      <text x="60" y="61" text-anchor="middle" font-family="IBM Plex Sans Arabic,sans-serif" font-weight="700" font-size="26" fill="#111">8</text>
+      <ellipse cx="42" cy="30" rx="12" ry="7" fill="rgba(255,255,255,.18)"/>
+    </svg>
+    <form id="loginForm" class="card rail p-6 sm:p-7" novalidate>
+      <h1 class="text-[28px] leading-tight font-bold mb-1">لوحة تحكم المطور</h1>
+      <p class="text-[15px] text-[var(--mute)] mb-5">Pool Aim Easy — دخول المدير فقط</p>
+      <div id="setupNote" class="hidden mb-4 p-3 rounded-xl text-[14px] border" style="border-color:var(--gold);color:var(--gold)">
+        ضع <span class="mono">SUPABASE_URL</span> و <span class="mono">SUPABASE_ANON_KEY</span> في قسم الإعدادات أعلى الملف ثم أعد فتحه.
+      </div>
+      <label class="lbl" for="email">البريد الإلكتروني</label>
+      <input id="email" class="inp mb-4" type="email" autocomplete="username" dir="ltr" required>
+      <label class="lbl" for="password">كلمة المرور</label>
+      <input id="password" class="inp mb-4" type="password" autocomplete="current-password" dir="ltr" required>
+      <p id="loginError" class="hidden mb-4 text-[14px] font-semibold" style="color:var(--red)" role="alert"></p>
+      <button id="loginBtn" class="btn btn-main w-full" type="submit">تسجيل الدخول</button>
+    </form>
+  </div>
+</section>
+
+<!-- ===================== اللوحة ===================== -->
+<div id="dashView" class="hidden">
+
+<style>
+.topbar{background:var(--felt2);color:#fff}
+.kpi-num{font-size:clamp(34px,5vw,50px);line-height:1.05;font-weight:700;font-variant-numeric:tabular-nums}
+.split{height:10px;border-radius:999px;background:var(--card2);overflow:hidden;display:flex}
+.pulse{animation:pulse 2s infinite}@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--felt) 60%,transparent)}70%{box-shadow:0 0 0 10px transparent}100%{box-shadow:0 0 0 0 transparent}}
+</style>
+<header class="topbar">
+  <div class="max-w-[1240px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center gap-3">
+    <div class="flex items-center gap-3 me-auto">
+      <span class="dot" style="width:28px;height:28px;background:radial-gradient(circle at 35% 30%,#666,#000 70%);box-shadow:inset 0 0 0 7px transparent"></span>
+      <div>
+        <div class="font-bold text-[17px] leading-tight">Pool Aim — لوحة التحكم</div>
+        <div id="adminEmail" class="text-[13px] opacity-80 mono"></div>
+      </div>
+    </div>
+    <span id="lastSync" class="text-[13px] opacity-80"></span>
+    <button id="refreshBtn" class="btn btn-sm" style="background:rgba(255,255,255,.12);color:#fff" type="button">تحديث الآن</button>
+    <button id="logoutBtn" class="btn btn-sm" style="background:rgba(255,255,255,.12);color:#fff" type="button">تسجيل الخروج</button>
+  </div>
+</header>
+
+<main class="max-w-[1240px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+  <!-- بطاقات المراقبة -->
+  <section class="grid gap-4 grid-cols-1 md:grid-cols-3" aria-label="المراقبة">
+    <div class="card p-5">
+      <div class="flex items-center gap-2 text-[15px] text-[var(--mute)] font-semibold"><span class="dot pulse" style="background:var(--felt)"></span>المتصلون الآن</div>
+      <div id="kOnline" class="kpi-num mt-2">—</div>
+      <div class="text-[13px] text-[var(--mute)] mt-1">نبضة خلال آخر 3 دقائق • يتحدث كل 15 ثانية</div>
+    </div>
+    <div class="card p-5">
+      <div class="text-[15px] text-[var(--mute)] font-semibold">إجمالي الأجهزة المسجلة</div>
+      <div id="kTotal" class="kpi-num mt-2">—</div>
+      <div class="split mt-3" aria-hidden="true"><span id="barAndroid" style="background:var(--felt);width:0"></span><span id="barDesktop" style="background:var(--blue);width:0"></span></div>
+      <div class="flex justify-between text-[13px] mt-2">
+        <span><span class="dot" style="background:var(--felt)"></span> أندرويد <b id="kAndroid">0</b></span>
+        <span><span class="dot" style="background:var(--blue)"></span> كمبيوتر <b id="kDesktop">0</b></span>
+      </div>
+    </div>
+    <div class="card p-5">
+      <div class="text-[15px] text-[var(--mute)] font-semibold">المشتركون النشطون في «احترافي»</div>
+      <div id="kPro" class="kpi-num mt-2" style="color:var(--gold)">—</div>
+      <div class="text-[13px] text-[var(--mute)] mt-1">محظورون: <b id="kBanned">0</b> • مفاتيح متاحة: <b id="kKeysFree">0</b> • مستخدمة: <b id="kKeysUsed">0</b></div>
+    </div>
+  </section>
+
+  <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
+
+    <!-- التحكم العام -->
+    <section class="card p-5 sm:p-6" aria-labelledby="hGlobal">
+      <h2 id="hGlobal" class="text-[20px] font-bold mb-4">التحكم العام والمكافآت</h2>
+      <style>
+      .sw{position:relative;width:64px;height:36px;border-radius:999px;background:var(--line);flex:none;cursor:pointer;transition:background .2s}
+      .sw::after{content:"";position:absolute;top:4px;inset-inline-start:4px;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3);transition:inset-inline-start .2s}
+      .sw[aria-checked=true]{background:var(--felt)}.sw[aria-checked=true]::after{inset-inline-start:32px}
+      .sw:disabled{opacity:.5;cursor:wait}
+      </style>
+      <div id="proBox" class="rounded-2xl p-4 border flex items-center gap-4" style="border-color:var(--line);background:var(--card2)">
+        <div class="flex-1">
+          <div id="proTitle" class="font-bold text-[17px]">ميزة «احترافي» مقصورة على المشتركين</div>
+          <div id="proSub" class="text-[13px] text-[var(--mute)] mt-1">عند التفعيل تُفتح الميزة لكل الأجهزة غير المحظورة، دون المساس بمدد المشتركين.</div>
+        </div>
+        <button id="proSwitch" class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="proTitle" disabled></button>
+      </div>
+
+      <h3 class="font-bold text-[16px] mt-6 mb-3">إضافة أيام للجميع (تراكمياً)</h3>
+      <form id="bulkForm" class="space-y-3" novalidate>
+        <div class="flex flex-wrap gap-2" id="bulkPresets">
+          <button type="button" class="chip" data-days="1">يوم</button>
+          <button type="button" class="chip" data-days="3">3 أيام</button>
+          <button type="button" class="chip" data-days="7">أسبوع</button>
+          <button type="button" class="chip" data-days="30">شهر</button>
+        </div>
+        <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
+          <div><label class="lbl" for="bulkDays">عدد الأيام</label><input id="bulkDays" class="inp mono" type="number" min="1" max="3650" step="1" value="1" inputmode="numeric"></div>
+          <div><label class="lbl" for="bulkTarget">تطبيق على</label>
+            <select id="bulkTarget" class="inp"><option value="all">جميع الأجهزة المسجلة</option><option value="pro">المشتركين الحاليين فقط</option></select></div>
+        </div>
+        <button id="bulkBtn" class="btn btn-gold w-full" type="submit">إضافة الأيام</button>
+        <p class="text-[13px] text-[var(--mute)]">تُضاف الأيام فوق الرصيد المتبقي لكل جهاز حسب توقيت الخادم.</p>
+      </form>
+    </section>
+
+    <!-- مولّد المفاتيح -->
+    <section class="card p-5 sm:p-6" aria-labelledby="hGen">
+      <h2 id="hGen" class="text-[20px] font-bold mb-4">مولّد مفاتيح التفعيل</h2>
+      <form id="genForm" class="space-y-3" novalidate>
+        <div class="flex flex-wrap gap-2" id="genPresets">
+          <button type="button" class="chip" data-days="1">يوم</button>
+          <button type="button" class="chip" data-days="7">أسبوع</button>
+          <button type="button" class="chip" aria-pressed="true" data-days="30">شهر</button>
+          <button type="button" class="chip" data-days="90">3 أشهر</button>
+          <button type="button" class="chip" data-days="365">سنة</button>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="lbl" for="genDays">المدة بالأيام</label><input id="genDays" class="inp mono" type="number" min="1" max="3650" value="30" inputmode="numeric"></div>
+          <div><label class="lbl" for="genCount">عدد المفاتيح</label><input id="genCount" class="inp mono" type="number" min="1" max="500" value="1" inputmode="numeric"></div>
+        </div>
+        <div><label class="lbl" for="genNote">ملاحظة (اختياري)</label><input id="genNote" class="inp" type="text" maxlength="100" placeholder="مثال: عميل واتساب"></div>
+        <button id="genBtn" class="btn btn-main w-full" type="submit">توليد المفاتيح</button>
+      </form>
+      <div id="genOut" class="hidden mt-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-semibold text-[15px]" id="genOutTitle"></span>
+          <button id="copyAllBtn" class="btn btn-soft btn-sm" type="button">نسخ الكل</button>
+        </div>
+        <ul id="genList" class="space-y-2 max-h-[260px] overflow-auto"></ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- الأجهزة -->
+  <section class="card p-5 sm:p-6" aria-labelledby="hDev">
+    <div class="flex flex-wrap items-end gap-3 mb-4">
+      <h2 id="hDev" class="text-[20px] font-bold me-auto">الأجهزة <span id="devCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
+      <div class="w-full sm:w-[320px]"><label class="lbl" for="devSearch">بحث بالمعرّف أو الـ ID أو الاسم</label>
+        <input id="devSearch" class="inp" type="search" maxlength="40" placeholder="ABCD-1234… أو 123456 أو الاسم" autocomplete="off"></div>
+    </div>
+    <div class="flex flex-wrap gap-2 mb-3" id="devFilters">
+      <button type="button" class="chip" aria-pressed="true" data-f="all">الكل</button>
+      <button type="button" class="chip" aria-pressed="false" data-f="online">متصل الآن</button>
+      <button type="button" class="chip" aria-pressed="false" data-f="pro">مشترك</button>
+      <button type="button" class="chip" aria-pressed="false" data-f="free">مجاني</button>
+      <button type="button" class="chip" aria-pressed="false" data-f="banned">محظور</button>
+    </div>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>الحالة</th><th>المستخدم</th><th>معرّف الجهاز</th><th>النوع</th><th>الاشتراك</th><th>آخر ظهور</th><th>إجراءات</th></tr></thead>
+        <tbody id="devBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="flex items-center justify-between mt-4 gap-3">
+      <button id="devPrev" class="btn btn-soft btn-sm" type="button" disabled>السابق</button>
+      <span id="devPage" class="text-[13px] text-[var(--mute)]"></span>
+      <button id="devNext" class="btn btn-soft btn-sm" type="button" disabled>التالي</button>
+    </div>
+  </section>
+
+  <!-- المفاتيح -->
+  <section class="card p-5 sm:p-6" aria-labelledby="hKeys">
+    <div class="flex flex-wrap items-end gap-3 mb-4">
+      <h2 id="hKeys" class="text-[20px] font-bold me-auto">جميع المفاتيح <span id="keyCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
+      <div class="w-full sm:w-[280px]"><label class="lbl" for="keySearch">بحث</label>
+        <input id="keySearch" class="inp" type="search" maxlength="40" placeholder="المفتاح أو الملاحظة أو الجهاز" autocomplete="off"></div>
+    </div>
+    <div class="flex flex-wrap gap-2 mb-3" id="keyFilters">
+      <button type="button" class="chip" aria-pressed="true" data-k="all">الكل</button>
+      <button type="button" class="chip" aria-pressed="false" data-k="available">متاح</button>
+      <button type="button" class="chip" aria-pressed="false" data-k="redeemed">مستخدم</button>
+    </div>
+    <div class="scroll max-h-[560px] overflow-y-auto">
+      <table class="stack">
+        <thead><tr><th>المفتاح</th><th>المدة</th><th>الحالة</th><th>استخدمه</th><th>تاريخ الاستخدام</th><th>الملاحظة</th><th>إجراء</th></tr></thead>
+        <tbody id="keyBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</div>
+
+<!-- نافذة الحوار -->
+<div id="modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4" style="background:rgba(0,0,0,.55)" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <form id="mForm" class="card w-full max-w-[440px] p-6" novalidate>
+    <h3 id="mTitle" class="text-[20px] font-bold mb-2"></h3>
+    <p id="mBody" class="text-[15px] text-[var(--mute)] mb-4"></p>
+    <div id="mDaysBox" class="hidden mb-4">
+      <div class="flex flex-wrap gap-2 mb-3" id="mPresets">
+        <button type="button" class="chip" data-days="1">يوم</button>
+        <button type="button" class="chip" data-days="7">أسبوع</button>
+        <button type="button" class="chip" data-days="30">شهر</button>
+        <button type="button" class="chip" data-days="90">3 أشهر</button>
+        <button type="button" class="chip" data-days="365">سنة</button>
+      </div>
+      <label class="lbl" for="mDays">عدد الأيام (1 إلى 3650)</label>
+      <input id="mDays" class="inp mono" type="number" min="1" max="3650" value="30" inputmode="numeric">
+    </div>
+    <p id="mErr" class="hidden mb-3 text-[14px] font-semibold" style="color:var(--red)"></p>
+    <div class="flex gap-3">
+      <button id="mOk" class="btn btn-main flex-1" type="submit">تأكيد</button>
+      <button id="mCancel" class="btn btn-soft flex-1" type="button">إلغاء</button>
+    </div>
+  </form>
+</div>
+
+<!-- الإشعارات -->
+<div id="toasts" class="fixed bottom-4 inset-x-4 z-50 flex flex-col items-center gap-2 pointer-events-none" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+{
+  const CFG = window.POOLAIM_CONFIG;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- أدوات عامة ----------
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pad = (n) => String(n).padStart(2, "0");
+  const LOC = "ar-u-nu-latn"; // عربي بأرقام لاتينية لتطابق الـ ID والمفاتيح
+  const fmtInt = (n) => Number(n || 0).toLocaleString("en-US");
+  let serverOffset = 0; // serverTime - localTime
+  const sNow = () => Date.now() + serverOffset;
+  const setServerTime = (t) => { const ms = Date.parse(t); if (!Number.isNaN(ms)) serverOffset = ms - Date.now(); };
+  const DEVICE_RE = /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
+
+  function fmtLeft(ms) {
+    const t = Math.max(0, Math.floor(ms / 1000));
+    const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return (d > 0 ? d + " يوم " : "") + pad(h) + ":" + pad(m) + ":" + pad(s);
+  }
+  function fmtAgo(iso) {
+    const ms = Date.parse(iso); if (Number.isNaN(ms)) return "—";
+    const s = Math.max(0, Math.floor((sNow() - ms) / 1000));
+    if (s < 60) return "الآن";
+    if (s < 3600) return "منذ " + Math.floor(s / 60) + " د";
+    if (s < 86400) return "منذ " + Math.floor(s / 3600) + " س";
+    return "منذ " + Math.floor(s / 86400) + " يوم";
+  }
+  function fmtDate(iso) {
+    const ms = Date.parse(iso); if (Number.isNaN(ms)) return "—";
+    return new Date(ms).toLocaleString(LOC, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  function clampDays(v) { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= 1 && n <= 3650 ? n : null; }
+
+  function toast(msg, kind) {
+    const el = document.createElement("div");
+    const bg = kind === "err" ? "var(--red)" : kind === "warn" ? "var(--gold)" : "var(--felt)";
+    el.className = "pointer-events-auto rounded-xl px-4 py-3 text-[15px] font-semibold shadow-lg max-w-[520px] w-full sm:w-auto";
+    el.style.background = bg; el.style.color = kind === "warn" ? "#111" : "#fff";
+    el.textContent = msg;
+    $("toasts").appendChild(el);
+    setTimeout(() => el.remove(), kind === "err" ? 6000 : 3200);
+  }
+
+  function errMsg(e) {
+    if (!e) return "خطأ غير معروف";
+    const code = String(e.code || ""), m = String(e.message || e);
+    if (code === "42501" || /not allowed|permission denied/i.test(m)) return "غير مسموح: هذا الحساب ليس مديراً";
+    if (code === "P0002" || /device not found/i.test(m)) return "الجهاز غير موجود";
+    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملف phase2-admin.sql";
+    if (code === "22023") return "قيمة غير صالحة: " + m;
+    if (/Invalid login credentials/i.test(m)) return "البريد أو كلمة المرور غير صحيحة";
+    if (/Email not confirmed/i.test(m)) return "البريد غير مؤكد: فعّله من Authentication > Users";
+    if (/JWT expired|invalid JWT/i.test(m)) return "انتهت الجلسة، سجّل الدخول مجدداً";
+    if (/Failed to fetch|NetworkError|Load failed|fetch/i.test(m)) return "تعذّر الاتصال بالخادم. تحقق من الإنترنت، أو افتح الملف من جهازك إذا كنت داخل معاينة Claude";
+    return m;
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast("تم النسخ"); return; } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy"); ta.remove();
+      toast(ok ? "تم النسخ" : "تعذّر النسخ، انسخ يدوياً", ok ? "" : "warn");
+    } catch (_) { toast("تعذّر النسخ، انسخ يدوياً", "warn"); }
+  }
+
+  async function busy(btn, fn) {
+    if (btn.disabled) return;
+    const old = btn.textContent; btn.disabled = true; btn.textContent = "جارٍ التنفيذ…";
+    try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+  }
+
+  // ---------- نافذة الحوار ----------
+  let modalResolve = null;
+  function openModal({ title, body, ok = "تأكيد", danger = false, days = null }) {
+    if (modalResolve) closeModal(null);
+    $("mTitle").textContent = title; $("mBody").textContent = body || "";
+    $("mOk").textContent = ok; $("mOk").className = "btn flex-1 " + (danger ? "btn-red" : "btn-main");
+    $("mErr").classList.add("hidden");
+    $("mDaysBox").classList.toggle("hidden", days === null);
+    if (days !== null) { $("mDays").value = String(days); markPreset($("mPresets"), days); }
+    $("modal").classList.remove("hidden");
+    setTimeout(() => (days !== null ? $("mDays") : $("mOk")).focus(), 30);
+    return new Promise((res) => { modalResolve = res; });
+  }
+  function closeModal(val) { $("modal").classList.add("hidden"); const r = modalResolve; modalResolve = null; if (r) r(val); }
+  $("mForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!$("mDaysBox").classList.contains("hidden")) {
+      const d = clampDays($("mDays").value);
+      if (d === null) { $("mErr").textContent = "أدخل عدداً صحيحاً من 1 إلى 3650"; $("mErr").classList.remove("hidden"); return; }
+      closeModal(d);
+    } else closeModal(true);
+  });
+  $("mCancel").addEventListener("click", () => closeModal(null));
+  $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(null); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").classList.contains("hidden")) closeModal(null); });
+
+  function markPreset(box, days) { for (const c of box.querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(Number(c.dataset.days) === Number(days))); }
+  function bindPresets(box, input) {
+    box.addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (!c) return; input.value = c.dataset.days; markPreset(box, c.dataset.days); });
+    input.addEventListener("input", () => markPreset(box, input.value));
+  }
+  bindPresets($("mPresets"), $("mDays"));
+  bindPresets($("bulkPresets"), $("bulkDays"));
+  bindPresets($("genPresets"), $("genDays"));
+  markPreset($("bulkPresets"), 1);
+
+  // ---------- Supabase ----------
+  const mem = new Map();
+  const safeStorage = {
+    getItem(k) { try { return window.localStorage.getItem(k); } catch (_) { return mem.has(k) ? mem.get(k) : null; } },
+    setItem(k, v) { try { window.localStorage.setItem(k, v); } catch (_) { mem.set(k, v); } },
+    removeItem(k) { try { window.localStorage.removeItem(k); } catch (_) {} mem.delete(k); }
+  };
+  const configured = () => /^https:\/\/.+/.test(CFG.SUPABASE_URL) && !CFG.SUPABASE_URL.includes("YOUR_") && CFG.SUPABASE_ANON_KEY && !CFG.SUPABASE_ANON_KEY.includes("YOUR_");
+  let sb = null;
+
+  async function rpc(fn, args) {
+    const { data, error } = await sb.rpc(fn, args || {});
+    if (error) { if (/JWT expired/i.test(error.message || "")) await sb.auth.signOut(); throw error; }
+    return data;
+  }
+
+  // ---------- الدخول والخروج ----------
+  let loginNote = "";
+  function showLogin(msg) {
+    stopTimers();
+    $("dashView").classList.add("hidden"); $("loginView").classList.remove("hidden");
+    const text = msg || loginNote; loginNote = "";
+    $("loginError").textContent = text || ""; $("loginError").classList.toggle("hidden", !text);
+    $("loginBtn").disabled = !sb;
+  }
+
+  async function enter(session) {
+    try {
+      const ok = await rpc("is_admin");
+      if (ok !== true) { loginNote = "هذا الحساب غير مسجل كمدير في جدول public.admins"; await sb.auth.signOut(); showLogin(); return; }
+    } catch (e) { showLogin(errMsg(e)); return; }
+    $("adminEmail").textContent = session.user?.email || "";
+    $("loginView").classList.add("hidden"); $("dashView").classList.remove("hidden");
+    $("password").value = "";
+    await refreshAll();
+    startTimers();
+  }
+
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!sb) return;
+    const email = $("email").value.trim(), password = $("password").value;
+    if (!email || !password) { showLogin("أدخل البريد وكلمة المرور"); return; }
+    await busy($("loginBtn"), async () => {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) { showLogin(errMsg(error)); return; }
+      await enter(data.session);
+    });
+  });
+  $("logoutBtn").addEventListener("click", async () => {
+    $("dashView").classList.add("hidden");
+    try { await sb.auth.signOut(); } catch (_) {}
+    showLogin();
+  });
+  $("refreshBtn").addEventListener("click", () => busy($("refreshBtn"), refreshAll));
+
+  // ---------- المؤقتات ----------
+  let tOnline = null, tStats = null, tTick = null;
+  function startTimers() {
+    stopTimers();
+    tOnline = setInterval(() => { if (!document.hidden) loadOnline(); }, CFG.ONLINE_REFRESH_MS);
+    tStats = setInterval(() => { if (!document.hidden) { loadStats(); loadDevices(); } }, CFG.STATS_REFRESH_MS);
+    tTick = setInterval(tickCountdowns, 1000);
+  }
+  function stopTimers() { clearInterval(tOnline); clearInterval(tStats); clearInterval(tTick); tOnline = tStats = tTick = null; }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && tOnline) { loadOnline(); loadStats(); } });
+
+  async function refreshAll() {
+    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys()]);
+    $("lastSync").textContent = "آخر تحديث " + new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  // ---------- البطاقات ----------
+  async function loadOnline() {
+    try { $("kOnline").textContent = fmtInt(await rpc("admin_online_count")); }
+    catch (e) { $("kOnline").textContent = "!"; toast(errMsg(e), "err"); }
+  }
+  let proForAll = false;
+  async function loadStats() {
+    try {
+      const rows = await rpc("admin_stats");
+      const s = Array.isArray(rows) ? rows[0] : rows;
+      if (!s) return;
+      setServerTime(s.server_time);
+      $("kTotal").textContent = fmtInt(s.total_devices);
+      $("kAndroid").textContent = fmtInt(s.android_devices);
+      $("kDesktop").textContent = fmtInt(s.desktop_devices);
+      const tot = Math.max(1, Number(s.total_devices));
+      $("barAndroid").style.width = (100 * s.android_devices / tot) + "%";
+      $("barDesktop").style.width = (100 * s.desktop_devices / tot) + "%";
+      $("kPro").textContent = fmtInt(s.active_pro);
+      $("kBanned").textContent = fmtInt(s.banned_devices);
+      $("kKeysFree").textContent = fmtInt(s.keys_available);
+      $("kKeysUsed").textContent = fmtInt(s.keys_redeemed);
+      renderPro(!!s.pro_free_for_all);
+    } catch (e) { toast(errMsg(e), "err"); }
+  }
+
+  // ---------- احترافي للجميع ----------
+  function renderPro(on) {
+    proForAll = on;
+    const sw = $("proSwitch");
+    sw.setAttribute("aria-checked", String(on));
+    $("proTitle").textContent = on ? "ميزة «احترافي» مفتوحة مجاناً للجميع" : "ميزة «احترافي» مقصورة على المشتركين";
+    $("proBox").style.borderColor = on ? "var(--felt)" : "var(--line)";
+  }
+  async function loadSettings() {
+    try {
+      const { data, error } = await sb.from("app_settings").select("is_pro_free_for_all,updated_at").eq("id", 1).maybeSingle();
+      if (error) throw error;
+      renderPro(!!data?.is_pro_free_for_all);
+      $("proSub").textContent = data ? "آخر تغيير: " + fmtDate(data.updated_at) + " — لا يمسّ مدد المشتركين." : "صف الإعدادات غير موجود: شغّل phase2-admin.sql";
+      $("proSwitch").disabled = !data;
+    } catch (e) { $("proSwitch").disabled = true; toast(errMsg(e), "err"); }
+  }
+  $("proSwitch").addEventListener("click", async () => {
+    const next = !proForAll;
+    const ok = await openModal({
+      title: next ? "فتح «احترافي» للجميع؟" : "قصر «احترافي» على المشتركين؟",
+      body: next ? "كل الأجهزة غير المحظورة ستحصل على الميزة خلال دقيقتين (مع النبضة التالية)." : "الأجهزة بدون اشتراك ساري ستعود للوضع العادي مع النبضة التالية.",
+      ok: next ? "افتح للجميع" : "اقصرها على المشتركين", danger: !next
+    });
+    if (!ok) return;
+    const sw = $("proSwitch"); sw.disabled = true;
+    try {
+      const { data, error } = await sb.from("app_settings").update({ is_pro_free_for_all: next }).eq("id", 1).select("is_pro_free_for_all,updated_at");
+      if (error) throw error;
+      if (!data || data.length === 0) throw { code: "42501", message: "not allowed" };
+      renderPro(!!data[0].is_pro_free_for_all);
+      $("proSub").textContent = "آخر تغيير: " + fmtDate(data[0].updated_at) + " — لا يمسّ مدد المشتركين.";
+      toast(next ? "تم فتح «احترافي» للجميع" : "تم قصر «احترافي» على المشتركين");
+      loadStats(); loadDevices();
+    } catch (e) { toast(errMsg(e), "err"); } finally { sw.disabled = false; }
+  });
+
+  // ---------- إضافة أيام للجميع ----------
+  $("bulkForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const days = clampDays($("bulkDays").value);
+    if (days === null) { toast("أدخل عدد أيام من 1 إلى 3650", "warn"); return; }
+    const onlyPro = $("bulkTarget").value === "pro";
+    const ok = await openModal({
+      title: "إضافة " + days + " يوم " + (onlyPro ? "للمشتركين الحاليين" : "لجميع الأجهزة") + "؟",
+      body: "العملية تراكمية ولا يمكن التراجع عنها تلقائياً.", ok: "إضافة"
+    });
+    if (!ok) return;
+    await busy($("bulkBtn"), async () => {
+      try {
+        const n = await rpc("admin_extend_all", { p_days: days, p_only_active_pro: onlyPro });
+        toast("تمت إضافة " + days + " يوم إلى " + fmtInt(n) + " جهاز");
+        loadStats(); loadDevices();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
+  // ---------- مولّد المفاتيح ----------
+  let lastKeys = [];
+  $("genForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const days = clampDays($("genDays").value);
+    const count = Math.floor(Number($("genCount").value));
+    const note = $("genNote").value.trim().slice(0, 100);
+    if (days === null) { toast("المدة من 1 إلى 3650 يوماً", "warn"); return; }
+    if (!Number.isFinite(count) || count < 1 || count > 500) { toast("عدد المفاتيح من 1 إلى 500", "warn"); return; }
+    await busy($("genBtn"), async () => {
+      try {
+        const rows = await rpc("admin_generate_keys", { p_count: count, p_days: days, p_note: note });
+        lastKeys = (rows || []).map((r) => String(r.formatted || ""));
+        $("genOutTitle").textContent = fmtInt(lastKeys.length) + " مفتاح • " + days + " يوم";
+        $("genList").innerHTML = lastKeys.map((k) =>
+          '<li class="flex items-center gap-2 rounded-xl px-3 py-2" style="background:var(--card2);border:1px solid var(--line)">' +
+          '<span class="mono font-semibold text-[16px] flex-1" style="letter-spacing:.06em">' + esc(k) + '</span>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-copy="' + esc(k) + '">نسخ</button></li>').join("");
+        $("genOut").classList.remove("hidden");
+        toast("تم توليد " + fmtInt(lastKeys.length) + " مفتاح");
+        loadKeys(); loadStats();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+  $("genList").addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (b) copyText(b.dataset.copy); });
+  $("copyAllBtn").addEventListener("click", () => { if (lastKeys.length) copyText(lastKeys.join("\n")); });
+
+  // ---------- الأجهزة ----------
+  const dev = { q: "", filter: "all", offset: 0, total: 0, seq: 0, rows: [] };
+  const PLAT = { android: "أندرويد", windows: "ويندوز", macos: "ماك", desktop: "كمبيوتر" };
+
+  function subCell(r) {
+    const until = Date.parse(r.premium_until || "");
+    if (!r.is_active) return '<span class="badge" style="background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)">محظور</span>';
+    if (!Number.isNaN(until) && until > sNow())
+      return '<span class="badge" style="background:color-mix(in srgb,var(--gold) 18%,transparent);color:var(--gold)">احترافي</span> <span class="mono text-[13px]" data-until="' + until + '">' + esc(fmtLeft(until - sNow())) + '</span>';
+    if (r.is_premium) return '<span class="badge" style="background:color-mix(in srgb,var(--gold) 18%,transparent);color:var(--gold)">احترافي دائم</span>';
+    if (proForAll) return '<span class="badge" style="background:color-mix(in srgb,var(--felt) 15%,transparent);color:var(--felt)">مفعّل للجميع</span>';
+    return '<span class="badge" style="background:var(--card2);color:var(--mute)">مجاني</span>';
+  }
+
+  function renderDevices() {
+    const body = $("devBody");
+    if (!dev.rows.length) { body.innerHTML = '<tr><td colspan="7" class="text-center text-[var(--mute)] py-8">لا توجد أجهزة مطابقة</td></tr>'; }
+    else body.innerHTML = dev.rows.map((r) => {
+      const id = DEVICE_RE.test(r.device_id) ? r.device_id : "";
+      const online = !!r.is_online;
+      return '<tr>' +
+        '<td><span class="flex items-center gap-2"><span class="dot" style="background:' + (online ? "var(--felt)" : "var(--line)") + '"></span>' + (online ? "متصل" : "غير متصل") + '</span></td>' +
+        '<td><div class="font-semibold">' + (r.user_name ? esc(r.user_name) : '<span class="text-[var(--mute)]">بدون اسم</span>') + '</div><div class="mono text-[13px]" style="color:var(--gold)">' + esc(r.public_id) + '</div></td>' +
+        '<td><button type="button" class="mono text-[13px] underline decoration-dotted" data-act="copy" data-id="' + esc(id) + '" title="نسخ">' + esc(id) + '</button></td>' +
+        '<td><span class="badge" style="background:color-mix(in srgb,' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + ' 15%,transparent);color:' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + '">' + esc(PLAT[r.platform] || r.platform) + '</span><div class="mono text-[12px] text-[var(--mute)] mt-1">' + esc(r.app_version || "") + '</div></td>' +
+        '<td>' + subCell(r) + '</td>' +
+        '<td class="whitespace-nowrap" title="' + esc(fmtDate(r.last_seen)) + '">' + esc(fmtAgo(r.last_seen)) + '</td>' +
+        '<td><div class="flex flex-wrap gap-2">' +
+          '<button type="button" class="btn btn-gold btn-sm" data-act="extend" data-id="' + esc(id) + '">+ أيام</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-act="revoke" data-id="' + esc(id) + '"' + ((r.premium_until || r.is_premium) ? "" : " disabled") + '>تصفير</button>' +
+          '<button type="button" class="btn btn-sm ' + (r.is_active ? "btn-red" : "btn-main") + '" data-act="active" data-on="' + (r.is_active ? "0" : "1") + '" data-id="' + esc(id) + '">' + (r.is_active ? "حظر" : "إلغاء الحظر") + '</button>' +
+        '</div></td></tr>';
+    }).join("");
+    const size = CFG.DEVICES_PAGE_SIZE;
+    $("devCount").textContent = "(" + fmtInt(dev.total) + ")";
+    const page = Math.floor(dev.offset / size) + 1, pages = Math.max(1, Math.ceil(dev.total / size));
+    $("devPage").textContent = "صفحة " + fmtInt(page) + " من " + fmtInt(pages);
+    $("devPrev").disabled = dev.offset === 0;
+    $("devNext").disabled = dev.offset + size >= dev.total;
+  }
+
+  async function loadDevices() {
+    const seq = ++dev.seq;
+    try {
+      const rows = await rpc("admin_search_devices", { p_query: dev.q, p_filter: dev.filter, p_limit: CFG.DEVICES_PAGE_SIZE, p_offset: dev.offset });
+      if (seq !== dev.seq) return; // نتيجة قديمة
+      dev.rows = Array.isArray(rows) ? rows : [];
+      dev.total = dev.rows.length ? Number(dev.rows[0].total_count) : 0;
+      if (dev.rows.length) setServerTime(dev.rows[0].server_time);
+      if (!dev.rows.length && dev.offset > 0) { dev.offset = Math.max(0, dev.offset - CFG.DEVICES_PAGE_SIZE); return loadDevices(); }
+      renderDevices();
+    } catch (e) {
+      if (seq !== dev.seq) return;
+      $("devBody").innerHTML = '<tr><td colspan="7" class="text-center py-8" style="color:var(--red)">' + esc(errMsg(e)) + '</td></tr>';
+    }
+  }
+
+  function tickCountdowns() {
+    const now = sNow();
+    let expired = false;
+    for (const el of document.querySelectorAll("[data-until]")) {
+      const left = Number(el.dataset.until) - now;
+      if (left <= 0) expired = true;
+      el.textContent = fmtLeft(left);
+    }
+    if (expired) renderDevices();
+  }
+
+  let searchTimer = null;
+  $("devSearch").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { dev.q = $("devSearch").value.trim().slice(0, 40); dev.offset = 0; loadDevices(); }, 300);
+  });
+  $("devFilters").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    for (const x of $("devFilters").querySelectorAll(".chip")) x.setAttribute("aria-pressed", String(x === c));
+    dev.filter = c.dataset.f; dev.offset = 0; loadDevices();
+  });
+  $("devPrev").addEventListener("click", () => { dev.offset = Math.max(0, dev.offset - CFG.DEVICES_PAGE_SIZE); loadDevices(); });
+  $("devNext").addEventListener("click", () => { dev.offset += CFG.DEVICES_PAGE_SIZE; loadDevices(); });
+
+  $("devBody").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
+    const id = b.dataset.id; if (!DEVICE_RE.test(id)) return;
+    const row = dev.rows.find((r) => r.device_id === id);
+    const who = row ? ((row.user_name || "بدون اسم") + " • " + row.public_id) : id;
+    const act = b.dataset.act;
+    if (act === "copy") { copyText(id); return; }
+    if (act === "extend") {
+      const days = await openModal({ title: "إضافة أيام تراكمية", body: who, ok: "إضافة", days: 30 });
+      if (!days) return;
+      await busy(b, async () => {
+        try {
+          const r = await rpc("admin_extend_device", { p_identifier: id, p_days: days });
+          const until = Array.isArray(r) && r[0] ? r[0].premium_until : null;
+          toast("أُضيف " + days + " يوم • ينتهي " + fmtDate(until));
+          loadDevices(); loadStats();
+        } catch (err) { toast(errMsg(err), "err"); }
+      });
+    } else if (act === "revoke") {
+      const ok = await openModal({ title: "تصفير الاشتراك؟", body: who + " — سيُحذف الرصيد المتبقي بالكامل.", ok: "تصفير", danger: true });
+      if (!ok) return;
+      await busy(b, async () => {
+        try { await rpc("admin_revoke_pro", { p_device_id: id }); toast("تم تصفير الاشتراك"); loadDevices(); loadStats(); }
+        catch (err) { toast(errMsg(err), "err"); }
+      });
+    } else if (act === "active") {
+      const on = b.dataset.on === "1";
+      const ok = await openModal({ title: on ? "إلغاء حظر الجهاز؟" : "حظر الجهاز؟", body: who + (on ? "" : " — سيتوقف عن استخدام الميزات مع النبضة التالية."), ok: on ? "إلغاء الحظر" : "حظر", danger: !on });
+      if (!ok) return;
+      await busy(b, async () => {
+        try { await rpc("admin_set_active", { p_device_id: id, p_active: on }); toast(on ? "تم إلغاء الحظر" : "تم حظر الجهاز"); loadDevices(); loadStats(); }
+        catch (err) { toast(errMsg(err), "err"); }
+      });
+    }
+  });
+
+  // ---------- المفاتيح ----------
+  const keys = { status: "all", rows: [], seq: 0 };
+  function renderKeys() {
+    const q = $("keySearch").value.trim().toUpperCase();
+    const qa = q.replace(/[^0-9A-Z]/g, "");
+    const list = keys.rows.filter((k) => !q ||
+      (qa && String(k.code).includes(qa)) ||
+      String(k.note || "").toUpperCase().includes(q) ||
+      String(k.redeemed_by || "").includes(q) ||
+      String(k.redeemed_public_id || "").includes(q) ||
+      String(k.redeemed_user_name || "").toUpperCase().includes(q));
+    $("keyCount").textContent = "(" + fmtInt(list.length) + ")";
+    if (!list.length) { $("keyBody").innerHTML = '<tr><td colspan="7" class="text-center text-[var(--mute)] py-8">لا توجد مفاتيح</td></tr>'; return; }
+    $("keyBody").innerHTML = list.map((k) => {
+      const used = !!k.redeemed_at;
+      return '<tr>' +
+        '<td><button type="button" class="mono font-semibold underline decoration-dotted" data-kcopy="' + esc(k.formatted) + '" title="نسخ">' + esc(k.formatted) + '</button></td>' +
+        '<td class="whitespace-nowrap">' + esc(k.days) + ' يوم</td>' +
+        '<td>' + (used ? '<span class="badge" style="background:var(--card2);color:var(--mute)">مستخدم</span>' : '<span class="badge" style="background:color-mix(in srgb,var(--felt) 15%,transparent);color:var(--felt)">متاح</span>') + '</td>' +
+        '<td>' + (used ? (k.redeemed_by ? '<div class="mono text-[13px]">' + esc(k.redeemed_by) + '</div><div class="text-[13px] text-[var(--mute)]">' + esc(k.redeemed_user_name || "") + ' <span class="mono">' + esc(k.redeemed_public_id || "") + '</span></div>' : '<span class="text-[var(--mute)]">جهاز محذوف</span>') : "") + '</td>' +
+        '<td class="whitespace-nowrap">' + (used ? esc(fmtDate(k.redeemed_at)) : "") + '</td>' +
+        '<td class="text-[13px]">' + esc(k.note || "") + '</td>' +
+        '<td>' + (used ? "" : '<button type="button" class="btn btn-soft btn-sm" style="color:var(--red)" data-kdel="' + esc(k.code) + '">حذف</button>') + '</td></tr>';
+    }).join("");
+  }
+  async function loadKeys() {
+    const seq = ++keys.seq;
+    try {
+      const rows = await rpc("admin_list_keys", { p_status: keys.status, p_limit: CFG.KEYS_LIMIT });
+      if (seq !== keys.seq) return;
+      keys.rows = Array.isArray(rows) ? rows : [];
+      renderKeys();
+    } catch (e) {
+      if (seq !== keys.seq) return;
+      $("keyBody").innerHTML = '<tr><td colspan="7" class="text-center py-8" style="color:var(--red)">' + esc(errMsg(e)) + '</td></tr>';
+    }
+  }
+  $("keySearch").addEventListener("input", renderKeys);
+  $("keyFilters").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    for (const x of $("keyFilters").querySelectorAll(".chip")) x.setAttribute("aria-pressed", String(x === c));
+    keys.status = c.dataset.k; loadKeys();
+  });
+  $("keyBody").addEventListener("click", async (e) => {
+    const cp = e.target.closest("[data-kcopy]"); if (cp) { copyText(cp.dataset.kcopy); return; }
+    const del = e.target.closest("[data-kdel]"); if (!del || del.disabled) return;
+    const code = del.dataset.kdel; if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return;
+    const ok = await openModal({ title: "حذف المفتاح؟", body: code.replace(/(.{4})(?=.)/g, "$1-") + " — لن يمكن استخدامه بعد الحذف.", ok: "حذف", danger: true });
+    if (!ok) return;
+    await busy(del, async () => {
+      try {
+        const done = await rpc("admin_delete_key", { p_code: code });
+        toast(done ? "تم حذف المفتاح" : "المفتاح مستخدم أو غير موجود", done ? "" : "warn");
+        loadKeys(); loadStats();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
+  // ---------- التشغيل ----------
+  async function boot() {
+    if (!configured()) { $("setupNote").classList.remove("hidden"); showLogin(); return; }
+    if (!window.supabase || typeof window.supabase.createClient !== "function") { showLogin("تعذّر تحميل مكتبة Supabase. تحقق من الإنترنت ثم أعد تحميل الصفحة."); return; }
+    sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
+      auth: { storage: safeStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+    });
+    // انتهاء الجلسة أو الخروج من تبويب آخر: نعود لشاشة الدخول (بدون استدعاء Supabase داخل المستمع)
+    sb.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT" && !$("dashView").classList.contains("hidden")) setTimeout(() => showLogin("انتهت الجلسة، سجّل الدخول مجدداً"), 0);
+    });
+    showLogin();
+    try {
+      const { data } = await sb.auth.getSession();
+      if (data && data.session) await enter(data.session);
+    } catch (e) { showLogin(errMsg(e)); }
+  }
+  boot();
+}
+</script>
+</body>
+</html>

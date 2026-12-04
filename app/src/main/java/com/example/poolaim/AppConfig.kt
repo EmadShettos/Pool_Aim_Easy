@@ -7,9 +7,9 @@ package com.example.poolaim
 object AppConfig {
     // ===== Supabase =====
     // Supabase > Project Settings > API > Project URL
-    const val SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co"
-    // Supabase > Project Settings > API Keys > anon (public) key
-    const val SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY"
+    const val SUPABASE_URL = "https://wnyzgcoakeoekgqcrubp.supabase.co"
+    // Supabase > Project Settings > API Keys > Publishable key (sb_publishable_...)
+    const val SUPABASE_ANON_KEY = "sb_publishable_RudAFTL3yw6vkTmjPzwlSg_PnKx0AwZ"
 
     // ===== وسائل التواصل =====
     // رقم الواتساب بالصيغة الدولية بدون + ولا مسافات

@@ -216,6 +216,7 @@ object ProfileUi {
         return when {
             !s.isActive -> if (ar(ctx)) "موقوف" else "Suspended"
             s.isPremium && days > 0 -> if (ar(ctx)) "Active - VIP • متبقٍ $days يوم" else "Active - VIP • $days days left"
+            s.isFreeForAllOnly() -> if (ar(ctx)) "Active - Pro • مفعّل للجميع" else "Active - Pro • Free for everyone"
             s.isPremium -> "Active - VIP/Premium"
             else -> "Active - Free"
         }
@@ -691,7 +692,8 @@ object ProfileUi {
             LinearLayout.LayoutParams(dp(act, 44), dp(act, 5)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val title = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         title.addView(IconView(act, "crown"), LinearLayout.LayoutParams(dp(act, 30), dp(act, 30)))
-        title.addView(text(act, if (s.isPremium) (if (isAr) "اشتراكك VIP مفعّل" else "Your VIP is active")
+        title.addView(text(act, if (s.isFreeForAllOnly()) (if (isAr) "احترافي مفعّل للجميع حالياً" else "Pro is free for everyone now")
+            else if (s.isPremium) (if (isAr) "اشتراكك VIP مفعّل" else "Your VIP is active")
             else (if (isAr) "تفعيل الاشتراك" else "Get Subscription"), 18f, HomeTheme.TEXT, true).apply { setPadding(dp(act, 10), 0, dp(act, 10), 0) })
         box.addView(title, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 14) })
         box.addView(text(act, if (isAr) "اختر وسيلة التواصل، وستصلني رسالة جاهزة فيها اسمك ومعرف جهازك."

@@ -22,16 +22,32 @@ data class DeviceState(
     val isPremium: Boolean = false,
     val premiumUntilMs: Long = 0L,
     val allowedFeatures: List<String> = emptyList(),
+    /** true = المدير فتح ميزة «احترافي» مجاناً للجميع من لوحة التحكم */
+    val proForAll: Boolean = false,
+    /** فرق ساعة الخادم عن ساعة الهاتف؛ العداد يعتمد على وقت الخادم فلا يفيد تغيير ساعة الهاتف */
+    val serverOffsetMs: Long = 0L,
     val synced: Boolean = false,
     val lastError: String? = null
 ) {
     fun hasFeature(key: String): Boolean = isPremium || allowedFeatures.contains(key)
 
+    /** الوقت الحالي حسب ساعة الخادم */
+    fun serverNow(): Long = System.currentTimeMillis() + serverOffsetMs
+
+    /** اشتراك شخصي ساري (مدة محددة) بغض النظر عن الفتح المجاني للجميع */
+    fun hasOwnSubscription(now: Long = serverNow()): Boolean = premiumUntilMs > now
+
+    /** Pro مفعّل فقط بسبب الفتح المجاني للجميع (لا يوجد اشتراك شخصي ساري) */
+    fun isFreeForAllOnly(now: Long = serverNow()): Boolean = isPremium && proForAll && !hasOwnSubscription(now)
+
+    /** المتبقي من الاشتراك بالملّي ثانية حسب وقت الخادم (0 = لا يوجد) */
+    fun remainingMs(now: Long = serverNow()): Long = (premiumUntilMs - now).coerceAtLeast(0L)
+
     /** الرقم الظاهر للمستخدم (6 أرقام). قبل أول اتصال بالخادم يظهر ------ */
     fun shownId(): String = if (publicId in 100000..999999) publicId.toString() else "------"
 
     /** الأيام المتبقية في الاشتراك المؤقت (0 = لا يوجد). */
-    fun daysLeft(now: Long = System.currentTimeMillis()): Int {
+    fun daysLeft(now: Long = serverNow()): Int {
         if (premiumUntilMs <= now) return 0
         val day = 86_400_000L
         return ((premiumUntilMs - now + day - 1) / day).toInt()
@@ -91,7 +107,9 @@ object DeviceRepository {
             isActive = sp.getBoolean("active", true),
             isPremium = sp.getBoolean("premium", false),
             premiumUntilMs = sp.getLong("premium_until", 0L),
-            allowedFeatures = features
+            allowedFeatures = features,
+            proForAll = sp.getBoolean("pro_for_all", false),
+            serverOffsetMs = sp.getLong("server_offset", 0L)
         )
         state = s
         return s
@@ -230,9 +248,13 @@ object DeviceRepository {
                     .put("p_device_id", cur.deviceId)
                     .put("p_platform", AppConfig.PLATFORM)
                     .put("p_app_version", "${BuildConfig.UPDATE_TAG}-${BuildConfig.BUILD_NUMBER}")
+                val t0 = System.currentTimeMillis()
                 val arr = JSONArray(rpc("device_heartbeat", body))
+                val t1 = System.currentTimeMillis()
                 if (arr.length() == 0) throw IOException("empty response")
                 val o = arr.getJSONObject(0)
+                val serverMs = parseTime(o.opt("server_time"))
+                val offset = if (serverMs > 0L) serverMs - (t0 + t1) / 2 else (state ?: cur).serverOffsetMs
                 val fa = o.optJSONArray("allowed_features") ?: JSONArray()
                 val feats = List(fa.length()) { fa.optString(it) }.filter { it.isNotBlank() }
                 val serverName = o.optString("user_name", "").let { if (it == "null") "" else it }
@@ -244,6 +266,8 @@ object DeviceRepository {
                     isPremium = o.optBoolean("is_premium", false),
                     premiumUntilMs = parseTime(o.opt("premium_until")),
                     allowedFeatures = feats,
+                    proForAll = o.optBoolean("pro_for_all", false),
+                    serverOffsetMs = offset,
                     synced = true,
                     lastError = null
                 )
@@ -255,6 +279,8 @@ object DeviceRepository {
                     .putBoolean("premium", next.isPremium)
                     .putLong("premium_until", next.premiumUntilMs)
                     .putString("features", JSONArray(feats).toString())
+                    .putBoolean("pro_for_all", next.proForAll)
+                    .putLong("server_offset", next.serverOffsetMs)
                     .apply()
                 main.post { publish(next) }
             } catch (e: Exception) {

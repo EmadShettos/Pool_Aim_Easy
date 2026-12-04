@@ -663,7 +663,9 @@ class MainActivity : Activity() {
 
     private fun applyDeviceState(s: DeviceState) {
         idChip?.text = s.shownId()
-        subscribeBtn?.text = if (s.isPremium) {
+        subscribeBtn?.text = if (s.isFreeForAllOnly()) {
+            if (ar()) "احترافي مفعّل للجميع" else "Pro free for all"
+        } else if (s.isPremium) {
             if (ar()) "VIP مفعّل" else "VIP Active"
         } else {
             if (ar()) "احصل على اشتراك" else "Get Subscription"

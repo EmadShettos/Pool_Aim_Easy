@@ -34,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -94,6 +95,7 @@ object Lang {
         "m_force" to "Force (cue & power)",
         "m_f_normal" to "Normal",
         "m_f_pro" to "Pro",
+        "m_f_pro_locked" to "Pro mode is for subscribers only",
         "m_f_cue" to "Cue force",
         "m_f_power" to "Power",
         "m_f_hint" to "Put C on the centre of the white ball and 8 on the centre of the target ball. The line ends where the ball stops.",
@@ -159,6 +161,7 @@ object Lang {
         "m_force" to "القوة (العصا & السحب)",
         "m_f_normal" to "عادي",
         "m_f_pro" to "احترافي",
+        "m_f_pro_locked" to "ميزة احترافي للمشتركين فقط",
         "m_f_cue" to "قوة العصا",
         "m_f_power" to "قوة السحب",
         "m_f_hint" to "ضع C على مركز الكرة البيضاء و 8 على مركز الكرة المستهدفة. ينتهي الخط حيث تقف الكرة.",
@@ -344,6 +347,27 @@ class OverlayService : Service() {
     private var gate: NetworkGate? = null
     private var overlayStarted = false
 
+    // ===== قفل ميزة «احترافي»: القرار من الخادم فقط (اشتراك ساري أو فتح مجاني للجميع) =====
+    private var rbNormalRef: RadioButton? = null
+    private var proBoxRef: View? = null
+    private val proListener: (DeviceState) -> Unit = { s -> enforcePro(s) }
+
+    private fun proAllowed(): Boolean =
+        DeviceRepository.state?.let { it.isActive && it.hasFeature(PRO_FEATURE) } == true
+
+    /** إذا انتهى الاشتراك أو أُغلق الفتح المجاني أثناء التشغيل، يرجع الوضع إلى «عادي» فوراً */
+    private fun enforcePro(s: DeviceState) {
+        if (!::view.isInitialized) return
+        val allowed = s.isActive && s.hasFeature(PRO_FEATURE)
+        if (!allowed && view.forcePro) {
+            view.forcePro = false
+            view.save()
+            view.invalidate()
+            proBoxRef?.visibility = View.GONE
+            rbNormalRef?.isChecked = true
+        }
+    }
+
     private val langListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Lang.KEY && ::controls.isInitialized && ::view.isInitialized) {
             rebuildControls()
@@ -456,6 +480,7 @@ class OverlayService : Service() {
         for (k in listOf("p1", "p2", "marker", "tl", "br")) handles.add(Handle(k))
         view.onChanged = { syncHandles() }
         buildControls()
+        DeviceRepository.addListener(proListener)
         prefs().registerOnSharedPreferenceChangeListener(langListener)
         syncHandles()
         view.post { syncHandles() }
@@ -950,11 +975,22 @@ class OverlayService : Service() {
         )
         forceBox.addView(proBox)
 
+        if (view.forcePro && !proAllowed()) {
+            view.forcePro = false
+            view.save()
+        }
+        rbNormalRef = rbNormal
+        proBoxRef = proBox
         rbNormal.isChecked = !view.forcePro
         rbPro.isChecked = view.forcePro
         proBox.visibility = if (view.forcePro) View.VISIBLE else View.GONE
         modeGroup.setOnCheckedChangeListener { _, checkedId ->
             val pro = checkedId == rbPro.id
+            if (pro && !proAllowed()) {
+                Toast.makeText(this, T("m_f_pro_locked"), Toast.LENGTH_SHORT).show()
+                rbNormal.isChecked = true
+                return@setOnCheckedChangeListener
+            }
             view.forcePro = pro
             proBox.visibility = if (pro) View.VISIBLE else View.GONE
             view.save(); view.invalidate()
@@ -1006,6 +1042,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        DeviceRepository.removeListener(proListener)
         DeviceRepository.release("overlay")
         gate?.cancel()
         gate = null
@@ -1018,5 +1055,10 @@ class OverlayService : Service() {
             runCatching { wm.removeView(view) }
         }
         super.onDestroy()
+    }
+
+    companion object {
+        /** مفتاح الميزة في allowed_features (يمكن منحه لجهاز بعينه من الخادم) */
+        const val PRO_FEATURE = "pro"
     }
 }
