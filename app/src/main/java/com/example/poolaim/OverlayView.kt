@@ -18,7 +18,7 @@ class OverlayView(ctx: Context) : View(ctx) {
     val p2 = PointF()
     val marker = PointF()
     val flags = linkedMapOf(
-        "lines" to true, "single" to false, "bank" to false, "double_bank" to true,
+        "lines" to true, "single" to false, "bank" to true, "double_bank" to false,
         "ghost" to false, "hud" to true, "animate" to false, "snap" to false, "glow" to true
     )
     var thickness = 2f
@@ -104,8 +104,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         flags["lines"] = true
         flags["ghost"] = false
         flags["single"] = false
-        flags["bank"] = false
-        flags["double_bank"] = true
+        flags["bank"] = true
+        flags["double_bank"] = false
         flags["snap"] = false
         flags["glow"] = true
         flags["hud"] = true
@@ -320,11 +320,10 @@ class OverlayView(ctx: Context) : View(ctx) {
         val hasAim = (dx != 0f || dy != 0f)
         val isSingle = flags["single"] == true
         val isBank = flags["bank"] == true
-        val isDouble = flags["double_bank"] == true
 
-        if (!aimHidden && hasAim && (isSingle || isBank || isDouble)) {
+        if (!aimHidden && hasAim && (isSingle || isBank)) {
             val len = hypot(dx, dy)
-            var maxBanks = if (isDouble) 4 else if (isBank) 2 else 1
+            val maxBanks = if (isBank) 2 else 1
             val bw = max(2f * d, th + d)
 
             var m: List<Pair<Pt, Pt>>
@@ -517,6 +516,12 @@ class OverlayView(ctx: Context) : View(ctx) {
         proCue = prefs.getInt("pro_cue", 10).coerceIn(1, 10)
         proPower = prefs.getInt("pro_power", 100).let { if (it in listOf(25, 50, 75, 100)) it else 100 }
         for (k in flags.keys.toList()) flags[k] = prefs.getBoolean("f_$k", flags[k]!!)
+        // خيار «4» أُزيل من زر C-8 (الوضع الاحترافي يحسب الارتدادات بنفسه): من كان عليه يُنقل إلى «2»
+        if (flags["double_bank"] == true) {
+            flags["double_bank"] = false
+            flags["bank"] = true
+        }
+        if (flags["single"] != true && flags["bank"] != true) flags["bank"] = true
         if (!prefs.contains("l")) return
         val l = prefs.getFloat("l", 0f); val t = prefs.getFloat("t", 0f)
         val r = prefs.getFloat("r", 0f); val b = prefs.getFloat("b", 0f)

@@ -75,8 +75,6 @@ object Lang {
         "d_single" to "A black line runs from C through 8 so you can see your aim direction.",
         "h_bank" to "2 Line",
         "d_bank" to "Extends the aim line off a cushion, up to 2 banks.",
-        "h_double" to "4 Line",
-        "d_double" to "Adds more cushion bounces, up to 4 banks.",
         "h_pockets" to "Pocket lines",
         "d_pockets" to "Drag the center dot. Lines run from it to all six pockets.",
         "h_ghost" to "Ghost ball",
@@ -96,6 +94,9 @@ object Lang {
         "m_f_normal" to "Normal",
         "m_f_pro" to "Pro",
         "m_f_pro_locked" to "Pro mode is for subscribers only",
+        "m_capture" to "Hide from screenshots & recording",
+        "m_capture_on" to "Hidden from screenshots and screen recording",
+        "m_capture_off" to "Visible in screenshots and screen recording",
         "m_f_cue" to "Cue force",
         "m_f_power" to "Power",
         "m_f_hint" to "Put C on the centre of the white ball and 8 on the centre of the target ball. The line ends where the ball stops.",
@@ -141,8 +142,6 @@ object Lang {
         "d_single" to "خط أسود يمتد من C عبر 8 ليوضح لك اتجاه التصويب.",
         "h_bank" to "خط 2",
         "d_bank" to "يمتد خط التصويب بعد الارتداد عن الجدار، حتى ارتدادين.",
-        "h_double" to "خط 4",
-        "d_double" to "يضيف ارتدادات أكثر عن الجدران، حتى 4 ارتدادات.",
         "h_pockets" to "خطوط الجيوب",
         "d_pockets" to "اسحب النقطة المركزية. تمتد خطوط منها إلى الجيوب الستة.",
         "h_ghost" to "الكرة الشبحية",
@@ -162,6 +161,9 @@ object Lang {
         "m_f_normal" to "عادي",
         "m_f_pro" to "احترافي",
         "m_f_pro_locked" to "ميزة احترافي للمشتركين فقط",
+        "m_capture" to "إخفاء من التصوير والتسجيل",
+        "m_capture_on" to "مخفي من لقطات الشاشة وتسجيل الشاشة",
+        "m_capture_off" to "يظهر في لقطات الشاشة وتسجيل الشاشة",
         "m_f_cue" to "قوة العصا",
         "m_f_power" to "قوة السحب",
         "m_f_hint" to "ضع C على مركز الكرة البيضاء و 8 على مركز الكرة المستهدفة. ينتهي الخط حيث تقف الكرة.",
@@ -290,10 +292,6 @@ class HowToDiagram(ctx: Context, private val kind: String) : View(ctx) {
                 aim(listOf(0.12f to 0.85f, 0.3f to 0.6f, 0.73f to 0.0f, 1.0f to 0.375f))
                 ball(0.12f, 0.85f, Color.WHITE); ball(0.3f, 0.6f, Color.BLACK)
             }
-            "double" -> {
-                aim(listOf(0.12f to 0.85f, 0.3f to 0.6f, 0.73f to 0.0f, 1.0f to 0.375f, 0.55f to 1.0f))
-                ball(0.12f, 0.85f, Color.WHITE); ball(0.3f, 0.6f, Color.BLACK)
-            }
             "ghost" -> {
                 ln(0.62f, 0.42f, 1.0f, 0.0f, cyan, 1.6f, true)
                 ln(0.15f, 0.78f, 0.54f, 0.51f, Color.argb(160, 0, 229, 255), 1.2f, true)
@@ -419,7 +417,10 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; alpha = 0.79f }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START; alpha = 0.79f
+            CapturePrivacy.apply(this@OverlayService, this)
+        }
         var attached = false
         private var sx = 0f
         private var sy = 0f
@@ -475,6 +476,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         )
         overlayParams.alpha = 0.79f
+        CapturePrivacy.apply(this, overlayParams)
         cutoutFull(overlayParams)
         wm.addView(view, overlayParams)
         for (k in listOf("p1", "p2", "marker", "tl", "br")) handles.add(Handle(k))
@@ -484,6 +486,19 @@ class OverlayService : Service() {
         prefs().registerOnSharedPreferenceChangeListener(langListener)
         syncHandles()
         view.post { syncHandles() }
+    }
+
+    /** يطبّق الحماية فوراً على كل النوافذ العائمة المفتوحة دون إعادة تشغيل الخدمة */
+    private fun setCaptureProtection(on: Boolean) {
+        CapturePrivacy.setEnabled(this, on)
+        if (::view.isInitialized && ::overlayParams.isInitialized && CapturePrivacy.apply(overlayParams, on))
+            runCatching { wm.updateViewLayout(view, overlayParams) }
+        if (::controls.isInitialized && ::controlsParams.isInitialized && CapturePrivacy.apply(controlsParams, on))
+            runCatching { wm.updateViewLayout(controls, controlsParams) }
+        for (h in handles) {
+            if (CapturePrivacy.apply(h.lp, on) && h.attached) runCatching { wm.updateViewLayout(h.v, h.lp) }
+        }
+        Toast.makeText(this, T(if (on) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
     }
 
     private fun syncHandles() {
@@ -716,7 +731,6 @@ class OverlayService : Service() {
             rowLines.addView(h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
 
-        addExclusiveCheck("4", "double_bank")
         addExclusiveCheck("2", "bank")
         addExclusiveCheck("1", "single")
         panel.addView(rowLines)
@@ -800,7 +814,10 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = startX; y = startY }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START; x = startX; y = startY
+            CapturePrivacy.apply(this@OverlayService, this)
+        }
 
         val ball = BallView(this)
         val slop = ViewConfiguration.get(this).scaledTouchSlop
@@ -1025,6 +1042,9 @@ class OverlayService : Service() {
         list.addView(glow, panelLp())
         list.addView(btn(T("m_theme")) { view.nextTheme() })
         list.addView(btn(T("m_hud")) { view.toggle("hud") })
+        list.addView(checkRow(T("m_capture"), CapturePrivacy.isEnabled(this), true) { on ->
+            setCaptureProtection(on)
+        }.apply { setPadding((8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt()) })
         list.addView(btn(T("m_reset")) {
             view.resetToDefaults()
             rebuildControls()

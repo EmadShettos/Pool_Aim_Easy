@@ -615,7 +615,6 @@ class MainActivity : Activity() {
             Triple("h_touch", "touch", "d_touch"),
             Triple("h_single", "single", "d_single"),
             Triple("h_bank", "bank", "d_bank"),
-            Triple("h_double", "double", "d_double"),
             Triple("h_pockets", "pockets", "d_pockets"),
             Triple("h_ghost", "ghost", "d_ghost")
         )

@@ -233,6 +233,7 @@ class NetworkGate(private val ctx: Context, private val wm: WindowManager) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             flags, PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.CENTER }
+        CapturePrivacy.apply(ctx, lp)
         wm.addView(box, lp)
         card = box
     }
