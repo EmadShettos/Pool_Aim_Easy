@@ -410,7 +410,10 @@ class MainActivity : Activity() {
                         startUpdateFlow()
                     }
                 }
-            } catch (e: Exception) {}
+            } catch (e: Exception) {
+            } finally {
+                runOnUiThread { onUpdateCheckFinished() }
+            }
         }
     }
 
@@ -612,7 +615,6 @@ class MainActivity : Activity() {
             Triple("h_touch", "touch", "d_touch"),
             Triple("h_single", "single", "d_single"),
             Triple("h_bank", "bank", "d_bank"),
-            Triple("h_double", "double", "d_double"),
             Triple("h_pockets", "pockets", "d_pockets"),
             Triple("h_ghost", "ghost", "d_ghost")
         )
@@ -652,210 +654,407 @@ class MainActivity : Activity() {
         build(y)
     }
 
-    private fun build(restoreY: Int) {
-        val sv = ScrollView(this).apply { isFillViewport = true }
-        scroll = sv
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(28), dp(16), dp(16))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF0B3D24.toInt(), 0xFF04170D.toInt())
-            )
+    // ===== الواجهة الرئيسية بأسلوب Snake: شريط علوي + محتوى + زر اشتراك + شريط سفلي =====
+    private var currentTab = "home"
+    private var idChip: TextView? = null
+    private var subscribeBtn: TextView? = null
+    private val deviceListener: (DeviceState) -> Unit = { s -> applyDeviceState(s) }
+
+    private fun applyDeviceState(s: DeviceState) {
+        idChip?.text = s.shownId()
+        subscribeBtn?.text = if (s.isFreeForAllOnly()) {
+            if (ar()) "احترافي مفعّل للجميع" else "Pro free for all"
+        } else if (s.isPremium) {
+            if (ar()) "VIP مفعّل" else "VIP Active"
+        } else {
+            if (ar()) "احصل على اشتراك" else "Get Subscription"
         }
-        fun lp() = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) }
+    }
 
-        val isAr = Lang.isAr(this)
+    private fun roundBg(color: Int, r: Int, stroke: Int = 0, strokeColor: Int = 0) =
+        GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(r).toFloat()
+            if (stroke > 0) setStroke(dp(stroke), strokeColor)
+        }
 
-        val langRow = LinearLayout(this).apply {
+    private fun iconButton(kind: String, tint: Int, onClick: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
+            background = roundBg(HomeTheme.TILE, 12)
+            addView(IconView(this@MainActivity, kind, tint), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            setOnClickListener { onClick() }
+        }
+
+    private fun topBar(): LinearLayout {
+        val s = DeviceRepository.init(this)
+        val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundBg(HomeTheme.SURFACE, 16)
+        }
+        val chip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(8), dp(6), dp(12), dp(6))
+            background = roundBg(HomeTheme.TILE, 12)
+            setOnClickListener { ProfileUi.showProfile(this@MainActivity) }
         }
-        val enBtn = smallBtn("\uD83C\uDDEC\uD83C\uDDE7  ${T("lang_en_btn")}", 0xFF0B0B0B.toInt(), gold) { switchLang(false) }
-        val arBtn = smallBtn("\uD83C\uDDF8\uD83C\uDDE6  ${T("lang_ar_btn")}", 0xFF0B0B0B.toInt(), gold) { switchLang(true) }
-        val exitBtn = smallBtn("\u2715  ${T("exit")}", 0xFF7F1D1D.toInt(), Color.WHITE) {
-            stopService(Intent(this, OverlayService::class.java))
-            finishAndRemoveTask()
+        chip.addView(IconView(this, "user", HomeTheme.TEXT), LinearLayout.LayoutParams(dp(20), dp(20)))
+        val idText = TextView(this).apply {
+            text = s.shownId(); textSize = 15f; setTextColor(HomeTheme.GOLD); letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(8), 0, 0, 0)
         }
-        val privacyBtn = smallBtn(
-            if (isAr) "سياسة الخصوصية" else "Privacy Policy",
-            0xFF0E5A6B.toInt(), Color.WHITE
-        ) { openPrivacyPolicy() }
+        idChip = idText
+        chip.addView(idText)
+        bar.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(iconButton("send", HomeTheme.TEXT) {
+            if (AppConfig.isTelegramConfigured()) ProfileUi.openTelegram(this, null) else ProfileUi.openWhatsApp(this, null)
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        bar.addView(iconButton("gear", HomeTheme.TEXT) { selectTab("settings") },
+            LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
+        return bar
+    }
 
-        val exitColumn = LinearLayout(this).apply {
+    private fun tile(kind: String, title: String, locked: Boolean, onClick: () -> Unit): LinearLayout {
+        val t = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(8), dp(6), dp(10))
+            background = roundBg(HomeTheme.TILE, 16)
+            setOnClickListener { onClick() }
         }
-        exitColumn.addView(exitBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        exitColumn.addView(privacyBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6) })
+        val art = FrameLayout(this).apply { background = roundBg(0xFF31313A.toInt(), 14) }
+        art.addView(IconView(this, kind, HomeTheme.TEXT), FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+        if (locked) {
+            art.addView(IconView(this, "lock"), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(4); marginEnd = dp(4)
+            })
+        }
+        t.addView(art, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(86)))
+        t.addView(TextView(this).apply {
+            text = title; textSize = 12f; setTextColor(HomeTheme.TEXT)
+            gravity = Gravity.CENTER; maxLines = 2
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        return t
+    }
 
-        val leftV: View = if (isAr) enBtn else exitColumn
-        val rightV: View = if (isAr) exitColumn else arBtn
-        langRow.addView(leftV, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        langRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        langRow.addView(rightV, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(langRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    private fun tileGrid(items: List<View>): LinearLayout {
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.chunked(3).forEachIndexed { i, rowItems ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 3) {
+                val v = rowItems.getOrNull(k) ?: View(this)
+                row.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (k > 0) marginStart = dp(10)
+                })
+            }
+            grid.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                if (i > 0) topMargin = dp(10)
+            })
+        }
+        return grid
+    }
 
-        val slider = VideoSliderView(this)
-        videoSlider = slider
-        root.addView(slider, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = dp(14)
-            bottomMargin = dp(6)
-        })
-
-        val card = helpCard { sv.smoothScrollTo(0, 0) }
-
-        statusView = null
+    private fun onStartPressed() {
+        val isAr = ar()
         if (isUpdateRequired) {
-            val updateBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-                background = GradientDrawable().apply {
-                    setColor(0xFF1E293B.toInt())
-                    cornerRadius = dp(14).toFloat()
-                    setStroke(dp(2), 0xFF38BDF8.toInt())
-                }
-            }
-            updateBox.addView(label(
-                if (isAr) "⚠️ يتوفر تحديث جديد للتطبيق!" else "⚠️ New update available!",
-                16f, 0xFF38BDF8.toInt(), true, true
-            ))
-            val st = label(
-                if (statusText.isNotEmpty()) statusText
-                else if (isAr) "جارٍ التجهيز..." else "Preparing...",
-                12f, Color.WHITE, false, true
-            )
-            statusView = st
-            updateBox.addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            })
-
-            val updateNowBtn = styled(
-                if (isAr) "إعادة المحاولة / تحديث الآن 🚀" else "Retry / Update now 🚀",
-                0xFF10B981.toInt(), Color.WHITE
-            ) { startUpdateFlow() }
-            updateBox.addView(updateNowBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
-            })
-
-            if (updateFailed) {
-                updateBox.addView(
-                    styled(
-                        if (isAr) "تنزيل وتثبيت يدوي" else "Download & install manually",
-                        0xFF0B0B0B.toInt(), gold
-                    ) { startManualDownload() },
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(8) }
-                )
-            }
-
-            root.addView(updateBox, lp())
+            Toast.makeText(
+                this,
+                if (isAr) "جارٍ التحديث، انتظر اكتمال التثبيت" else "Updating, please wait for the install to finish",
+                Toast.LENGTH_LONG
+            ).show()
+            return
         }
-
-        root.addView(styled(T("grant"), 0xFF14532D.toInt(), Color.WHITE) {
+        val st = DeviceRepository.state
+        if (st != null && !st.isActive) {
+            Toast.makeText(this, if (isAr) "هذا الجهاز موقوف. تواصل مع المطور" else "This device is suspended. Contact the developer", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            pendingStart = true
+            Toast.makeText(this, T("grant_first"), Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }, lp())
+        } else {
+            launchOverlay()
+        }
+    }
 
-        val startBtnLabel = if (isUpdateRequired) {
-            if (isAr) "🔒 قفل التشغيل (يجب التحديث أولاً)" else "🔒 Locked (Update required)"
-        } else T("start")
+    private fun sectionHeader(title: String, count: Int?): LinearLayout {
+        val h = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundBg(HomeTheme.SURFACE, 12)
+        }
+        h.addView(TextView(this).apply { text = title; textSize = 13f; setTextColor(HomeTheme.TEXT); typeface = Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (count != null) h.addView(TextView(this).apply { text = count.toString(); textSize = 13f; setTextColor(HomeTheme.MUTED) })
+        return h
+    }
 
-        val startBtnBg = if (isUpdateRequired) 0xFF4B5563.toInt() else gold
-        val startBtnFg = if (isUpdateRequired) Color.LTGRAY else Color.BLACK
-
-        root.addView(styled(startBtnLabel, startBtnBg, startBtnFg) {
-            if (isUpdateRequired) {
-                Toast.makeText(
-                    this,
-                    if (isAr) "جارٍ التحديث، انتظر اكتمال التثبيت"
-                    else "Updating, please wait for the install to finish",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@styled
-            }
-            if (!Settings.canDrawOverlays(this)) {
-                pendingStart = true
-                Toast.makeText(this, T("grant_first"), Toast.LENGTH_LONG).show()
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            } else {
-                launchOverlay()
-            }
-        }, lp())
-
-        root.addView(styled(T("stop_overlay"), 0xFF7F1D1D.toInt(), Color.WHITE) {
-            stopService(Intent(this, OverlayService::class.java))
-        }, lp())
-
-        root.addView(styled(if (isAr) "كيف تثبت التطبيق وكيف تلعب" else "How to install & play", 0xFF0B0B0B.toInt(), gold) {
-            sv.post { sv.smoothScrollTo(0, card.top) }
-        }, lp())
-
-        // مستطيل المطور الأصلي الكلاسيكي مع زر الواتس في داخله كما في نسخة main تماماً
-        val strip = LinearLayout(this).apply {
+    private fun updateBox(isAr: Boolean): LinearLayout {
+        val updateBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(64), dp(10), dp(64), dp(10))
-            background = GradientDrawable().apply {
-                setColor(0xFF0B0B0B.toInt())
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(2), gold)
-            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = roundBg(0xFF1E293B.toInt(), 14, 2, HomeTheme.BLUE)
         }
-        strip.addView(label(T("dev"), 14f, gold, true, true))
-        strip.addView(label(T("whatsapp"), 13f, 0xFFEAEAEA.toInt(), false, true),
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) })
-        val goBtn = Button(this).apply {
-            text = if (isAr) "اذهب" else "Go"
-            isAllCaps = false
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.BLACK)
-            minWidth = 0
-            minHeight = 0
-            minimumWidth = 0
-            minimumHeight = 0
-            setPadding(dp(20), dp(4), dp(20), dp(4))
-            background = GradientDrawable().apply {
-                setColor(gold)
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener { openWhatsApp() }
+        updateBox.addView(label(
+            if (isAr) "⚠️ يتوفر تحديث جديد للتطبيق!" else "⚠️ New update available!",
+            16f, HomeTheme.BLUE, true, true
+        ))
+        val st = label(
+            if (statusText.isNotEmpty()) statusText else if (isAr) "جارٍ التجهيز..." else "Preparing...",
+            12f, Color.WHITE, false, true
+        )
+        statusView = st
+        updateBox.addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        updateBox.addView(styled(
+            if (isAr) "إعادة المحاولة / تحديث الآن 🚀" else "Retry / Update now 🚀",
+            0xFF10B981.toInt(), Color.WHITE
+        ) { startUpdateFlow() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+        if (updateFailed) {
+            updateBox.addView(
+                styled(if (isAr) "تنزيل وتثبيت يدوي" else "Download & install manually", 0xFF0B0B0B.toInt(), gold) { startManualDownload() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            )
         }
-        strip.addView(goBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-        root.addView(strip, lp())
+        return updateBox
+    }
 
-        root.addView(BannerView(this), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(430)
-        ).apply { topMargin = dp(14) })
+    private fun settingsRow(kind: String, title: String, sub: String?, onClick: () -> Unit): LinearLayout {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = roundBg(HomeTheme.SURFACE, 14)
+            setOnClickListener { onClick() }
+        }
+        r.addView(IconView(this, kind, HomeTheme.TEXT), LinearLayout.LayoutParams(dp(26), dp(26)))
+        val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        t.addView(TextView(this).apply { text = title; textSize = 14f; setTextColor(HomeTheme.TEXT); typeface = Typeface.DEFAULT_BOLD })
+        if (sub != null) t.addView(TextView(this).apply { text = sub; textSize = 12f; setTextColor(HomeTheme.MUTED) })
+        r.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        r.addView(TextView(this).apply { text = if (ar()) "‹" else "›"; textSize = 20f; setTextColor(HomeTheme.MUTED) })
+        return r
+    }
 
-        root.addView(card, LinearLayout.LayoutParams(
+    private fun bottomNav(): LinearLayout {
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = roundBg(HomeTheme.SURFACE, 18)
+        }
+        val tabs = listOf("home" to "home", "help" to "book", "contact" to "chat", "settings" to "gear")
+        for ((key, icon) in tabs) {
+            val on = key == currentTab
+            val cell = FrameLayout(this).apply {
+                background = if (on) roundBg(HomeTheme.TILE, 14) else null
+                setOnClickListener { selectTab(key) }
+            }
+            cell.addView(IconView(this, icon, if (on) HomeTheme.GOLD else HomeTheme.MUTED),
+                FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            nav.addView(cell, LinearLayout.LayoutParams(0, dp(46), 1f))
+        }
+        return nav
+    }
+
+    private fun selectTab(tab: String) {
+        if (tab == "contact") {
+            ProfileUi.showSubscribe(this)
+            return
+        }
+        if (tab == currentTab) {
+            scroll?.smoothScrollTo(0, 0)
+            return
+        }
+        currentTab = tab
+        build(0)
+    }
+
+    // ===== شاشة البداية: اسم التطبيق في المنتصف ودائرة تدور أثناء فحص التحديث =====
+    private var splashActive = false
+    private var splashStartedAt = 0L
+    private var updateCheckDone = false
+    private val SPLASH_MIN_MS = 1200L
+    private val SPLASH_MAX_MS = 6000L
+    private val splashTimeout = Runnable { endSplash() }
+
+    private fun showSplash() {
+        splashActive = true
+        splashStartedAt = System.currentTimeMillis()
+        updateCheckDone = false
+        val root = FrameLayout(this).apply { setBackgroundColor(HomeTheme.BG) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        col.addView(TextView(this).apply {
+            text = AppConfig.APP_NAME; textSize = 28f; setTextColor(HomeTheme.TEXT)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        col.addView(SpinnerView(this), LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+            topMargin = dp(18); gravity = Gravity.CENTER_HORIZONTAL
+        })
+        root.addView(col, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        setContentView(root)
+        ui.postDelayed(splashTimeout, SPLASH_MAX_MS)
+    }
+
+    private fun onUpdateCheckFinished() {
+        updateCheckDone = true
+        if (!splashActive) return
+        val left = SPLASH_MIN_MS - (System.currentTimeMillis() - splashStartedAt)
+        ui.removeCallbacks(splashTimeout)
+        if (left > 0) ui.postDelayed(splashTimeout, left) else endSplash()
+    }
+
+    private fun endSplash() {
+        if (!splashActive || isFinishing || isDestroyed) return
+        splashActive = false
+        ui.removeCallbacks(splashTimeout)
+        build(0)
+    }
+
+    /** عند وجود تحديث: شاشة التحديث فقط قبل الدخول إلى الواجهة. */
+    private fun buildUpdateOnly(isAr: Boolean) {
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(HomeTheme.BG)
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        screen.addView(TextView(this).apply {
+            text = AppConfig.APP_NAME; textSize = 28f; setTextColor(HomeTheme.TEXT)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        screen.addView(updateBox(isAr), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(24)
+        })
+        setContentView(screen)
+    }
+
+    private fun build(restoreY: Int) {
+        val isAr = isArSafe()
+        if (splashActive) return
+        videoSlider?.release()
+        videoSlider = null
+        statusView = null
+        if (isUpdateRequired) {
+            scroll = null
+            idChip = null
+            subscribeBtn = null
+            buildUpdateOnly(isAr)
+            return
+        }
+
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(HomeTheme.BG)
+            setPadding(dp(12), dp(28), dp(12), dp(10))
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        screen.addView(topBar(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val sv = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
+        scroll = sv
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
+        fun lp(top: Int = 10) = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(14) })
+        ).apply { topMargin = dp(top) }
 
-        sv.addView(root)
-        setContentView(sv)
+        when (currentTab) {
+            "help" -> {
+                content.addView(BannerView(this), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)))
+                content.addView(helpCard { sv.smoothScrollTo(0, 0) }, lp(12))
+            }
+            "settings" -> {
+                content.addView(sectionHeader(if (isAr) "الإعدادات" else "Settings", null), lp(0))
+                content.addView(settingsRow("user", if (isAr) "الملف الشخصي" else "Profile",
+                    "ID: " + DeviceRepository.init(this).shownId()) { ProfileUi.showProfile(this) }, lp())
+                content.addView(settingsRow("lang", if (isAr) "اللغة" else "Language",
+                    if (isAr) "العربية ← اضغط للتبديل إلى English" else "English → tap to switch to العربية") {
+                    switchLang(!isAr)
+                }, lp())
+                val captureOn = CapturePrivacy.isEnabled(this)
+                content.addView(settingsRow("lock", if (isAr) "الحماية" else "Protection",
+                    if (captureOn) (if (isAr) "مفعّل • اضغط للإيقاف" else "On • tap to turn off")
+                    else (if (isAr) "متوقف • اضغط للتفعيل" else "Off • tap to turn on")) {
+                    val next = !CapturePrivacy.isEnabled(this)
+                    CapturePrivacy.setEnabled(this, next)
+                    Toast.makeText(this, T(if (next) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
+                    build(scroll?.scrollY ?: 0)
+                }, lp())
+                content.addView(settingsRow("shield", if (isAr) "الأذونات" else "Permissions",
+                    if (isAr) "الظهور فوق التطبيقات • تثبيت التطبيقات" else "Display over apps • Install unknown apps") {
+                    ProfileUi.showPermissions(this)
+                }, lp())
+                content.addView(settingsRow("privacy", if (isAr) "سياسة الخصوصية" else "Privacy Policy", null) { openPrivacyPolicy() }, lp())
+                content.addView(settingsRow("whatsapp", T("dev"), T("whatsapp")) { ProfileUi.openWhatsApp(this, null) }, lp())
+                content.addView(settingsRow("exit", T("exit"), null) {
+                    stopService(Intent(this, OverlayService::class.java))
+                    finishAndRemoveTask()
+                }, lp())
+            }
+            else -> {
+                val slider = VideoSliderView(this)
+                videoSlider = slider
+                content.addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                if (isUpdateRequired) content.addView(updateBox(isAr), lp())
+                val tools = listOf(
+                    tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
+                    tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
+                    tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
+                    tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
+                )
+                content.addView(sectionHeader(if (isAr) "أدوات التطبيق" else "App tools", tools.size), lp())
+                content.addView(tileGrid(tools), lp())
+            }
+        }
+        sv.addView(content)
+        screen.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val sub = TextView(this).apply {
+            textSize = 15f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(HomeTheme.PURPLE, HomeTheme.PURPLE_DARK)).apply { cornerRadius = dp(12).toFloat() }
+            setOnClickListener { ProfileUi.showSubscribe(this@MainActivity) }
+        }
+        subscribeBtn = sub
+        screen.addView(sub, lp(8))
+        screen.addView(bottomNav(), lp(8))
+
+        applyDeviceState(DeviceRepository.init(this))
+        setContentView(screen)
         if (restoreY > 0) sv.post { sv.scrollTo(0, restoreY) }
+    }
+
+    private fun isArSafe() = Lang.isAr(this)
+
+    override fun onStart() {
+        super.onStart()
+        DeviceRepository.addListener(deviceListener)
+        DeviceRepository.acquire(this, "activity")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        DeviceRepository.release("activity")
+        DeviceRepository.removeListener(deviceListener)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        build(0)
+        showSplash()
     }
 
     override fun onResume() {
@@ -897,6 +1096,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacks(manualPoll)
+        ui.removeCallbacks(splashTimeout)
         videoSlider?.release()
     }
 }

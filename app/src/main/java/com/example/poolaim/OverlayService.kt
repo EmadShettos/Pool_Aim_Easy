@@ -34,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -74,8 +75,6 @@ object Lang {
         "d_single" to "A black line runs from C through 8 so you can see your aim direction.",
         "h_bank" to "2 Line",
         "d_bank" to "Extends the aim line off a cushion, up to 2 banks.",
-        "h_double" to "4 Line",
-        "d_double" to "Adds more cushion bounces, up to 4 banks.",
         "h_pockets" to "Pocket lines",
         "d_pockets" to "Drag the center dot. Lines run from it to all six pockets.",
         "h_ghost" to "Ghost ball",
@@ -94,6 +93,10 @@ object Lang {
         "m_force" to "Force (cue & power)",
         "m_f_normal" to "Normal",
         "m_f_pro" to "Pro",
+        "m_f_pro_locked" to "Pro mode is for subscribers only",
+        "m_capture" to "Protection",
+        "m_capture_on" to "Hidden from screenshots and screen recording",
+        "m_capture_off" to "Visible in screenshots and screen recording",
         "m_f_cue" to "Cue force",
         "m_f_power" to "Power",
         "m_f_hint" to "Put C on the centre of the white ball and 8 on the centre of the target ball. The line ends where the ball stops.",
@@ -139,8 +142,6 @@ object Lang {
         "d_single" to "خط أسود يمتد من C عبر 8 ليوضح لك اتجاه التصويب.",
         "h_bank" to "خط 2",
         "d_bank" to "يمتد خط التصويب بعد الارتداد عن الجدار، حتى ارتدادين.",
-        "h_double" to "خط 4",
-        "d_double" to "يضيف ارتدادات أكثر عن الجدران، حتى 4 ارتدادات.",
         "h_pockets" to "خطوط الجيوب",
         "d_pockets" to "اسحب النقطة المركزية. تمتد خطوط منها إلى الجيوب الستة.",
         "h_ghost" to "الكرة الشبحية",
@@ -159,6 +160,10 @@ object Lang {
         "m_force" to "القوة (العصا & السحب)",
         "m_f_normal" to "عادي",
         "m_f_pro" to "احترافي",
+        "m_f_pro_locked" to "ميزة احترافي للمشتركين فقط",
+        "m_capture" to "الحماية",
+        "m_capture_on" to "مخفي من لقطات الشاشة وتسجيل الشاشة",
+        "m_capture_off" to "يظهر في لقطات الشاشة وتسجيل الشاشة",
         "m_f_cue" to "قوة العصا",
         "m_f_power" to "قوة السحب",
         "m_f_hint" to "ضع C على مركز الكرة البيضاء و 8 على مركز الكرة المستهدفة. ينتهي الخط حيث تقف الكرة.",
@@ -287,10 +292,6 @@ class HowToDiagram(ctx: Context, private val kind: String) : View(ctx) {
                 aim(listOf(0.12f to 0.85f, 0.3f to 0.6f, 0.73f to 0.0f, 1.0f to 0.375f))
                 ball(0.12f, 0.85f, Color.WHITE); ball(0.3f, 0.6f, Color.BLACK)
             }
-            "double" -> {
-                aim(listOf(0.12f to 0.85f, 0.3f to 0.6f, 0.73f to 0.0f, 1.0f to 0.375f, 0.55f to 1.0f))
-                ball(0.12f, 0.85f, Color.WHITE); ball(0.3f, 0.6f, Color.BLACK)
-            }
             "ghost" -> {
                 ln(0.62f, 0.42f, 1.0f, 0.0f, cyan, 1.6f, true)
                 ln(0.15f, 0.78f, 0.54f, 0.51f, Color.argb(160, 0, 229, 255), 1.2f, true)
@@ -344,12 +345,47 @@ class OverlayService : Service() {
     private var gate: NetworkGate? = null
     private var overlayStarted = false
 
+    // ===== قفل ميزة «احترافي»: القرار من الخادم فقط (اشتراك ساري أو فتح مجاني للجميع) =====
+    private var rbNormalRef: RadioButton? = null
+    private var proBoxRef: View? = null
+    private val proListener: (DeviceState) -> Unit = { s -> enforcePro(s) }
+
+    private fun proAllowed(): Boolean =
+        DeviceRepository.state?.let { it.isActive && it.hasFeature(PRO_FEATURE) } == true
+
+    /** إذا انتهى الاشتراك أو أُغلق الفتح المجاني أثناء التشغيل، يرجع الوضع إلى «عادي» فوراً */
+    private fun enforcePro(s: DeviceState) {
+        if (!::view.isInitialized) return
+        val allowed = s.isActive && s.hasFeature(PRO_FEATURE)
+        if (!allowed && view.forcePro) {
+            view.forcePro = false
+            view.save()
+            view.invalidate()
+            proBoxRef?.visibility = View.GONE
+            rbNormalRef?.isChecked = true
+        }
+    }
+
     private val langListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Lang.KEY && ::controls.isInitialized && ::view.isInitialized) {
             rebuildControls()
             view.invalidate()
+        } else if (key == CapturePrivacy.KEY) {
+            // التغيير قد يأتي من القائمة العائمة أو من إعدادات الواجهة الرئيسية: نطبّقه فوراً ونحدّث الخانة
+            val on = CapturePrivacy.isEnabled(this)
+            applyCaptureToWindows(on)
+            captureCb?.let { cb ->
+                if (cb.isChecked != on) {
+                    captureSyncing = true
+                    cb.isChecked = on
+                    captureSyncing = false
+                }
+            }
         }
     }
+
+    private var captureCb: CheckBox? = null
+    private var captureSyncing = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -395,7 +431,10 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; alpha = 0.79f }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START; alpha = 0.79f
+            CapturePrivacy.apply(this@OverlayService, this)
+        }
         var attached = false
         private var sx = 0f
         private var sy = 0f
@@ -439,6 +478,7 @@ class OverlayService : Service() {
     private fun startOverlay() {
         if (overlayStarted) return
         overlayStarted = true
+        DeviceRepository.acquire(this, "overlay")
         view = OverlayView(this)
         overlayParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -450,14 +490,27 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         )
         overlayParams.alpha = 0.79f
+        CapturePrivacy.apply(this, overlayParams)
         cutoutFull(overlayParams)
         wm.addView(view, overlayParams)
         for (k in listOf("p1", "p2", "marker", "tl", "br")) handles.add(Handle(k))
         view.onChanged = { syncHandles() }
         buildControls()
+        DeviceRepository.addListener(proListener)
         prefs().registerOnSharedPreferenceChangeListener(langListener)
         syncHandles()
         view.post { syncHandles() }
+    }
+
+    /** يطبّق الحماية فوراً على كل النوافذ العائمة المفتوحة دون إعادة تشغيل الخدمة */
+    private fun applyCaptureToWindows(on: Boolean) {
+        if (::view.isInitialized && ::overlayParams.isInitialized && CapturePrivacy.apply(overlayParams, on))
+            runCatching { wm.updateViewLayout(view, overlayParams) }
+        if (::controls.isInitialized && ::controlsParams.isInitialized && CapturePrivacy.apply(controlsParams, on))
+            runCatching { wm.updateViewLayout(controls, controlsParams) }
+        for (h in handles) {
+            if (CapturePrivacy.apply(h.lp, on) && h.attached) runCatching { wm.updateViewLayout(h.v, h.lp) }
+        }
     }
 
     private fun syncHandles() {
@@ -690,7 +743,6 @@ class OverlayService : Service() {
             rowLines.addView(h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
 
-        addExclusiveCheck("4", "double_bank")
         addExclusiveCheck("2", "bank")
         addExclusiveCheck("1", "single")
         panel.addView(rowLines)
@@ -774,7 +826,10 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = startX; y = startY }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START; x = startX; y = startY
+            CapturePrivacy.apply(this@OverlayService, this)
+        }
 
         val ball = BallView(this)
         val slop = ViewConfiguration.get(this).scaledTouchSlop
@@ -949,11 +1004,22 @@ class OverlayService : Service() {
         )
         forceBox.addView(proBox)
 
+        if (view.forcePro && !proAllowed()) {
+            view.forcePro = false
+            view.save()
+        }
+        rbNormalRef = rbNormal
+        proBoxRef = proBox
         rbNormal.isChecked = !view.forcePro
         rbPro.isChecked = view.forcePro
         proBox.visibility = if (view.forcePro) View.VISIBLE else View.GONE
         modeGroup.setOnCheckedChangeListener { _, checkedId ->
             val pro = checkedId == rbPro.id
+            if (pro && !proAllowed()) {
+                Toast.makeText(this, T("m_f_pro_locked"), Toast.LENGTH_SHORT).show()
+                rbNormal.isChecked = true
+                return@setOnCheckedChangeListener
+            }
             view.forcePro = pro
             proBox.visibility = if (pro) View.VISIBLE else View.GONE
             view.save(); view.invalidate()
@@ -988,6 +1054,14 @@ class OverlayService : Service() {
         list.addView(glow, panelLp())
         list.addView(btn(T("m_theme")) { view.nextTheme() })
         list.addView(btn(T("m_hud")) { view.toggle("hud") })
+        val captureRow = checkRow(T("m_capture"), CapturePrivacy.isEnabled(this), true) { on ->
+            if (!captureSyncing) {
+                CapturePrivacy.setEnabled(this, on)
+                Toast.makeText(this, T(if (on) "m_capture_on" else "m_capture_off"), Toast.LENGTH_SHORT).show()
+            }
+        }.apply { setPadding((8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt(), (2 * d).toInt()) }
+        captureCb = captureRow.getChildAt(1) as? CheckBox
+        list.addView(captureRow)
         list.addView(btn(T("m_reset")) {
             view.resetToDefaults()
             rebuildControls()
@@ -1005,6 +1079,8 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        DeviceRepository.removeListener(proListener)
+        DeviceRepository.release("overlay")
         gate?.cancel()
         gate = null
         runCatching { prefs().unregisterOnSharedPreferenceChangeListener(langListener) }
@@ -1016,5 +1092,10 @@ class OverlayService : Service() {
             runCatching { wm.removeView(view) }
         }
         super.onDestroy()
+    }
+
+    companion object {
+        /** مفتاح الميزة في allowed_features (يمكن منحه لجهاز بعينه من الخادم) */
+        const val PRO_FEATURE = "pro"
     }
 }

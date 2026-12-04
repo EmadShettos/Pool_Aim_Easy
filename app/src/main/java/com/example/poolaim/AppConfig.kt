@@ -1,0 +1,41 @@
+package com.example.poolaim
+
+/**
+ * ملف الثوابت: ضع هنا رابط Supabase ومفتاحه ووسائل التواصل الخاصة بك.
+ * المفتاح المطلوب هو مفتاح anon / publishable فقط. لا تضع مفتاح service_role هنا أبداً.
+ */
+object AppConfig {
+    // ===== Supabase =====
+    // Supabase > Project Settings > API > Project URL
+    const val SUPABASE_URL = "https://wnyzgcoakeoekgqcrubp.supabase.co"
+    // Supabase > Project Settings > API Keys > Publishable key (sb_publishable_...)
+    const val SUPABASE_ANON_KEY = "sb_publishable_RudAFTL3yw6vkTmjPzwlSg_PnKx0AwZ"
+
+    // ===== وسائل التواصل =====
+    // رقم الواتساب بالصيغة الدولية بدون + ولا مسافات
+    const val WHATSAPP_NUMBER = "201093532277"
+    // يوزر التليجرام بدون @ (الرابط: t.me/Shettos00)
+    const val TELEGRAM_USERNAME = "Shettos00"
+    // البريد الإلكتروني
+    const val SUPPORT_EMAIL = "YOUR_EMAIL@example.com"
+
+    // ===== هوية التطبيق =====
+    const val APP_NAME = "Pool Aim Easy"
+    const val PLATFORM = "android"
+    // ملح ثابت لتوليد معرّف الجهاز. لا تغيّره بعد النشر، وإلا تتغير معرّفات كل المستخدمين.
+    const val DEVICE_ID_SALT = "PoolAimEasy::EmadShettos::v1"
+
+    // ===== النبضة =====
+    const val HEARTBEAT_INTERVAL_MS = 120_000L
+    const val NETWORK_TIMEOUT_MS = 8_000
+
+    fun isSupabaseConfigured(): Boolean =
+        SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.contains("YOUR_") &&
+            SUPABASE_ANON_KEY.isNotBlank() && !SUPABASE_ANON_KEY.contains("YOUR_")
+
+    fun isTelegramConfigured(): Boolean =
+        TELEGRAM_USERNAME.isNotBlank() && !TELEGRAM_USERNAME.contains("YOUR_")
+
+    fun isEmailConfigured(): Boolean =
+        SUPPORT_EMAIL.contains("@") && !SUPPORT_EMAIL.contains("YOUR_")
+}
