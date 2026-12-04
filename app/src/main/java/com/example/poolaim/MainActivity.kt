@@ -984,7 +984,7 @@ class MainActivity : Activity() {
                     switchLang(!isAr)
                 }, lp())
                 val captureOn = CapturePrivacy.isEnabled(this)
-                content.addView(settingsRow("lock", if (isAr) "إخفاء من التصوير والتسجيل" else "Hide from screenshots & recording",
+                content.addView(settingsRow("lock", if (isAr) "الحماية" else "Protection",
                     if (captureOn) (if (isAr) "مفعّل • اضغط للإيقاف" else "On • tap to turn off")
                     else (if (isAr) "متوقف • اضغط للتفعيل" else "Off • tap to turn on")) {
                     val next = !CapturePrivacy.isEnabled(this)
