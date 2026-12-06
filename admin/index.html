@@ -183,6 +183,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         <button id="bulkBtn" class="btn btn-gold w-full" type="submit">إضافة الأيام</button>
         <p class="text-[13px] text-[var(--mute)]">تُضاف الأيام فوق الرصيد المتبقي لكل جهاز حسب توقيت الخادم.</p>
       </form>
+
+      <hr class="my-5" style="border-color:var(--line)">
+      <h3 class="font-bold text-[16px] mb-2">تنظيف الأجهزة الخاملة</h3>
+      <p class="text-[13px] text-[var(--mute)] mb-3">يحذف نهائياً الأجهزة المجانية غير المحظورة التي لم تفعّل أي مفتاح ولم تظهر منذ 90 يوماً. المشتركون والمحظورون والعملاء السابقون لا يُحذفون. يُعاد تسجيل الجهاز تلقائياً إن عاد صاحبه. يعمل تلقائياً يومياً أيضاً.</p>
+      <button id="cleanupBtn" class="btn btn-soft w-full" type="button">معاينة وتنظيف</button>
     </section>
 
     <!-- مولّد المفاتيح -->
@@ -551,6 +556,26 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       try {
         const n = await rpc("admin_extend_all", { p_days: days, p_only_active_pro: onlyPro });
         toast("تمت إضافة " + days + " يوم إلى " + fmtInt(n) + " جهاز");
+        loadStats(); loadDevices();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
+  $("cleanupBtn").addEventListener("click", async () => {
+    let n;
+    try { n = await busy($("cleanupBtn"), () => rpc("admin_cleanup_stale_count", { p_days: 90 })); }
+    catch (err) { toast(errMsg(err), "err"); return; }
+    if (!n) { toast("لا توجد أجهزة خاملة للحذف الآن", ""); return; }
+    const ok = await openModal({
+      title: "حذف " + fmtInt(n) + " جهاز خامل؟",
+      body: "يُحذف نهائياً كل جهاز مجاني غير محظور لم يفعّل مفتاحاً ولم يظهر منذ 90 يوماً. لا يُحذف أي مشترك أو محظور أو عميل سبق أن فعّل مفتاحاً.",
+      ok: "حذف", danger: true
+    });
+    if (!ok) return;
+    await busy($("cleanupBtn"), async () => {
+      try {
+        const d = await rpc("admin_cleanup_stale", { p_days: 90 });
+        toast("تم حذف " + fmtInt(d) + " جهاز خامل");
         loadStats(); loadDevices();
       } catch (err) { toast(errMsg(err), "err"); }
     });
