@@ -343,11 +343,26 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         <div><label class="lbl" for="annTitle">العنوان (حتى 80 حرفاً)</label><input id="annTitle" class="inp" type="text" maxlength="80" required placeholder="مثال: تحديث جديد متاح"></div>
         <div><label class="lbl" for="annBody">الرسالة (حتى 600 حرف) <span id="annCount" class="mono">0/600</span></label>
           <textarea id="annBody" class="inp" rows="4" maxlength="600" required placeholder="اكتب الرسالة. الروابط التي تبدأ بـ https:// تصبح قابلة للضغط."></textarea></div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="lbl" for="annAudience">يظهر لـ</label>
-            <select id="annAudience" class="inp"><option value="all">جميع المستخدمين</option><option value="free">غير المشتركين فقط</option><option value="pro">المشتركين فقط</option></select></div>
-          <div><label class="lbl" for="annDays">مدة الظهور بالأيام (1–365)</label><input id="annDays" class="inp mono" type="number" min="1" max="365" value="7" inputmode="numeric"></div>
-        </div>
+        <div><label class="lbl" for="annAudience">يظهر لـ</label>
+          <select id="annAudience" class="inp"><option value="all">جميع المستخدمين</option><option value="free">غير المشتركين فقط</option><option value="pro">المشتركين فقط</option></select></div>
+        <fieldset style="border:0;padding:0;margin:0;min-width:0">
+          <legend class="lbl">مدة الظهور (من 5 دقائق إلى 365 يوماً)</legend>
+          <div class="flex flex-wrap gap-2 mb-3" id="annPresets">
+            <button type="button" class="chip" data-m="30">30 دقيقة</button>
+            <button type="button" class="chip" data-m="60">ساعة</button>
+            <button type="button" class="chip" data-m="360">6 ساعات</button>
+            <button type="button" class="chip" data-m="1440">يوم</button>
+            <button type="button" class="chip" data-m="4320">3 أيام</button>
+            <button type="button" class="chip" data-m="10080">أسبوع</button>
+            <button type="button" class="chip" data-m="43200">شهر</button>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div><label class="lbl" for="annD">أيام</label><input id="annD" class="inp mono" type="number" min="0" max="365" step="1" value="7" inputmode="numeric"></div>
+            <div><label class="lbl" for="annH">ساعات</label><input id="annH" class="inp mono" type="number" min="0" max="23" step="1" value="0" inputmode="numeric"></div>
+            <div><label class="lbl" for="annM">دقائق</label><input id="annM" class="inp mono" type="number" min="0" max="59" step="1" value="0" inputmode="numeric"></div>
+          </div>
+          <p id="annEnds" class="text-[13px] mt-2" aria-live="polite"></p>
+        </fieldset>
         <button id="annBtn" class="btn btn-main w-full" type="submit">إرسال الإعلان</button>
       </form>
       <div class="flex items-center gap-2 mt-6 mb-2">
@@ -361,12 +376,18 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 
     <!-- سجل العمليات -->
     <section id="sAudit" class="card p-5 sm:p-6 jump" aria-labelledby="hAudit">
-      <div class="flex items-center gap-3 mb-1">
-        <h2 id="hAudit" class="text-[20px] font-bold">سجل العمليات</h2>
-        <button type="button" class="fold-btn ms-auto" data-fold="audit" aria-controls="auditPanel" aria-expanded="true" aria-label="إظهار أو إخفاء سجل العمليات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      </div>
+      <h2 id="hAudit" class="text-[20px] font-bold mb-1">سجل العمليات</h2>
       <p class="text-[13px] text-[var(--mute)] mb-3">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم، ولا يمكن تعديله من اللوحة. يُحتفظ به سنة.</p>
       <p id="auditLast" class="text-[13px] mb-3"></p>
+      <div class="flex flex-wrap items-center gap-2 mb-3" id="auditFilters">
+        <button type="button" class="chip" aria-pressed="true" data-g="all">الكل</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="subs">الاشتراكات</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="keys">المفاتيح</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="bans">الحظر والحذف</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="ann">الإعلانات</button>
+        <button type="button" class="fold-btn ms-auto" data-fold="audit" aria-controls="auditPanel" aria-expanded="true" aria-label="إظهار أو إخفاء سجل العمليات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <p class="fold-note hidden" data-note="audit">السجل مخفي. اضغط السهم لعرضه، أو اختر تصنيفاً.</p>
       <div class="fold-panel" id="auditPanel"><div class="fold-in">
       <ul id="auditList" class="space-y-2 max-h-[620px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
       <button id="auditMore" class="btn btn-soft btn-sm w-full mt-3 hidden" type="button">عرض الأقدم</button>
@@ -997,6 +1018,41 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   // ---------- الإعلانات ----------
   const AUD = { all: "الجميع", free: "غير المشتركين", pro: "المشتركين" };
   $("annBody").addEventListener("input", () => { $("annCount").textContent = $("annBody").value.length + "/600"; });
+
+  // مدة الظهور: أيام + ساعات + دقائق
+  function fmtDur(totalMin) {
+    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), m = totalMin % 60;
+    const parts = [];
+    if (d) parts.push(d === 1 ? "يوم" : d === 2 ? "يومين" : d + (d <= 10 ? " أيام" : " يوماً"));
+    if (h) parts.push(h === 1 ? "ساعة" : h === 2 ? "ساعتين" : h + (h <= 10 ? " ساعات" : " ساعة"));
+    if (m) parts.push(m === 1 ? "دقيقة" : m === 2 ? "دقيقتين" : m + (m <= 10 ? " دقائق" : " دقيقة"));
+    return parts.join(" و") || "0 دقيقة";
+  }
+  function annDuration() {
+    const raw = [$("annD").value, $("annH").value, $("annM").value].map((v) => String(v).trim());
+    const [d, h, m] = raw.map((v) => (v === "" ? 0 : Number(v)));
+    if (![d, h, m].every((n) => Number.isInteger(n) && n >= 0)) return { ok: false, err: "أدخل أرقاماً صحيحة موجبة للمدة" };
+    if (d > 365 || h > 23 || m > 59) return { ok: false, err: "الحد: 365 يوماً، 23 ساعة، 59 دقيقة" };
+    const total = d * 1440 + h * 60 + m;
+    if (total < 5) return { ok: false, err: "أقل مدة للظهور 5 دقائق" };
+    if (total > 525600) return { ok: false, err: "أطول مدة للظهور 365 يوماً" };
+    return { ok: true, d, h, m, total };
+  }
+  function renderAnnEnds() {
+    const r = annDuration();
+    const total = r.ok ? r.total : -1;
+    for (const c of $("annPresets").querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(Number(c.dataset.m) === total));
+    $("annEnds").style.color = r.ok ? "var(--mute)" : "var(--red)";
+    $("annEnds").textContent = r.ok ? "المدة: " + fmtDur(r.total) + " • ينتهي " + fmtDate(new Date(sNow() + r.total * 60000).toISOString()) : r.err;
+  }
+  $("annPresets").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const t = Number(c.dataset.m);
+    $("annD").value = Math.floor(t / 1440); $("annH").value = Math.floor((t % 1440) / 60); $("annM").value = t % 60;
+    renderAnnEnds();
+  });
+  for (const id of ["annD", "annH", "annM"]) $(id).addEventListener("input", renderAnnEnds);
+  renderAnnEnds();
   async function loadAnns() {
     try {
       const rows = await rpc("admin_list_announcements", { p_limit: 10 });
@@ -1014,7 +1070,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
           '<span class="badge" style="background:var(--card);color:var(--mute)">' + esc(AUD[a.audience] || a.audience) + "</span></div>" +
           '<p class="text-[14px] mt-1" style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(a.body) + "</p>" +
           '<div class="flex items-center gap-2 mt-2 text-[12px] text-[var(--mute)]"><span class="me-auto">' +
-          (live ? "ينتهي " : "أُرسل ") + esc(fmtDate(live ? a.expires_at : a.created_at)) + "</span>" +
+          (live ? "ينتهي " + esc(fmtDate(a.expires_at)) + " • متبقٍ " + esc(fmtDur(Math.max(1, Math.round((Date.parse(a.expires_at) - sNow()) / 60000)))) : "أُرسل " + esc(fmtDate(a.created_at))) + "</span>" +
           (live ? '<button class="btn btn-soft btn-sm" type="button" data-end="' + esc(a.id) + '">إنهاء الآن</button>' : "") +
           "</div></li>";
       }).join("");
@@ -1023,16 +1079,16 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   $("annForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const title = $("annTitle").value.trim(), body = $("annBody").value.trim();
-    const days = Math.floor(Number($("annDays").value));
+    const dur = annDuration();
     if (!title || title.length > 80) { toast("اكتب عنواناً من 1 إلى 80 حرفاً", "warn"); return; }
     if (!body || body.length > 600) { toast("اكتب رسالة من 1 إلى 600 حرف", "warn"); return; }
-    if (!(days >= 1 && days <= 365)) { toast("مدة الظهور من 1 إلى 365 يوماً", "warn"); return; }
+    if (!dur.ok) { toast(dur.err, "warn"); return; }
     const aud = $("annAudience").value;
-    const ok = await openModal({ title: "إرسال الإعلان إلى " + (AUD[aud] || aud) + "؟", body: "«" + title + "» — يظهر لمدة " + days + " يوم.", ok: "إرسال" });
+    const ok = await openModal({ title: "إرسال الإعلان إلى " + (AUD[aud] || aud) + "؟", body: "«" + title + "» — يظهر لمدة " + fmtDur(dur.total) + "، حتى " + fmtDate(new Date(sNow() + dur.total * 60000).toISOString()) + ".", ok: "إرسال" });
     if (!ok) return;
     await busy($("annBtn"), async () => {
       try {
-        await rpc("admin_announce", { p_title: title, p_body: body, p_audience: aud, p_days: days });
+        await rpc("admin_announce", { p_title: title, p_body: body, p_audience: aud, p_days: dur.d, p_hours: dur.h, p_minutes: dur.m });
         toast("تم إرسال الإعلان");
         $("annTitle").value = ""; $("annBody").value = ""; $("annCount").textContent = "0/600";
         loadAnns(); loadAudit();
@@ -1060,7 +1116,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     announcement_ended: ["إنهاء إعلان", "var(--mute)"]
   };
   const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
-  const audit = { rows: [], last: null };
+  const audit = { rows: [], last: null, group: "all" };
   function auditDetail(r) {
     const d = r.details || {};
     const smp = Array.isArray(d.sample) ? d.sample : [];
@@ -1080,11 +1136,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     }
   }
   function renderAudit() {
-    const top = audit.rows[0];
-    $("auditLast").innerHTML = top
+    const top = audit.group === "all" ? audit.rows[0] : null;
+    if (audit.group === "all") $("auditLast").innerHTML = top
       ? 'آخر عملية: <b>' + esc((ACT[top.action] || [top.action])[0]) + '</b> <span class="text-[var(--mute)]">' + esc(fmtAgo(top.at)) + "</span>"
       : "";
-    if (!audit.rows.length) { $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لا توجد عمليات مسجلة بعد</li>'; return; }
+    if (!audit.rows.length) { $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">' + (audit.group === "all" ? "لا توجد عمليات مسجلة بعد" : "لا توجد عمليات من هذا التصنيف") + "</li>"; return; }
     $("auditList").innerHTML = audit.rows.map((r) => {
       const a = ACT[r.action] || [r.action, "var(--mute)"];
       const who = r.actor_kind === "admin" ? (r.actor_email || "مدير") : (ACTOR[r.actor_kind] || r.actor_kind);
@@ -1098,7 +1154,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   async function loadAudit(more) {
     try {
       const before = more && audit.rows.length ? audit.rows[audit.rows.length - 1].id : null;
-      const rows = await rpc("admin_audit_log", { p_limit: 30, p_before_id: before });
+      const group = audit.group;
+      const rows = await rpc("admin_audit_log", { p_limit: 30, p_before_id: before, p_group: group });
+      if (group !== audit.group) return; // تغيّر التصنيف أثناء التحميل
       const list = Array.isArray(rows) ? rows : [];
       audit.rows = more ? audit.rows.concat(list) : list;
       $("auditMore").classList.toggle("hidden", list.length < 30);
@@ -1106,6 +1164,14 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     } catch (e) { $("auditList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
   }
   $("auditMore").addEventListener("click", () => busy($("auditMore"), () => loadAudit(true)));
+  $("auditFilters").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    audit.group = c.dataset.g;
+    for (const b of $("auditFilters").querySelectorAll(".chip")) b.setAttribute("aria-pressed", String(b === c));
+    setFold("audit", true, true);
+    audit.rows = []; $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li>';
+    loadAudit();
+  });
 
 
   // ---------- طيّ القوائم الطويلة (يُحفظ اختيارك في هذا المتصفح) ----------
