@@ -49,6 +49,17 @@ android {
     }
 
     buildTypes {
+        // نسخة النشر: غير قابلة للتصحيح (debuggable=false) + تصغير وتشويش الكود (R8).
+        // لا نفعّل shrinkResources عمداً: ملفات res/raw تُقرأ بالانعكاس ولا يجوز حذفها.
+        create("emadShettosRelease") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("emadShettos")
+        }
+        // نسخة المطوّر للتجارب المحلية فقط (لا تُنشر)
         create("emadShettosDebug") {
             initWith(getByName("debug"))
             isDebuggable = true

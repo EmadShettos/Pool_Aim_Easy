@@ -29,6 +29,10 @@ object AppConfig {
     const val HEARTBEAT_INTERVAL_MS = 120_000L
     const val NETWORK_TIMEOUT_MS = 8_000
 
+    // ===== التنبيهات =====
+    // يظهر تنبيه قرب انتهاء الاشتراك عندما يتبقى هذا العدد من الأيام أو أقل
+    const val EXPIRY_WARN_DAYS = 3
+
     fun isSupabaseConfigured(): Boolean =
         SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.contains("YOUR_") &&
             SUPABASE_ANON_KEY.isNotBlank() && !SUPABASE_ANON_KEY.contains("YOUR_")

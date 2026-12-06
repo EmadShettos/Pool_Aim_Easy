@@ -2,7 +2,16 @@ name: Build EmadShettos APK
 on:
   push:
     branches: [main, Test]
-  workflow_dispatch:
+    # ابنِ APK جديداً فقط عند تغيّر كود التطبيق، لا عند تعديل اللوحة (admin/) أو ملفات SQL (supabase/)
+    # حتى لا يُرسَل تحديث للمستخدمين بلا داعٍ على نسخة مطابقة.
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/build.yml'
+  workflow_dispatch: {}
 permissions:
   contents: write
 jobs:
@@ -27,13 +36,40 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleEmadShettosDebug
+        run: gradle assembleEmadShettosRelease
+      - name: Verify release APK (fails the build before publishing)
+        run: |
+          set -e
+          APK=$(ls app/build/outputs/apk/emadShettosRelease/*.apk | head -n1)
+          MAP=app/build/outputs/mapping/emadShettosRelease/mapping.txt
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          echo "APK=$APK"
+          # 1) موقّع وصالح
+          "$BT/apksigner" verify --verbose "$APK"
+          # 2) غير قابل للتصحيح
+          if "$BT/aapt2" dump badging "$APK" | grep -q "application-debuggable"; then echo "APK is debuggable"; exit 1; fi
+          # 3) فيديوهات res/raw كلها موجودة (9)
+          N=$(unzip -l "$APK" | grep -c 'res/.*\.mp4' || true); echo "mp4 count=$N"; test "$N" -ge 9
+          # 4) تم التشويش فعلاً، وصنف R$raw بقي بأسمائه الأصلية
+          test -s "$MAP"
+          echo "--- mapping lines mentioning R\$raw:"; grep -F 'R$raw' "$MAP" | head -5 || true
+          # الفحص الحاسم على ملفات dex نفسها: صنف R$raw موجود وحقوله (v1..) بأسمائها الأصلية
+          rm -rf "$RUNNER_TEMP/dex" && mkdir -p "$RUNNER_TEMP/dex" && unzip -q -o "$APK" 'classes*.dex' -d "$RUNNER_TEMP/dex"
+          for f in "$RUNNER_TEMP"/dex/classes*.dex; do "$BT/dexdump" -f "$f"; done > "$RUNNER_TEMP/dexdump.txt"
+          grep -q "Lcom/example/poolaim/R\$raw;" "$RUNNER_TEMP/dexdump.txt"
+          grep -qE "name +: 'v1'" "$RUNNER_TEMP/dexdump.txt"
+          # التشويش مفعّل فعلاً: أسماء أصناف التطبيق الأصلية لم تعد موجودة
+          ! grep -q "Lcom/example/poolaim/DeviceRepository;" "$RUNNER_TEMP/dexdump.txt"
       - name: Prepare APK
-        run: cp app/build/outputs/apk/emadShettosDebug/*.apk EmadShettos-PoolAim.apk
+        run: cp app/build/outputs/apk/emadShettosRelease/*.apk EmadShettos-PoolAim.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: EmadShettosDebug-APK
+          name: EmadShettosRelease-APK
           path: EmadShettos-PoolAim.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/emadShettosRelease/mapping.txt
       - name: Publish official release (main only)
         if: github.ref_name == 'main'
         uses: softprops/action-gh-release@v2

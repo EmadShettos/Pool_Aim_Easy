@@ -61,6 +61,20 @@ th{font-size:13px;color:var(--mute);font-weight:600;text-align:start;padding:10p
 td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
 .badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
 .hidden{display:none!important}
+.fold-btn{min-height:36px;padding:0 10px 0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer;flex:none}
+.fold-btn:hover{background:var(--card2)}.fold-btn:focus-visible{outline:3px solid color-mix(in srgb,var(--felt) 55%,transparent);outline-offset:2px}
+.fold-btn svg{transition:transform .25s}.fold-btn[aria-expanded=true] svg{transform:rotate(180deg)}
+.fold-panel{display:grid;grid-template-rows:1fr;transition:grid-template-rows .25s ease}
+.fold-panel>.fold-in{overflow:hidden;min-height:0}
+.fold-panel.closed{grid-template-rows:0fr}
+.fold-note{font-size:13px;color:var(--mute);padding:6px 2px}
+.sticky-head th{position:sticky;top:0;background:var(--card);z-index:1}
+.audit-li{position:relative;touch-action:pan-y}
+.audit-li .adchk{display:none;flex:none;width:18px;height:18px;margin-top:3px}
+#sAudit.selmode .audit-li{cursor:pointer}
+#sAudit.selmode .audit-li .adchk{display:inline-block}
+.audit-li.sel{border-color:var(--felt)!important;background:color-mix(in srgb,var(--felt) 8%,transparent)}
+.audit-li.swipe-x{transition:transform .18s ease,opacity .18s ease}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:700px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
 </style>
@@ -122,6 +136,19 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     <button id="logoutBtn" class="btn btn-sm" style="background:rgba(255,255,255,.12);color:#fff" type="button">تسجيل الخروج</button>
   </div>
 </header>
+<style>
+.subnav{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.subnav nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0}.subnav nav::-webkit-scrollbar{display:none}
+.subnav a{flex:none;min-height:34px;padding:0 12px;border-radius:999px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--ink);text-decoration:none;border:1px solid var(--line);background:var(--card)}
+.subnav a:hover,.subnav a[aria-current=true]{background:var(--felt);color:var(--on);border-color:var(--felt)}
+.subnav a:focus-visible{outline:3px solid color-mix(in srgb,var(--felt) 55%,transparent);outline-offset:2px}
+.jump{scroll-margin-top:64px}
+</style>
+<div class="subnav"><div class="max-w-[1240px] mx-auto px-4 sm:px-6">
+  <nav aria-label="أقسام اللوحة" id="subnav">
+    <a href="#sDaily">النشاط</a><a href="#sGlobal">التحكم العام</a><a href="#sGen">توليد مفاتيح</a><a href="#sDev">الأجهزة</a><a href="#sKeys">المفاتيح</a><a href="#sAnn">الإعلانات</a><a href="#sAudit">سجل العمليات</a>
+  </nav>
+</div></div>
 
 <main class="max-w-[1240px] mx-auto px-4 sm:px-6 py-6 space-y-6">
 
@@ -148,10 +175,50 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     </div>
   </section>
 
+  <!-- النشاط اليومي -->
+  <style>
+  .chart-wrap{position:relative}
+  .chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}
+  .ch-grid{stroke:var(--line);stroke-width:1}
+  .ch-axis{fill:var(--mute);font-size:11px;font-family:"IBM Plex Mono",ui-monospace,monospace}
+  .ch-bar{fill:var(--felt)}
+  .ch-bar.today{fill:var(--gold)}
+  .ch-hit{fill:transparent;cursor:crosshair}
+  .ch-hit:hover+.ch-hl,.ch-hl.on{opacity:1}
+  .ch-hl{fill:color-mix(in srgb,var(--ink) 8%,transparent);opacity:0;pointer-events:none}
+  .ch-tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.18);white-space:nowrap;z-index:5}
+  .mini{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .mini b{font-size:22px;font-variant-numeric:tabular-nums;display:block;line-height:1.2}
+  </style>
+  <section id="sDaily" class="card p-5 sm:p-6 jump" aria-labelledby="hDaily">
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <h2 id="hDaily" class="text-[20px] font-bold me-auto">الأجهزة النشطة يومياً</h2>
+      <div class="flex gap-2" id="dailyRange">
+        <button type="button" class="chip" aria-pressed="false" data-r="7">7 أيام</button>
+        <button type="button" class="chip" aria-pressed="true" data-r="30">30 يوماً</button>
+        <button type="button" class="chip" aria-pressed="false" data-r="90">90 يوماً</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">نشط اليوم</span><b id="dToday">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">متوسط يومي</span><b id="dAvg">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">أجهزة جديدة في الفترة</span><b id="dNew">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">مفاتيح فُعّلت في الفترة</span><b id="dKeys">—</b></div>
+    </div>
+    <div id="dailyChart" class="chart-wrap" role="img" aria-label="عدد الأجهزة التي فتحت التطبيق في كل يوم"></div>
+    <details class="mt-3">
+      <summary class="text-[13px] text-[var(--mute)] cursor-pointer">عرض البيانات كجدول</summary>
+      <div class="scroll max-h-[300px] overflow-y-auto mt-2">
+        <table><thead><tr><th>اليوم</th><th>نشط</th><th>جديد</th><th>مفاتيح مفعّلة</th></tr></thead><tbody id="dailyBody"></tbody></table>
+      </div>
+    </details>
+    <p class="text-[12px] text-[var(--mute)] mt-2">يُحسب الجهاز نشطاً في اليوم إذا فتح التطبيق مرة واحدة على الأقل (بتوقيت الرياض). يبدأ التسجيل من تاريخ تفعيل هذه الميزة، ويُحتفظ به 120 يوماً.</p>
+  </section>
+
   <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
 
     <!-- التحكم العام -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hGlobal">
+    <section id="sGlobal" class="card p-5 sm:p-6 jump" aria-labelledby="hGlobal">
       <h2 id="hGlobal" class="text-[20px] font-bold mb-4">التحكم العام والمكافآت</h2>
       <style>
       .sw{position:relative;width:64px;height:36px;border-radius:999px;background:var(--line);flex:none;cursor:pointer;transition:background .2s}
@@ -183,10 +250,15 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         <button id="bulkBtn" class="btn btn-gold w-full" type="submit">إضافة الأيام</button>
         <p class="text-[13px] text-[var(--mute)]">تُضاف الأيام فوق الرصيد المتبقي لكل جهاز حسب توقيت الخادم.</p>
       </form>
+
+      <hr class="my-5" style="border-color:var(--line)">
+      <h3 class="font-bold text-[16px] mb-2">تنظيف الأجهزة الخاملة</h3>
+      <p class="text-[13px] text-[var(--mute)] mb-3">يحذف نهائياً الأجهزة المجانية غير المحظورة التي لم تفعّل أي مفتاح ولم تظهر منذ 90 يوماً. المشتركون والمحظورون والعملاء السابقون لا يُحذفون. يُعاد تسجيل الجهاز تلقائياً إن عاد صاحبه. يعمل تلقائياً يومياً أيضاً.</p>
+      <button id="cleanupBtn" class="btn btn-soft w-full" type="button">معاينة وتنظيف</button>
     </section>
 
     <!-- مولّد المفاتيح -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hGen">
+    <section id="sGen" class="card p-5 sm:p-6 jump" aria-labelledby="hGen">
       <h2 id="hGen" class="text-[20px] font-bold mb-4">مولّد مفاتيح التفعيل</h2>
       <form id="genForm" class="space-y-3" novalidate>
         <div class="flex flex-wrap gap-2" id="genPresets">
@@ -214,21 +286,28 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   </div>
 
   <!-- الأجهزة -->
-  <section class="card p-5 sm:p-6" aria-labelledby="hDev">
+  <section id="sDev" class="card p-5 sm:p-6 jump" aria-labelledby="hDev">
     <div class="flex flex-wrap items-end gap-3 mb-4">
       <h2 id="hDev" class="text-[20px] font-bold me-auto">الأجهزة <span id="devCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
       <div class="w-full sm:w-[320px]"><label class="lbl" for="devSearch">بحث بالمعرّف أو الـ ID أو الاسم</label>
         <input id="devSearch" class="inp" type="search" maxlength="40" placeholder="ABCD-1234… أو 123456 أو الاسم" autocomplete="off"></div>
     </div>
-    <div class="flex flex-wrap gap-2 mb-3" id="devFilters">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="devFilters">
       <button type="button" class="chip" aria-pressed="true" data-f="all">الكل</button>
       <button type="button" class="chip" aria-pressed="false" data-f="online">متصل الآن</button>
       <button type="button" class="chip" aria-pressed="false" data-f="pro">مشترك</button>
       <button type="button" class="chip" aria-pressed="false" data-f="free">مجاني</button>
       <button type="button" class="chip" aria-pressed="false" data-f="banned">محظور</button>
+      <button type="button" class="fold-btn ms-auto" data-fold="dev" aria-controls="devPanel" aria-expanded="true" aria-label="إظهار أو إخفاء قائمة الأجهزة"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
-    <div class="scroll">
-      <table class="stack">
+    <p class="fold-note hidden" data-note="dev">القائمة مخفية. اضغط السهم لعرضها، أو ابحث أو اختر تصنيفاً.</p>
+    <div class="fold-panel" id="devPanel"><div class="fold-in">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="devBulk">
+      <button id="devBulkBtn" type="button" class="btn btn-gold btn-sm" disabled>+ أيام للنتائج الظاهرة</button>
+      <span id="devBulkHint" class="text-[12px] text-[var(--mute)]">ابحث أو اختر تصنيفاً أولاً لتحديد الأجهزة.</span>
+    </div>
+    <div class="scroll max-h-[640px] overflow-y-auto">
+      <table class="stack sticky-head">
         <thead><tr><th>الحالة</th><th>المستخدم</th><th>معرّف الجهاز</th><th>النوع</th><th>الاشتراك</th><th>آخر ظهور</th><th>إجراءات</th></tr></thead>
         <tbody id="devBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
       </table>
@@ -238,27 +317,119 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       <span id="devPage" class="text-[13px] text-[var(--mute)]"></span>
       <button id="devNext" class="btn btn-soft btn-sm" type="button" disabled>التالي</button>
     </div>
+    </div></div>
   </section>
 
   <!-- المفاتيح -->
-  <section class="card p-5 sm:p-6" aria-labelledby="hKeys">
+  <section id="sKeys" class="card p-5 sm:p-6 jump" aria-labelledby="hKeys">
     <div class="flex flex-wrap items-end gap-3 mb-4">
       <h2 id="hKeys" class="text-[20px] font-bold me-auto">جميع المفاتيح <span id="keyCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
       <div class="w-full sm:w-[280px]"><label class="lbl" for="keySearch">بحث</label>
         <input id="keySearch" class="inp" type="search" maxlength="40" placeholder="المفتاح أو الملاحظة أو الجهاز" autocomplete="off"></div>
     </div>
-    <div class="flex flex-wrap gap-2 mb-3" id="keyFilters">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="keyFilters">
       <button type="button" class="chip" aria-pressed="true" data-k="all">الكل</button>
       <button type="button" class="chip" aria-pressed="false" data-k="available">متاح</button>
       <button type="button" class="chip" aria-pressed="false" data-k="redeemed">مستخدم</button>
+      <button type="button" class="fold-btn ms-auto" data-fold="keys" aria-controls="keyPanel" aria-expanded="true" aria-label="إظهار أو إخفاء قائمة المفاتيح"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
+    <p class="fold-note hidden" data-note="keys">القائمة مخفية. اضغط السهم لعرضها، أو ابحث أو اختر تصنيفاً.</p>
+    <div class="fold-panel" id="keyPanel"><div class="fold-in">
     <div class="scroll max-h-[560px] overflow-y-auto">
-      <table class="stack">
+      <table class="stack sticky-head">
         <thead><tr><th>المفتاح</th><th>المدة</th><th>الحالة</th><th>استخدمه</th><th>تاريخ الاستخدام</th><th>الملاحظة</th><th>إجراء</th></tr></thead>
         <tbody id="keyBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
       </table>
     </div>
+    </div></div>
   </section>
+
+  <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
+    <!-- الإعلانات -->
+    <section id="sAnn" class="card p-5 sm:p-6 jump" aria-labelledby="hAnn">
+      <h2 id="hAnn" class="text-[20px] font-bold mb-1">إعلان داخل التطبيق</h2>
+      <p class="text-[13px] text-[var(--mute)] mb-4">يظهر في أعلى الشاشة الرئيسية للتطبيق خلال دقيقتين، ويستطيع المستخدم إغلاقه. الإعلان الأحدث يحلّ محل السابق لنفس الفئة.</p>
+      <form id="annForm" class="space-y-3" novalidate>
+        <div><label class="lbl" for="annTitle">العنوان (حتى 80 حرفاً)</label><input id="annTitle" class="inp" type="text" maxlength="80" required placeholder="مثال: تحديث جديد متاح"></div>
+        <div><label class="lbl" for="annBody">الرسالة (حتى 600 حرف) <span id="annCount" class="mono">0/600</span></label>
+          <textarea id="annBody" class="inp" rows="4" maxlength="600" required placeholder="اكتب الرسالة. الروابط التي تبدأ بـ https:// تصبح قابلة للضغط."></textarea></div>
+        <div><label class="lbl" for="annAudience">يظهر لـ</label>
+          <select id="annAudience" class="inp"><option value="all">جميع المستخدمين</option><option value="free">غير المشتركين فقط</option><option value="pro">المشتركين فقط</option></select></div>
+        <fieldset style="border:0;padding:0;margin:0;min-width:0">
+          <legend class="lbl">مدة الظهور (من 5 دقائق إلى 365 يوماً)</legend>
+          <div class="flex flex-wrap gap-2 mb-3" id="annPresets">
+            <button type="button" class="chip" data-m="30">30 دقيقة</button>
+            <button type="button" class="chip" data-m="60">ساعة</button>
+            <button type="button" class="chip" data-m="360">6 ساعات</button>
+            <button type="button" class="chip" data-m="1440">يوم</button>
+            <button type="button" class="chip" data-m="4320">3 أيام</button>
+            <button type="button" class="chip" data-m="10080">أسبوع</button>
+            <button type="button" class="chip" data-m="43200">شهر</button>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div><label class="lbl" for="annD">أيام</label><input id="annD" class="inp mono" type="number" min="0" max="365" step="1" value="7" inputmode="numeric"></div>
+            <div><label class="lbl" for="annH">ساعات</label><input id="annH" class="inp mono" type="number" min="0" max="23" step="1" value="0" inputmode="numeric"></div>
+            <div><label class="lbl" for="annM">دقائق</label><input id="annM" class="inp mono" type="number" min="0" max="59" step="1" value="0" inputmode="numeric"></div>
+          </div>
+          <p id="annEnds" class="text-[13px] mt-2" aria-live="polite"></p>
+        </fieldset>
+        <button id="annBtn" class="btn btn-main w-full" type="submit">إرسال الإعلان</button>
+      </form>
+      <div class="flex items-center gap-2 mt-6 mb-2">
+        <h3 class="font-bold text-[16px]">آخر الإعلانات <span id="annCountLive" class="text-[13px] font-medium text-[var(--mute)]"></span></h3>
+        <button type="button" class="fold-btn ms-auto" data-fold="ann" aria-controls="annPanel" aria-expanded="true" aria-label="إظهار أو إخفاء آخر الإعلانات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="fold-panel" id="annPanel"><div class="fold-in">
+      <ul id="annList" class="space-y-2 max-h-[480px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+      </div></div>
+    </section>
+
+    <!-- سجل العمليات -->
+    <section id="sAudit" class="card p-5 sm:p-6 jump" aria-labelledby="hAudit">
+      <h2 id="hAudit" class="text-[20px] font-bold mb-1">سجل العمليات <span id="auditCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
+      <p class="text-[13px] text-[var(--mute)] mb-3">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم. يمكنك مسح عمليات من هذا العرض، والاستعادة فوراً بعد المسح. يُحتفظ به سنة.</p>
+      <p id="auditLast" class="text-[13px] mb-3"></p>
+      <div class="flex flex-wrap items-center gap-2 mb-3" id="auditFilters">
+        <button type="button" class="chip" aria-pressed="true" data-g="all">الكل</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="subs">الاشتراكات</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="keys">المفاتيح</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="bans">الحظر والحذف</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="ann">الإعلانات</button>
+        <button type="button" class="fold-btn ms-auto" data-fold="audit" aria-controls="auditPanel" aria-expanded="true" aria-label="إظهار أو إخفاء سجل العمليات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <p class="fold-note hidden" data-note="audit">السجل مخفي. اضغط السهم لعرضه، أو اختر تصنيفاً.</p>
+      <div class="fold-panel" id="auditPanel"><div class="fold-in">
+      <div class="flex flex-wrap items-center gap-2 mb-3" id="auditTools">
+        <button id="auditSelectBtn" type="button" class="btn btn-soft btn-sm">تحديد</button>
+        <span class="text-[12px] text-[var(--mute)]">اسحب عملية يميناً أو يساراً لمسحها، أو اضغط عليها مطوّلاً للتحديد.</span>
+        <span class="ms-auto flex items-center gap-2">
+          <label class="lbl" for="auditClearScope" style="margin:0">مسح</label>
+          <select id="auditClearScope" class="inp" style="min-height:36px;width:auto;padding:0 10px;font-size:13px">
+            <option value="">اختر المدة…</option>
+            <option value="day">آخر يوم</option>
+            <option value="week">آخر أسبوع</option>
+            <option value="month">آخر شهر</option>
+            <option value="year">آخر سنة</option>
+            <option value="all">كل السجل</option>
+          </select>
+          <button id="auditClearBtn" type="button" class="btn btn-red btn-sm" disabled>مسح</button>
+        </span>
+      </div>
+      <div id="auditSelBar" class="hidden flex-wrap items-center gap-3 mb-3 rounded-xl p-2 px-3 border" style="border-color:var(--line);background:var(--card2)">
+        <b id="auditSelCount">محدّد: 0</b>
+        <label class="flex items-center gap-1.5 text-[13px] cursor-pointer"><input type="checkbox" id="auditSelAll"> تحديد كل الظاهر</label>
+        <button id="auditDelSel" type="button" class="btn btn-red btn-sm ms-auto" disabled>مسح المحدّد</button>
+        <button id="auditSelCancel" type="button" class="btn btn-soft btn-sm">إلغاء</button>
+      </div>
+      <div id="auditUndo" class="hidden items-center gap-3 mb-3 rounded-xl p-3 border" style="border-color:var(--felt);background:color-mix(in srgb,var(--felt) 10%,transparent)">
+        <span id="auditUndoText" class="me-auto text-[14px] font-semibold"></span>
+        <button id="auditUndoBtn" type="button" class="btn btn-main btn-sm">استعادة</button>
+      </div>
+      <ul id="auditList" class="space-y-2 max-h-[620px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+      <button id="auditMore" class="btn btn-soft btn-sm w-full mt-3 hidden" type="button">عرض الأقدم</button>
+      </div></div>
+    </section>
+  </div>
 </main>
 </div>
 
@@ -287,6 +458,26 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 </div>
 
 <!-- الإشعارات -->
+<!-- ملاحظة الجهاز -->
+<div id="noteModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4" style="background:rgba(0,0,0,.55)" role="dialog" aria-modal="true" aria-labelledby="ntTitle">
+  <form id="ntForm" class="card w-full max-w-[460px] p-6" novalidate>
+    <h3 id="ntTitle" class="text-[20px] font-bold mb-1">ملاحظة الجهاز</h3>
+    <p id="ntWho" class="text-[14px] text-[var(--mute)] mb-4 mono"></p>
+    <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] gap-3">
+      <div><label class="lbl" for="ntSource">المصدر</label>
+        <select id="ntSource" class="inp"><option value="">—</option><option>واتساب</option><option>تليجرام</option><option>فيسبوك</option><option>انستغرام</option><option value="أخرى">أخرى</option></select></div>
+      <div><label class="lbl" for="ntName">اسم العميل</label><input id="ntName" class="inp" type="text" maxlength="100" placeholder="مثال: أحمد" autocomplete="off"></div>
+    </div>
+    <p class="text-[13px] text-[var(--mute)] mt-2">تظهر الملاحظة في صف الجهاز وفي البحث فقط. لا يراها المستخدم أبداً.</p>
+    <p id="ntErr" class="hidden mt-3 text-[14px] font-semibold" style="color:var(--red)"></p>
+    <div class="flex gap-3 mt-4">
+      <button id="ntOk" class="btn btn-main flex-1" type="submit">حفظ</button>
+      <button id="ntClear" class="btn btn-soft" type="button">مسح الملاحظة</button>
+      <button id="ntCancel" class="btn btn-soft flex-1" type="button">إلغاء</button>
+    </div>
+  </form>
+</div>
+
 <div id="toasts" class="fixed bottom-4 inset-x-4 z-50 flex flex-col items-center gap-2 pointer-events-none" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -339,7 +530,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const code = String(e.code || ""), m = String(e.message || e);
     if (code === "42501" || /not allowed|permission denied/i.test(m)) return "غير مسموح: هذا الحساب ليس مديراً";
     if (code === "P0002" || /device not found/i.test(m)) return "الجهاز غير موجود";
-    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملف phase2-admin.sql";
+    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملفات SQL حتى phase6-features.sql";
+    if (/narrow the list first/i.test(m)) return "ضيّق القائمة أولاً بالبحث أو بتصنيف. للجميع استخدم «إضافة أيام للجميع».";
+    if (/too many devices/i.test(m)) return "عدد الأجهزة أكبر من 1000. ضيّق البحث ثم أعد المحاولة.";
     if (code === "22023") return "قيمة غير صالحة: " + m;
     if (/Invalid login credentials/i.test(m)) return "البريد أو كلمة المرور غير صحيحة";
     if (/Email not confirmed/i.test(m)) return "البريد غير مؤكد: فعّله من Authentication > Users";
@@ -462,14 +655,14 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   function startTimers() {
     stopTimers();
     tOnline = setInterval(() => { if (!document.hidden) loadOnline(); }, CFG.ONLINE_REFRESH_MS);
-    tStats = setInterval(() => { if (!document.hidden) { loadStats(); loadDevices(); } }, CFG.STATS_REFRESH_MS);
+    tStats = setInterval(() => { if (!document.hidden) { loadStats(); loadDevices(); loadDaily(); loadAnns(); } }, CFG.STATS_REFRESH_MS);
     tTick = setInterval(tickCountdowns, 1000);
   }
   function stopTimers() { clearInterval(tOnline); clearInterval(tStats); clearInterval(tTick); tOnline = tStats = tTick = null; }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && tOnline) { loadOnline(); loadStats(); } });
 
   async function refreshAll() {
-    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys()]);
+    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit()]);
     $("lastSync").textContent = "آخر تحديث " + new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
@@ -496,6 +689,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       $("kKeysFree").textContent = fmtInt(s.keys_available);
       $("kKeysUsed").textContent = fmtInt(s.keys_redeemed);
       renderPro(!!s.pro_free_for_all);
+      if (audit.rows.length <= 30) loadAudit();
     } catch (e) { toast(errMsg(e), "err"); }
   }
 
@@ -556,6 +750,26 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     });
   });
 
+  $("cleanupBtn").addEventListener("click", async () => {
+    let n;
+    try { n = await busy($("cleanupBtn"), () => rpc("admin_cleanup_stale_count", { p_days: 90 })); }
+    catch (err) { toast(errMsg(err), "err"); return; }
+    if (!n) { toast("لا توجد أجهزة خاملة للحذف الآن", ""); return; }
+    const ok = await openModal({
+      title: "حذف " + fmtInt(n) + " جهاز خامل؟",
+      body: "يُحذف نهائياً كل جهاز مجاني غير محظور لم يفعّل مفتاحاً ولم يظهر منذ 90 يوماً. لا يُحذف أي مشترك أو محظور أو عميل سبق أن فعّل مفتاحاً.",
+      ok: "حذف", danger: true
+    });
+    if (!ok) return;
+    await busy($("cleanupBtn"), async () => {
+      try {
+        const d = await rpc("admin_cleanup_stale", { p_days: 90 });
+        toast("تم حذف " + fmtInt(d) + " جهاز خامل");
+        loadStats(); loadDevices();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
   // ---------- مولّد المفاتيح ----------
   let lastKeys = [];
   $("genForm").addEventListener("submit", async (e) => {
@@ -605,7 +819,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       const online = !!r.is_online;
       return '<tr>' +
         '<td><span class="flex items-center gap-2"><span class="dot" style="background:' + (online ? "var(--felt)" : "var(--line)") + '"></span>' + (online ? "متصل" : "غير متصل") + '</span></td>' +
-        '<td><div class="font-semibold">' + (r.user_name ? esc(r.user_name) : '<span class="text-[var(--mute)]">بدون اسم</span>') + '</div><div class="mono text-[13px]" style="color:var(--gold)">' + esc(r.public_id) + '</div></td>' +
+        '<td><div class="font-semibold">' + (r.user_name ? esc(r.user_name) : '<span class="text-[var(--mute)]">بدون اسم</span>') + '</div><div class="mono text-[13px]" style="color:var(--gold)">' + esc(r.public_id) + '</div>' + (r.note ? '<div class="text-[12px] mt-1"><span class="text-[var(--mute)]">ملاحظة:</span> ' + esc(r.note) + '</div>' : '') + '</td>' +
         '<td><button type="button" class="mono text-[13px] underline decoration-dotted" data-act="copy" data-id="' + esc(id) + '" title="نسخ">' + esc(id) + '</button></td>' +
         '<td><span class="badge" style="background:color-mix(in srgb,' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + ' 15%,transparent);color:' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + '">' + esc(PLAT[r.platform] || r.platform) + '</span><div class="mono text-[12px] text-[var(--mute)] mt-1">' + esc(r.app_version || "") + '</div></td>' +
         '<td>' + subCell(r) + '</td>' +
@@ -614,9 +828,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
           '<button type="button" class="btn btn-gold btn-sm" data-act="extend" data-id="' + esc(id) + '">+ أيام</button>' +
           '<button type="button" class="btn btn-soft btn-sm" data-act="revoke" data-id="' + esc(id) + '"' + ((r.premium_until || r.is_premium) ? "" : " disabled") + '>تصفير</button>' +
           '<button type="button" class="btn btn-sm ' + (r.is_active ? "btn-red" : "btn-main") + '" data-act="active" data-on="' + (r.is_active ? "0" : "1") + '" data-id="' + esc(id) + '">' + (r.is_active ? "حظر" : "إلغاء الحظر") + '</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-act="note" data-id="' + esc(id) + '">ملاحظة</button>' +
         '</div></td></tr>';
     }).join("");
     const size = CFG.DEVICES_PAGE_SIZE;
+    updateBulkBtn();
     $("devCount").textContent = "(" + fmtInt(dev.total) + ")";
     const page = Math.floor(dev.offset / size) + 1, pages = Math.max(1, Math.ceil(dev.total / size));
     $("devPage").textContent = "صفحة " + fmtInt(page) + " من " + fmtInt(pages);
@@ -689,6 +905,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         try { await rpc("admin_revoke_pro", { p_device_id: id }); toast("تم تصفير الاشتراك"); loadDevices(); loadStats(); }
         catch (err) { toast(errMsg(err), "err"); }
       });
+    } else if (act === "note") {
+      openNote(id, who, row ? row.note : "");
+      return;
     } else if (act === "active") {
       const on = b.dataset.on === "1";
       const ok = await openModal({ title: on ? "إلغاء حظر الجهاز؟" : "حظر الجهاز؟", body: who + (on ? "" : " — سيتوقف عن استخدام الميزات مع النبضة التالية."), ok: on ? "إلغاء الحظر" : "حظر", danger: !on });
@@ -699,6 +918,73 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       });
     }
   });
+
+  // ---------- تمديد جماعي للنتائج الظاهرة ----------
+  const FILTER_AR = { all: "الكل", online: "متصل الآن", pro: "مشترك", free: "مجاني", banned: "محظور" };
+  function updateBulkBtn() {
+    const narrowed = dev.q !== "" || dev.filter !== "all";
+    $("devBulkBtn").disabled = !narrowed || dev.total === 0;
+    $("devBulkHint").textContent = !narrowed
+      ? "ابحث أو اختر تصنيفاً أولاً لتحديد الأجهزة. للجميع استخدم «إضافة أيام للجميع»."
+      : (dev.total === 0 ? "لا توجد أجهزة في هذه النتيجة." : "يُطبَّق على كل نتائج البحث في كل الصفحات، عدا المحظورين.");
+  }
+  $("devBulkBtn").addEventListener("click", async () => {
+    const q = dev.q, f = dev.filter;
+    let n;
+    try { n = await busy($("devBulkBtn"), () => rpc("admin_extend_filtered_count", { p_query: q, p_filter: f })); }
+    catch (e) { toast(errMsg(e), "err"); return; }
+    if (!n) { toast("لا توجد أجهزة غير محظورة في هذه النتيجة", "warn"); return; }
+    if (n > 1000) { toast(errMsg({ message: "too many devices" }), "warn"); return; }
+    const desc = "التصنيف: " + (FILTER_AR[f] || f) + (q ? " • البحث: «" + q + "»" : "") + ". تُضاف الأيام فوق الرصيد المتبقي، ولا يشمل المحظورين.";
+    const days = await openModal({ title: "إضافة أيام إلى " + fmtInt(n) + " جهاز؟", body: desc, ok: "إضافة", days: 30 });
+    if (!days) return;
+    await busy($("devBulkBtn"), async () => {
+      try {
+        const done = await rpc("admin_extend_filtered", { p_query: q, p_filter: f, p_days: days });
+        toast("أُضيف " + days + " يوم إلى " + fmtInt(done) + " جهاز");
+        loadDevices(); loadStats();
+      } catch (e) { toast(errMsg(e), "err"); }
+    });
+  });
+
+  // ---------- ملاحظة الجهاز ----------
+  const NOTE_SOURCES = ["واتساب", "تليجرام", "فيسبوك", "انستغرام", "أخرى"];
+  let noteDevId = null;
+  function openNote(id, who, current) {
+    noteDevId = id;
+    $("ntWho").textContent = who;
+    $("ntErr").classList.add("hidden");
+    let src = "", name = String(current || "");
+    const sep = " – ";
+    const ix = name.indexOf(sep);
+    if (ix > 0 && NOTE_SOURCES.includes(name.slice(0, ix))) { src = name.slice(0, ix); name = name.slice(ix + sep.length); }
+    else if (NOTE_SOURCES.includes(name.trim())) { src = name.trim(); name = ""; }
+    $("ntSource").value = src;
+    $("ntName").value = name;
+    $("noteModal").classList.remove("hidden");
+    setTimeout(() => $("ntName").focus(), 30);
+  }
+  function closeNote() { $("noteModal").classList.add("hidden"); noteDevId = null; }
+  function noteValue() {
+    const src = $("ntSource").value, name = $("ntName").value.trim();
+    return (src && name ? src + " – " + name : (src || name)).slice(0, 120);
+  }
+  async function saveNote(val) {
+    if (!noteDevId) return;
+    const id = noteDevId;
+    await busy($("ntOk"), async () => {
+      try {
+        const ok = await rpc("admin_set_note", { p_device_id: id, p_note: val });
+        if (ok === false) { $("ntErr").textContent = "الجهاز غير موجود"; $("ntErr").classList.remove("hidden"); return; }
+        closeNote(); toast(val ? "تم حفظ الملاحظة" : "تم مسح الملاحظة"); loadDevices();
+      } catch (e) { $("ntErr").textContent = errMsg(e); $("ntErr").classList.remove("hidden"); }
+    });
+  }
+  $("ntForm").addEventListener("submit", (e) => { e.preventDefault(); saveNote(noteValue()); });
+  $("ntClear").addEventListener("click", () => saveNote(""));
+  $("ntCancel").addEventListener("click", closeNote);
+  $("noteModal").addEventListener("click", (e) => { if (e.target === $("noteModal")) closeNote(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("noteModal").classList.contains("hidden")) closeNote(); });
 
   // ---------- المفاتيح ----------
   const keys = { status: "all", rows: [], seq: 0 };
@@ -759,6 +1045,475 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   });
 
   // ---------- التشغيل ----------
+
+  // ---------- النشاط اليومي (رسم بياني) ----------
+  const daily = { days: 30, rows: [] };
+  const DOW = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  const fmtDay = (iso, long) => {
+    const [y, m, d] = String(iso).split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return long ? DOW[dt.getUTCDay()] + " " + d + "/" + m + "/" + y : d + "/" + m;
+  };
+  async function loadDaily() {
+    try {
+      const rows = await rpc("admin_daily_stats", { p_days: daily.days });
+      daily.rows = Array.isArray(rows) ? rows : [];
+      renderDaily();
+    } catch (e) {
+      $("dailyChart").innerHTML = '<p class="text-[14px] text-[var(--mute)] py-6 text-center">' + esc(errMsg(e)) + "</p>";
+    }
+  }
+  function niceMax(v) {
+    if (v <= 4) return 4;
+    const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+  function renderDaily() {
+    const rows = daily.rows, box = $("dailyChart");
+    const N = rows.length;
+    const sum = (k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+    $("dToday").textContent = N ? fmtInt(rows[N - 1].active_devices) : "—";
+    $("dAvg").textContent = N ? (sum("active_devices") / N).toFixed(1) : "—";
+    $("dNew").textContent = fmtInt(sum("new_devices"));
+    $("dKeys").textContent = fmtInt(sum("keys_redeemed"));
+    $("dailyBody").innerHTML = rows.slice().reverse().map((r) =>
+      "<tr><td>" + esc(fmtDay(r.day, true)) + '</td><td class="mono">' + fmtInt(r.active_devices) + '</td><td class="mono">' +
+      fmtInt(r.new_devices) + '</td><td class="mono">' + fmtInt(r.keys_redeemed) + "</td></tr>").join("");
+    if (!N) { box.innerHTML = '<p class="text-[14px] text-[var(--mute)] py-6 text-center">لا توجد بيانات بعد</p>'; return; }
+
+    const W = Math.max(320, Math.round(box.clientWidth || 640)), H = 220;
+    const padL = 34, padR = 8, padT = 10, padB = 26;
+    const iw = W - padL - padR, ih = H - padT - padB;
+    const max = niceMax(Math.max(1, ...rows.map((r) => Number(r.active_devices || 0))));
+    const slot = iw / N, gap = Math.min(2, slot * 0.25), bw = Math.max(1, slot - gap);
+    const y = (v) => padT + ih - (v / max) * ih;
+    const ticks = [0, max / 2, max];
+    let svg = '<svg viewBox="0 0 ' + W + " " + H + '" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">';
+    for (const t of ticks) {
+      const ty = y(t).toFixed(1);
+      svg += '<line class="ch-grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + ty + '" y2="' + ty + '"/>';
+      svg += '<text class="ch-axis" x="' + (padL - 6) + '" y="' + (Number(ty) + 4) + '" text-anchor="end">' + fmtInt(t) + "</text>";
+    }
+    const every = N <= 10 ? 1 : N <= 31 ? 5 : 15;
+    rows.forEach((r, i) => {
+      const v = Number(r.active_devices || 0);
+      const x = padL + i * slot + gap / 2, top = y(v), base = padT + ih;
+      const h = base - top, rr = Math.min(4, bw / 2, h);
+      svg += '<rect class="ch-hit" data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '"/>';
+      svg += '<rect class="ch-hl" data-h="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '"/>';
+      if (v > 0) {
+        svg += '<path class="ch-bar' + (i === N - 1 ? " today" : "") + '" pointer-events="none" d="M' + x.toFixed(1) + "," + base +
+          "V" + (top + rr).toFixed(1) + "Q" + x.toFixed(1) + "," + top.toFixed(1) + " " + (x + rr).toFixed(1) + "," + top.toFixed(1) +
+          "H" + (x + bw - rr).toFixed(1) + "Q" + (x + bw).toFixed(1) + "," + top.toFixed(1) + " " + (x + bw).toFixed(1) + "," + (top + rr).toFixed(1) +
+          "V" + base + 'Z"/>';
+      }
+      if ((N - 1 - i) % every === 0) {
+        const last = i === N - 1;
+        svg += '<text class="ch-axis" x="' + (last ? x + bw : x + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + (last ? "end" : "middle") + '">' + esc(fmtDay(r.day)) + "</text>";
+      }
+    });
+    svg += '<line class="ch-grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + (padT + ih) + '" y2="' + (padT + ih) + '" style="stroke:var(--mute)"/>';
+    svg += "</svg>";
+    box.innerHTML = svg + '<div class="ch-tip hidden" id="chTip"></div>';
+  }
+  $("dailyChart").addEventListener("mousemove", (e) => {
+    const hit = e.target.closest && e.target.closest(".ch-hit");
+    const tip = $("chTip"); if (!tip) return;
+    if (!hit) { tip.classList.add("hidden"); return; }
+    const r = daily.rows[Number(hit.dataset.i)]; if (!r) return;
+    tip.innerHTML = "<b>" + esc(fmtDay(r.day, true)) + "</b><br>نشط: <b>" + fmtInt(r.active_devices) +
+      "</b><br>جديد: " + fmtInt(r.new_devices) + " • مفاتيح: " + fmtInt(r.keys_redeemed);
+    tip.classList.remove("hidden");
+    const box = $("dailyChart").getBoundingClientRect();
+    let left = e.clientX - box.left + 12;
+    if (left + tip.offsetWidth > box.width) left = e.clientX - box.left - tip.offsetWidth - 12;
+    tip.style.left = Math.max(0, left) + "px"; tip.style.top = Math.max(0, e.clientY - box.top - tip.offsetHeight - 8) + "px";
+  });
+  $("dailyChart").addEventListener("mouseleave", () => { const t = $("chTip"); if (t) t.classList.add("hidden"); });
+  $("dailyChart").addEventListener("click", (e) => {
+    // اللمس على الهاتف: إظهار القيم لليوم الملموس
+    const hit = e.target.closest && e.target.closest(".ch-hit"); if (!hit) return;
+    $("dailyChart").dispatchEvent(new MouseEvent("mousemove", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
+    for (const h of $("dailyChart").querySelectorAll(".ch-hl")) h.classList.toggle("on", h.dataset.h === hit.dataset.i);
+  });
+  $("dailyRange").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    daily.days = Number(c.dataset.r);
+    for (const b of $("dailyRange").querySelectorAll(".chip")) b.setAttribute("aria-pressed", String(b === c));
+    loadDaily();
+  });
+  let resizeT = null;
+  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (daily.rows.length) renderDaily(); }, 150); });
+
+  // ---------- الإعلانات ----------
+  const AUD = { all: "الجميع", free: "غير المشتركين", pro: "المشتركين" };
+  $("annBody").addEventListener("input", () => { $("annCount").textContent = $("annBody").value.length + "/600"; });
+
+  // مدة الظهور: أيام + ساعات + دقائق
+  function fmtDur(totalMin) {
+    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), m = totalMin % 60;
+    const parts = [];
+    if (d) parts.push(d === 1 ? "يوم" : d === 2 ? "يومين" : d + (d <= 10 ? " أيام" : " يوماً"));
+    if (h) parts.push(h === 1 ? "ساعة" : h === 2 ? "ساعتين" : h + (h <= 10 ? " ساعات" : " ساعة"));
+    if (m) parts.push(m === 1 ? "دقيقة" : m === 2 ? "دقيقتين" : m + (m <= 10 ? " دقائق" : " دقيقة"));
+    return parts.join(" و") || "0 دقيقة";
+  }
+  function annDuration() {
+    const raw = [$("annD").value, $("annH").value, $("annM").value].map((v) => String(v).trim());
+    const [d, h, m] = raw.map((v) => (v === "" ? 0 : Number(v)));
+    if (![d, h, m].every((n) => Number.isInteger(n) && n >= 0)) return { ok: false, err: "أدخل أرقاماً صحيحة موجبة للمدة" };
+    if (d > 365 || h > 23 || m > 59) return { ok: false, err: "الحد: 365 يوماً، 23 ساعة، 59 دقيقة" };
+    const total = d * 1440 + h * 60 + m;
+    if (total < 5) return { ok: false, err: "أقل مدة للظهور 5 دقائق" };
+    if (total > 525600) return { ok: false, err: "أطول مدة للظهور 365 يوماً" };
+    return { ok: true, d, h, m, total };
+  }
+  function renderAnnEnds() {
+    const r = annDuration();
+    const total = r.ok ? r.total : -1;
+    for (const c of $("annPresets").querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(Number(c.dataset.m) === total));
+    $("annEnds").style.color = r.ok ? "var(--mute)" : "var(--red)";
+    $("annEnds").textContent = r.ok ? "المدة: " + fmtDur(r.total) + " • ينتهي " + fmtDate(new Date(sNow() + r.total * 60000).toISOString()) : r.err;
+  }
+  $("annPresets").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const t = Number(c.dataset.m);
+    $("annD").value = Math.floor(t / 1440); $("annH").value = Math.floor((t % 1440) / 60); $("annM").value = t % 60;
+    renderAnnEnds();
+  });
+  for (const id of ["annD", "annH", "annM"]) $(id).addEventListener("input", renderAnnEnds);
+  renderAnnEnds();
+  async function loadAnns() {
+    try {
+      const rows = await rpc("admin_list_announcements", { p_limit: 10 });
+      const list = Array.isArray(rows) ? rows : [];
+      const liveN = list.filter((a) => a.is_live).length;
+      $("annCountLive").textContent = liveN ? "(" + liveN + " ظاهر الآن)" : "";
+      if (!list.length) { $("annList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لم ترسل أي إعلان بعد</li>'; return; }
+      $("annList").innerHTML = list.map((a) => {
+        const live = !!a.is_live;
+        const badge = live
+          ? '<span class="badge" style="background:color-mix(in srgb,var(--felt) 18%,transparent);color:var(--felt)">ظاهر الآن</span>'
+          : '<span class="badge" style="background:var(--card2);color:var(--mute)">منتهٍ</span>';
+        return '<li class="rounded-xl p-3 border" style="border-color:var(--line);background:var(--card2)">' +
+          '<div class="flex items-center gap-2 flex-wrap"><b class="me-auto">' + esc(a.title) + "</b>" + badge +
+          '<span class="badge" style="background:var(--card);color:var(--mute)">' + esc(AUD[a.audience] || a.audience) + "</span></div>" +
+          '<p class="text-[14px] mt-1" style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(a.body) + "</p>" +
+          '<div class="flex items-center gap-2 mt-2 text-[12px] text-[var(--mute)]"><span class="me-auto">' +
+          (live ? "ينتهي " + esc(fmtDate(a.expires_at)) + " • متبقٍ " + esc(fmtDur(Math.max(1, Math.round((Date.parse(a.expires_at) - sNow()) / 60000)))) : "أُرسل " + esc(fmtDate(a.created_at))) + "</span>" +
+          (live ? '<button class="btn btn-soft btn-sm" type="button" data-end="' + esc(a.id) + '">إنهاء الآن</button>' : "") +
+          "</div></li>";
+      }).join("");
+    } catch (e) { $("annList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+  $("annForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = $("annTitle").value.trim(), body = $("annBody").value.trim();
+    const dur = annDuration();
+    if (!title || title.length > 80) { toast("اكتب عنواناً من 1 إلى 80 حرفاً", "warn"); return; }
+    if (!body || body.length > 600) { toast("اكتب رسالة من 1 إلى 600 حرف", "warn"); return; }
+    if (!dur.ok) { toast(dur.err, "warn"); return; }
+    const aud = $("annAudience").value;
+    const ok = await openModal({ title: "إرسال الإعلان إلى " + (AUD[aud] || aud) + "؟", body: "«" + title + "» — يظهر لمدة " + fmtDur(dur.total) + "، حتى " + fmtDate(new Date(sNow() + dur.total * 60000).toISOString()) + ".", ok: "إرسال" });
+    if (!ok) return;
+    await busy($("annBtn"), async () => {
+      try {
+        await rpc("admin_announce", { p_title: title, p_body: body, p_audience: aud, p_days: dur.d, p_hours: dur.h, p_minutes: dur.m });
+        toast("تم إرسال الإعلان");
+        $("annTitle").value = ""; $("annBody").value = ""; $("annCount").textContent = "0/600";
+        loadAnns(); loadAudit();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+  $("annList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-end]"); if (!b) return;
+    const ok = await openModal({ title: "إنهاء هذا الإعلان؟", body: "سيختفي من التطبيق مع النبضة التالية.", ok: "إنهاء", danger: true });
+    if (!ok) return;
+    await busy(b, async () => {
+      try { await rpc("admin_end_announcement", { p_id: Number(b.dataset.end) }); toast("تم إنهاء الإعلان"); loadAnns(); loadAudit(); }
+      catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
+  // ---------- سجل العمليات ----------
+  const ACT = {
+    pro_extended: ["تمديد «احترافي»", "var(--gold)"], pro_revoked: ["تصفير الاشتراك", "var(--red)"],
+    device_banned: ["حظر جهاز", "var(--red)"], device_unbanned: ["إلغاء حظر", "var(--felt)"],
+    features_changed: ["تعديل الميزات", "var(--blue)"], devices_deleted: ["حذف أجهزة", "var(--red)"],
+    keys_generated: ["توليد مفاتيح", "var(--felt)"], key_deleted: ["حذف مفتاح", "var(--red)"],
+    key_redeemed: ["تفعيل مفتاح", "var(--gold)"], pro_for_all_on: ["فتح «احترافي» للجميع", "var(--felt)"],
+    pro_for_all_off: ["قصر «احترافي» على المشتركين", "var(--mute)"], announcement_sent: ["إرسال إعلان", "var(--blue)"],
+    announcement_ended: ["إنهاء إعلان", "var(--mute)"]
+  };
+  const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
+  const audit = { rows: [], last: null, group: "all", selMode: false, sel: new Set(), lastBatch: null, undoTimer: null };
+  function auditDetail(r) {
+    const d = r.details || {};
+    const smp = Array.isArray(d.sample) ? d.sample : [];
+    switch (r.action) {
+      case "pro_extended": case "pro_revoked":
+        if (d.count === 1 && smp[0]) return "ID " + esc(smp[0].id) + (smp[0].name ? " (" + esc(smp[0].name) + ")" : "") + " — حتى " + esc(smp[0].to ? fmtDate(smp[0].to) : "بلا اشتراك");
+        return fmtInt(d.count) + " جهاز";
+      case "device_banned": case "device_unbanned":
+        return d.count === 1 && smp[0] ? "ID " + esc(smp[0].id) + (smp[0].name ? " (" + esc(smp[0].name) + ")" : "") : fmtInt(d.count) + " جهاز";
+      case "devices_deleted": return fmtInt(d.count) + " جهاز";
+      case "keys_generated": return fmtInt(d.count) + " مفتاح • " + esc((d.days || []).join("/")) + " يوم" + (d.note ? " • " + esc(d.note) : "");
+      case "key_redeemed": return '<span class="mono">' + esc(r.target) + "</span> • " + esc(d.days) + " يوم • ID " + esc(d.device ?? "—");
+      case "key_deleted": return '<span class="mono">' + esc(r.target) + "</span>";
+      case "announcement_sent": return "«" + esc(r.target) + "» إلى " + esc(AUD[d.audience] || d.audience || "");
+      case "announcement_ended": return "«" + esc(r.target) + "»";
+      default: return esc(r.target);
+    }
+  }
+  function renderAudit() {
+    const top = audit.group === "all" ? audit.rows[0] : null;
+    if (audit.group === "all") $("auditLast").innerHTML = top
+      ? 'آخر عملية: <b>' + esc((ACT[top.action] || [top.action])[0]) + '</b> <span class="text-[var(--mute)]">' + esc(fmtAgo(top.at)) + "</span>"
+      : "";
+    if (!audit.rows.length) { $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">' + (audit.group === "all" ? "لا توجد عمليات مسجلة بعد" : "لا توجد عمليات من هذا التصنيف") + "</li>"; return; }
+    $("auditList").innerHTML = audit.rows.map((r) => {
+      const a = ACT[r.action] || [r.action, "var(--mute)"];
+      const who = r.actor_kind === "admin" ? (r.actor_email || "مدير") : (ACTOR[r.actor_kind] || r.actor_kind);
+      return '<li class="audit-li flex gap-3 items-start rounded-xl p-3 border' + (audit.sel.has(r.id) ? " sel" : "") + '" style="border-color:var(--line)" data-id="' + r.id + '">' +
+        '<input type="checkbox" class="adchk" tabindex="-1" ' + (audit.sel.has(r.id) ? "checked" : "") + '>' +
+        '<span class="dot mt-2" style="background:' + a[1] + '"></span><div class="flex-1 min-w-0">' +
+        '<div class="flex flex-wrap gap-x-2"><b class="me-auto">' + esc(a[0]) + '</b><span class="text-[12px] text-[var(--mute)]">' + esc(fmtDate(r.at)) + "</span></div>" +
+        '<div class="text-[14px]" style="overflow-wrap:anywhere">' + auditDetail(r) + "</div>" +
+        '<div class="text-[12px] text-[var(--mute)]">' + esc(who) + "</div></div></li>";
+    }).join("");
+    if (audit.selMode) refreshSelCount();
+  }
+  async function loadAudit(more) {
+    try {
+      const before = more && audit.rows.length ? audit.rows[audit.rows.length - 1].id : null;
+      const group = audit.group;
+      const rows = await rpc("admin_audit_log", { p_limit: 30, p_before_id: before, p_group: group });
+      if (group !== audit.group) return; // تغيّر التصنيف أثناء التحميل
+      const list = Array.isArray(rows) ? rows : [];
+      audit.rows = more ? audit.rows.concat(list) : list;
+      $("auditMore").classList.toggle("hidden", list.length < 30);
+      renderAudit();
+      updateAuditCount();
+    } catch (e) { $("auditList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+  async function updateAuditCount() {
+    try { const n = await rpc("admin_audit_count", { p_group: audit.group }); $("auditCount").textContent = n ? "(" + fmtInt(n) + ")" : ""; }
+    catch (_) { $("auditCount").textContent = ""; }
+  }
+  $("auditMore").addEventListener("click", () => busy($("auditMore"), () => loadAudit(true)));
+  $("auditFilters").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    audit.group = c.dataset.g;
+    for (const b of $("auditFilters").querySelectorAll(".chip")) b.setAttribute("aria-pressed", String(b === c));
+    setFold("audit", true, true);
+    exitSelMode();
+    audit.rows = []; $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li>';
+    loadAudit();
+  });
+
+  // ---------- إدارة سجل العمليات: تحديد / سحب / مسح / استعادة ----------
+  function refreshSelCount() {
+    const n = audit.sel.size;
+    $("auditSelCount").textContent = "محدّد: " + fmtInt(n);
+    $("auditDelSel").disabled = n === 0;
+    const total = audit.rows.length;
+    const all = $("auditSelAll");
+    all.checked = total > 0 && n >= total;
+    all.indeterminate = n > 0 && n < total;
+  }
+  function enterSelMode() {
+    if (audit.selMode) return;
+    audit.selMode = true;
+    $("sAudit").classList.add("selmode");
+    $("auditSelBar").classList.remove("hidden"); $("auditSelBar").classList.add("flex");
+    $("auditTools").classList.add("hidden");
+    refreshSelCount();
+  }
+  function exitSelMode() {
+    audit.selMode = false; audit.sel.clear();
+    $("sAudit").classList.remove("selmode");
+    $("auditSelBar").classList.add("hidden"); $("auditSelBar").classList.remove("flex");
+    $("auditTools").classList.remove("hidden");
+    for (const li of $("auditList").querySelectorAll(".audit-li.sel")) li.classList.remove("sel");
+    for (const c of $("auditList").querySelectorAll(".adchk")) c.checked = false;
+  }
+  function toggleSel(id, li) {
+    if (audit.sel.has(id)) { audit.sel.delete(id); li.classList.remove("sel"); li.querySelector(".adchk").checked = false; }
+    else { audit.sel.add(id); li.classList.add("sel"); li.querySelector(".adchk").checked = true; }
+    refreshSelCount();
+  }
+  $("auditSelectBtn").addEventListener("click", enterSelMode);
+  $("auditSelCancel").addEventListener("click", exitSelMode);
+  $("auditSelAll").addEventListener("change", (e) => {
+    audit.sel.clear();
+    if (e.target.checked) for (const r of audit.rows) audit.sel.add(r.id);
+    for (const li of $("auditList").querySelectorAll(".audit-li")) {
+      const on = audit.sel.has(Number(li.dataset.id));
+      li.classList.toggle("sel", on); li.querySelector(".adchk").checked = on;
+    }
+    refreshSelCount();
+  });
+  // نقر/تحديد داخل القائمة
+  $("auditList").addEventListener("click", (e) => {
+    if (!audit.selMode) return;
+    const li = e.target.closest(".audit-li"); if (!li) return;
+    toggleSel(Number(li.dataset.id), li);
+  });
+
+  // استعادة
+  function showUndo(n, batch) {
+    if (!n) return;
+    audit.lastBatch = batch;
+    $("auditUndoText").textContent = "تم مسح " + fmtInt(n) + " عملية";
+    const bar = $("auditUndo"); bar.classList.remove("hidden"); bar.classList.add("flex");
+    clearTimeout(audit.undoTimer);
+    audit.undoTimer = setTimeout(hideUndo, 12000);
+  }
+  function hideUndo() { const b = $("auditUndo"); b.classList.add("hidden"); b.classList.remove("flex"); audit.lastBatch = null; }
+  $("auditUndoBtn").addEventListener("click", async () => {
+    const batch = audit.lastBatch; if (!batch) return;
+    await busy($("auditUndoBtn"), async () => {
+      try { const n = await rpc("admin_audit_unhide", { p_batch: batch }); toast("تمت استعادة " + fmtInt(n) + " عملية"); hideUndo(); loadAudit(); }
+      catch (e) { toast(errMsg(e), "err"); }
+    });
+  });
+
+  async function hideIds(ids) {
+    if (!ids.length) return;
+    try {
+      const r = await rpc("admin_audit_hide", { p_ids: ids });
+      const row = Array.isArray(r) ? r[0] : r;
+      const idset = new Set(ids);
+      audit.rows = audit.rows.filter((x) => !idset.has(x.id));
+      renderAudit(); updateAuditCount();
+      showUndo(row ? row.hidden : ids.length, row ? row.batch : null);
+    } catch (e) { toast(errMsg(e), "err"); loadAudit(); }
+  }
+  $("auditDelSel").addEventListener("click", async () => {
+    const ids = [...audit.sel]; if (!ids.length) return;
+    await busy($("auditDelSel"), async () => { await hideIds(ids); exitSelMode(); });
+  });
+
+  // مسح بالمدة
+  const SCOPE_AR = { day: "آخر يوم", week: "آخر أسبوع", month: "آخر شهر", year: "آخر سنة", all: "كل السجل" };
+  $("auditClearScope").addEventListener("change", (e) => { $("auditClearBtn").disabled = !e.target.value; });
+  $("auditClearBtn").addEventListener("click", async () => {
+    const scope = $("auditClearScope").value; if (!scope) return;
+    const ok = await openModal({ title: "مسح " + (SCOPE_AR[scope] || "") + " من السجل؟", body: "ستُخفى العمليات من العرض ويمكنك الاستعادة فوراً. تُحذف نهائياً بعد 7 أيام.", ok: "مسح", danger: true });
+    if (!ok) return;
+    await busy($("auditClearBtn"), async () => {
+      try {
+        const r = await rpc("admin_audit_hide_scope", { p_scope: scope });
+        const row = Array.isArray(r) ? r[0] : r;
+        $("auditClearScope").value = ""; $("auditClearBtn").disabled = true;
+        if (!row || !row.hidden) { toast("لا توجد عمليات في هذه المدة", ""); return; }
+        toast("تم مسح " + fmtInt(row.hidden) + " عملية");
+        await loadAudit();
+        showUndo(row.hidden, row.batch);
+      } catch (e) { toast(errMsg(e), "err"); }
+    });
+  });
+
+  // سحب لمسح عملية واحدة + ضغط مطوّل للتحديد
+  (function auditGestures() {
+    const list = $("auditList");
+    let li = null, id = 0, x0 = 0, y0 = 0, dir = 0, lpTimer = null, moved = false, pid = null;
+    const THRESH = 90;
+    function reset() {
+      clearTimeout(lpTimer); lpTimer = null;
+      if (li) { li.classList.add("swipe-x"); li.style.transform = ""; li.style.opacity = ""; }
+      li = null; id = 0; dir = 0; moved = false; pid = null;
+    }
+    list.addEventListener("pointerdown", (e) => {
+      if (audit.selMode) return;
+      if (e.target.closest("button, a, input")) return;
+      const el = e.target.closest(".audit-li"); if (!el) return;
+      li = el; id = Number(el.dataset.id); x0 = e.clientX; y0 = e.clientY; dir = 0; moved = false; pid = e.pointerId;
+      li.classList.remove("swipe-x");
+      lpTimer = setTimeout(() => { if (li && !moved) { enterSelMode(); toggleSel(id, li); reset(); } }, 500);
+    });
+    list.addEventListener("pointermove", (e) => {
+      if (!li || e.pointerId !== pid) return;
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (!dir) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.3) { dir = 1; clearTimeout(lpTimer); try { li.setPointerCapture(pid); } catch (_) {} }
+        else if (Math.abs(dy) > 10) { clearTimeout(lpTimer); return; }
+        else return;
+      }
+      moved = true;
+      li.style.transform = "translateX(" + dx + "px)";
+      li.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / 260));
+    });
+    function finish(e) {
+      if (!li || (pid !== null && e.pointerId !== pid)) return;
+      clearTimeout(lpTimer);
+      const dx = e.clientX - x0;
+      if (dir && Math.abs(dx) > THRESH) {
+        const theId = id, el = li;
+        el.classList.add("swipe-x");
+        el.style.transform = "translateX(" + (dx > 0 ? 1 : -1) * 400 + "px)";
+        el.style.opacity = "0";
+        li = null;
+        setTimeout(() => hideIds([theId]), 150);
+      } else {
+        reset();
+      }
+    }
+    list.addEventListener("pointerup", finish);
+    list.addEventListener("pointercancel", reset);
+  })();
+
+
+  // ---------- طيّ القوائم الطويلة (يُحفظ اختيارك في هذا المتصفح) ----------
+  const FOLD_DEFAULT = { dev: false, keys: false, audit: false, ann: true };
+  function foldOpen(name) {
+    const v = safeStorage.getItem("poolaim.fold." + name);
+    return v === null ? FOLD_DEFAULT[name] !== false : v === "1";
+  }
+  function setFold(name, open, save) {
+    const b = document.querySelector('.fold-btn[data-fold="' + name + '"]'); if (!b) return;
+    const panel = $(b.getAttribute("aria-controls"));
+    b.setAttribute("aria-expanded", String(open));
+    b.querySelector(".fold-txt").textContent = open ? "إخفاء" : "إظهار";
+    panel.classList.toggle("closed", !open);
+    if (open) panel.removeAttribute("inert"); else panel.setAttribute("inert", "");
+    const note = document.querySelector('[data-note="' + name + '"]');
+    if (note) note.classList.toggle("hidden", open);
+    if (save) safeStorage.setItem("poolaim.fold." + name, open ? "1" : "0");
+  }
+  for (const b of document.querySelectorAll(".fold-btn")) {
+    setFold(b.dataset.fold, foldOpen(b.dataset.fold), false);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setFold(b.dataset.fold, b.getAttribute("aria-expanded") !== "true", true);
+    });
+  }
+  // البحث أو اختيار تصنيف يفتح القائمة تلقائياً
+  $("devSearch").addEventListener("input", () => setFold("dev", true, true));
+  $("devFilters").addEventListener("click", (e) => { if (e.target.closest(".chip")) setFold("dev", true, true); });
+  $("keySearch").addEventListener("input", () => setFold("keys", true, true));
+  $("keyFilters").addEventListener("click", (e) => { if (e.target.closest(".chip")) setFold("keys", true, true); });
+
+
+  // ---------- شريط التنقل بين الأقسام ----------
+  $("subnav").addEventListener("click", (e) => {
+    const a = e.target.closest("a[href^='#']"); if (!a) return;
+    e.preventDefault();
+    const sec = document.querySelector(a.getAttribute("href")); if (!sec) return;
+    const name = { sDev: "dev", sKeys: "keys", sAudit: "audit" }[sec.id];
+    if (name) setFold(name, true, true);
+    sec.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  });
+  if ("IntersectionObserver" in window) {
+    const links = [...$("subnav").querySelectorAll("a")];
+    const io = new IntersectionObserver((ents) => {
+      for (const en of ents) if (en.isIntersecting) {
+        for (const l of links) l.setAttribute("aria-current", String(l.getAttribute("href") === "#" + en.target.id));
+      }
+    }, { rootMargin: "-70px 0px -60% 0px" });
+    for (const l of links) { const t = document.querySelector(l.getAttribute("href")); if (t) io.observe(t); }
+  }
+
   async function boot() {
     if (!configured()) { $("setupNote").classList.remove("hidden"); showLogin(); return; }
     if (!window.supabase || typeof window.supabase.createClient !== "function") { showLogin("تعذّر تحميل مكتبة Supabase. تحقق من الإنترنت ثم أعد تحميل الصفحة."); return; }
