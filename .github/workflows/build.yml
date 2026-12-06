@@ -43,7 +43,14 @@ jobs:
           N=$(unzip -l "$APK" | grep -c 'res/.*\.mp4' || true); echo "mp4 count=$N"; test "$N" -ge 9
           # 4) تم التشويش فعلاً، وصنف R$raw بقي بأسمائه الأصلية
           test -s "$MAP"
-          grep -qF 'com.example.poolaim.R$raw -> com.example.poolaim.R$raw:' "$MAP"
+          echo "--- mapping lines mentioning R\$raw:"; grep -F 'R$raw' "$MAP" | head -5 || true
+          # الفحص الحاسم على ملفات dex نفسها: صنف R$raw موجود وحقوله (v1..) بأسمائها الأصلية
+          rm -rf "$RUNNER_TEMP/dex" && mkdir -p "$RUNNER_TEMP/dex" && unzip -q -o "$APK" 'classes*.dex' -d "$RUNNER_TEMP/dex"
+          for f in "$RUNNER_TEMP"/dex/classes*.dex; do "$BT/dexdump" -f "$f"; done > "$RUNNER_TEMP/dexdump.txt"
+          grep -q "Lcom/example/poolaim/R\$raw;" "$RUNNER_TEMP/dexdump.txt"
+          grep -qE "name +: 'v1'" "$RUNNER_TEMP/dexdump.txt"
+          # التشويش مفعّل فعلاً: أسماء أصناف التطبيق الأصلية لم تعد موجودة
+          ! grep -q "Lcom/example/poolaim/DeviceRepository;" "$RUNNER_TEMP/dexdump.txt"
       - name: Prepare APK
         run: cp app/build/outputs/apk/emadShettosRelease/*.apk EmadShettos-PoolAim.apk
       - uses: actions/upload-artifact@v4
