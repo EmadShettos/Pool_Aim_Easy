@@ -69,6 +69,12 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 .fold-panel.closed{grid-template-rows:0fr}
 .fold-note{font-size:13px;color:var(--mute);padding:6px 2px}
 .sticky-head th{position:sticky;top:0;background:var(--card);z-index:1}
+.audit-li{position:relative;touch-action:pan-y}
+.audit-li .adchk{display:none;flex:none;width:18px;height:18px;margin-top:3px}
+#sAudit.selmode .audit-li{cursor:pointer}
+#sAudit.selmode .audit-li .adchk{display:inline-block}
+.audit-li.sel{border-color:var(--felt)!important;background:color-mix(in srgb,var(--felt) 8%,transparent)}
+.audit-li.swipe-x{transition:transform .18s ease,opacity .18s ease}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:700px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
 </style>
@@ -376,8 +382,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 
     <!-- سجل العمليات -->
     <section id="sAudit" class="card p-5 sm:p-6 jump" aria-labelledby="hAudit">
-      <h2 id="hAudit" class="text-[20px] font-bold mb-1">سجل العمليات</h2>
-      <p class="text-[13px] text-[var(--mute)] mb-3">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم، ولا يمكن تعديله من اللوحة. يُحتفظ به سنة.</p>
+      <h2 id="hAudit" class="text-[20px] font-bold mb-1">سجل العمليات <span id="auditCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
+      <p class="text-[13px] text-[var(--mute)] mb-3">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم. يمكنك مسح عمليات من هذا العرض، والاستعادة فوراً بعد المسح. يُحتفظ به سنة.</p>
       <p id="auditLast" class="text-[13px] mb-3"></p>
       <div class="flex flex-wrap items-center gap-2 mb-3" id="auditFilters">
         <button type="button" class="chip" aria-pressed="true" data-g="all">الكل</button>
@@ -389,6 +395,32 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       </div>
       <p class="fold-note hidden" data-note="audit">السجل مخفي. اضغط السهم لعرضه، أو اختر تصنيفاً.</p>
       <div class="fold-panel" id="auditPanel"><div class="fold-in">
+      <div class="flex flex-wrap items-center gap-2 mb-3" id="auditTools">
+        <button id="auditSelectBtn" type="button" class="btn btn-soft btn-sm">تحديد</button>
+        <span class="text-[12px] text-[var(--mute)]">اسحب عملية يميناً أو يساراً لمسحها، أو اضغط عليها مطوّلاً للتحديد.</span>
+        <span class="ms-auto flex items-center gap-2">
+          <label class="lbl" for="auditClearScope" style="margin:0">مسح</label>
+          <select id="auditClearScope" class="inp" style="min-height:36px;width:auto;padding:0 10px;font-size:13px">
+            <option value="">اختر المدة…</option>
+            <option value="day">آخر يوم</option>
+            <option value="week">آخر أسبوع</option>
+            <option value="month">آخر شهر</option>
+            <option value="year">آخر سنة</option>
+            <option value="all">كل السجل</option>
+          </select>
+          <button id="auditClearBtn" type="button" class="btn btn-red btn-sm" disabled>مسح</button>
+        </span>
+      </div>
+      <div id="auditSelBar" class="hidden flex-wrap items-center gap-3 mb-3 rounded-xl p-2 px-3 border" style="border-color:var(--line);background:var(--card2)">
+        <b id="auditSelCount">محدّد: 0</b>
+        <label class="flex items-center gap-1.5 text-[13px] cursor-pointer"><input type="checkbox" id="auditSelAll"> تحديد كل الظاهر</label>
+        <button id="auditDelSel" type="button" class="btn btn-red btn-sm ms-auto" disabled>مسح المحدّد</button>
+        <button id="auditSelCancel" type="button" class="btn btn-soft btn-sm">إلغاء</button>
+      </div>
+      <div id="auditUndo" class="hidden items-center gap-3 mb-3 rounded-xl p-3 border" style="border-color:var(--felt);background:color-mix(in srgb,var(--felt) 10%,transparent)">
+        <span id="auditUndoText" class="me-auto text-[14px] font-semibold"></span>
+        <button id="auditUndoBtn" type="button" class="btn btn-main btn-sm">استعادة</button>
+      </div>
       <ul id="auditList" class="space-y-2 max-h-[620px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
       <button id="auditMore" class="btn btn-soft btn-sm w-full mt-3 hidden" type="button">عرض الأقدم</button>
       </div></div>
@@ -422,6 +454,26 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 </div>
 
 <!-- الإشعارات -->
+<!-- ملاحظة الجهاز -->
+<div id="noteModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4" style="background:rgba(0,0,0,.55)" role="dialog" aria-modal="true" aria-labelledby="ntTitle">
+  <form id="ntForm" class="card w-full max-w-[460px] p-6" novalidate>
+    <h3 id="ntTitle" class="text-[20px] font-bold mb-1">ملاحظة الجهاز</h3>
+    <p id="ntWho" class="text-[14px] text-[var(--mute)] mb-4 mono"></p>
+    <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] gap-3">
+      <div><label class="lbl" for="ntSource">المصدر</label>
+        <select id="ntSource" class="inp"><option value="">—</option><option>واتساب</option><option>تليجرام</option><option>فيسبوك</option><option>انستغرام</option><option value="أخرى">أخرى</option></select></div>
+      <div><label class="lbl" for="ntName">اسم العميل</label><input id="ntName" class="inp" type="text" maxlength="100" placeholder="مثال: أحمد" autocomplete="off"></div>
+    </div>
+    <p class="text-[13px] text-[var(--mute)] mt-2">تظهر الملاحظة في صف الجهاز وفي البحث فقط. لا يراها المستخدم أبداً.</p>
+    <p id="ntErr" class="hidden mt-3 text-[14px] font-semibold" style="color:var(--red)"></p>
+    <div class="flex gap-3 mt-4">
+      <button id="ntOk" class="btn btn-main flex-1" type="submit">حفظ</button>
+      <button id="ntClear" class="btn btn-soft" type="button">مسح الملاحظة</button>
+      <button id="ntCancel" class="btn btn-soft flex-1" type="button">إلغاء</button>
+    </div>
+  </form>
+</div>
+
 <div id="toasts" class="fixed bottom-4 inset-x-4 z-50 flex flex-col items-center gap-2 pointer-events-none" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -761,7 +813,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       const online = !!r.is_online;
       return '<tr>' +
         '<td><span class="flex items-center gap-2"><span class="dot" style="background:' + (online ? "var(--felt)" : "var(--line)") + '"></span>' + (online ? "متصل" : "غير متصل") + '</span></td>' +
-        '<td><div class="font-semibold">' + (r.user_name ? esc(r.user_name) : '<span class="text-[var(--mute)]">بدون اسم</span>') + '</div><div class="mono text-[13px]" style="color:var(--gold)">' + esc(r.public_id) + '</div></td>' +
+        '<td><div class="font-semibold">' + (r.user_name ? esc(r.user_name) : '<span class="text-[var(--mute)]">بدون اسم</span>') + '</div><div class="mono text-[13px]" style="color:var(--gold)">' + esc(r.public_id) + '</div>' + (r.note ? '<div class="text-[12px] mt-1"><span class="text-[var(--mute)]">ملاحظة:</span> ' + esc(r.note) + '</div>' : '') + '</td>' +
         '<td><button type="button" class="mono text-[13px] underline decoration-dotted" data-act="copy" data-id="' + esc(id) + '" title="نسخ">' + esc(id) + '</button></td>' +
         '<td><span class="badge" style="background:color-mix(in srgb,' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + ' 15%,transparent);color:' + (r.platform === "android" ? "var(--felt)" : "var(--blue)") + '">' + esc(PLAT[r.platform] || r.platform) + '</span><div class="mono text-[12px] text-[var(--mute)] mt-1">' + esc(r.app_version || "") + '</div></td>' +
         '<td>' + subCell(r) + '</td>' +
@@ -770,6 +822,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
           '<button type="button" class="btn btn-gold btn-sm" data-act="extend" data-id="' + esc(id) + '">+ أيام</button>' +
           '<button type="button" class="btn btn-soft btn-sm" data-act="revoke" data-id="' + esc(id) + '"' + ((r.premium_until || r.is_premium) ? "" : " disabled") + '>تصفير</button>' +
           '<button type="button" class="btn btn-sm ' + (r.is_active ? "btn-red" : "btn-main") + '" data-act="active" data-on="' + (r.is_active ? "0" : "1") + '" data-id="' + esc(id) + '">' + (r.is_active ? "حظر" : "إلغاء الحظر") + '</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-act="note" data-id="' + esc(id) + '">ملاحظة</button>' +
         '</div></td></tr>';
     }).join("");
     const size = CFG.DEVICES_PAGE_SIZE;
@@ -845,6 +898,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         try { await rpc("admin_revoke_pro", { p_device_id: id }); toast("تم تصفير الاشتراك"); loadDevices(); loadStats(); }
         catch (err) { toast(errMsg(err), "err"); }
       });
+    } else if (act === "note") {
+      openNote(id, who, row ? row.note : "");
+      return;
     } else if (act === "active") {
       const on = b.dataset.on === "1";
       const ok = await openModal({ title: on ? "إلغاء حظر الجهاز؟" : "حظر الجهاز؟", body: who + (on ? "" : " — سيتوقف عن استخدام الميزات مع النبضة التالية."), ok: on ? "إلغاء الحظر" : "حظر", danger: !on });
@@ -855,6 +911,45 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       });
     }
   });
+
+  // ---------- ملاحظة الجهاز ----------
+  const NOTE_SOURCES = ["واتساب", "تليجرام", "فيسبوك", "انستغرام", "أخرى"];
+  let noteDevId = null;
+  function openNote(id, who, current) {
+    noteDevId = id;
+    $("ntWho").textContent = who;
+    $("ntErr").classList.add("hidden");
+    let src = "", name = String(current || "");
+    const sep = " – ";
+    const ix = name.indexOf(sep);
+    if (ix > 0 && NOTE_SOURCES.includes(name.slice(0, ix))) { src = name.slice(0, ix); name = name.slice(ix + sep.length); }
+    else if (NOTE_SOURCES.includes(name.trim())) { src = name.trim(); name = ""; }
+    $("ntSource").value = src;
+    $("ntName").value = name;
+    $("noteModal").classList.remove("hidden");
+    setTimeout(() => $("ntName").focus(), 30);
+  }
+  function closeNote() { $("noteModal").classList.add("hidden"); noteDevId = null; }
+  function noteValue() {
+    const src = $("ntSource").value, name = $("ntName").value.trim();
+    return (src && name ? src + " – " + name : (src || name)).slice(0, 120);
+  }
+  async function saveNote(val) {
+    if (!noteDevId) return;
+    const id = noteDevId;
+    await busy($("ntOk"), async () => {
+      try {
+        const ok = await rpc("admin_set_note", { p_device_id: id, p_note: val });
+        if (ok === false) { $("ntErr").textContent = "الجهاز غير موجود"; $("ntErr").classList.remove("hidden"); return; }
+        closeNote(); toast(val ? "تم حفظ الملاحظة" : "تم مسح الملاحظة"); loadDevices();
+      } catch (e) { $("ntErr").textContent = errMsg(e); $("ntErr").classList.remove("hidden"); }
+    });
+  }
+  $("ntForm").addEventListener("submit", (e) => { e.preventDefault(); saveNote(noteValue()); });
+  $("ntClear").addEventListener("click", () => saveNote(""));
+  $("ntCancel").addEventListener("click", closeNote);
+  $("noteModal").addEventListener("click", (e) => { if (e.target === $("noteModal")) closeNote(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("noteModal").classList.contains("hidden")) closeNote(); });
 
   // ---------- المفاتيح ----------
   const keys = { status: "all", rows: [], seq: 0 };
@@ -1116,7 +1211,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     announcement_ended: ["إنهاء إعلان", "var(--mute)"]
   };
   const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
-  const audit = { rows: [], last: null, group: "all" };
+  const audit = { rows: [], last: null, group: "all", selMode: false, sel: new Set(), lastBatch: null, undoTimer: null };
   function auditDetail(r) {
     const d = r.details || {};
     const smp = Array.isArray(d.sample) ? d.sample : [];
@@ -1144,12 +1239,14 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     $("auditList").innerHTML = audit.rows.map((r) => {
       const a = ACT[r.action] || [r.action, "var(--mute)"];
       const who = r.actor_kind === "admin" ? (r.actor_email || "مدير") : (ACTOR[r.actor_kind] || r.actor_kind);
-      return '<li class="flex gap-3 items-start rounded-xl p-3 border" style="border-color:var(--line)">' +
-        '<span class="dot mt-2" style="background:' + a[1] + '"></span><div class="flex-1">' +
+      return '<li class="audit-li flex gap-3 items-start rounded-xl p-3 border' + (audit.sel.has(r.id) ? " sel" : "") + '" style="border-color:var(--line)" data-id="' + r.id + '">' +
+        '<input type="checkbox" class="adchk" tabindex="-1" ' + (audit.sel.has(r.id) ? "checked" : "") + '>' +
+        '<span class="dot mt-2" style="background:' + a[1] + '"></span><div class="flex-1 min-w-0">' +
         '<div class="flex flex-wrap gap-x-2"><b class="me-auto">' + esc(a[0]) + '</b><span class="text-[12px] text-[var(--mute)]">' + esc(fmtDate(r.at)) + "</span></div>" +
-        '<div class="text-[14px]">' + auditDetail(r) + "</div>" +
+        '<div class="text-[14px]" style="overflow-wrap:anywhere">' + auditDetail(r) + "</div>" +
         '<div class="text-[12px] text-[var(--mute)]">' + esc(who) + "</div></div></li>";
     }).join("");
+    if (audit.selMode) refreshSelCount();
   }
   async function loadAudit(more) {
     try {
@@ -1161,7 +1258,12 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       audit.rows = more ? audit.rows.concat(list) : list;
       $("auditMore").classList.toggle("hidden", list.length < 30);
       renderAudit();
+      updateAuditCount();
     } catch (e) { $("auditList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+  async function updateAuditCount() {
+    try { const n = await rpc("admin_audit_count", { p_group: audit.group }); $("auditCount").textContent = n ? "(" + fmtInt(n) + ")" : ""; }
+    catch (_) { $("auditCount").textContent = ""; }
   }
   $("auditMore").addEventListener("click", () => busy($("auditMore"), () => loadAudit(true)));
   $("auditFilters").addEventListener("click", (e) => {
@@ -1169,9 +1271,162 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     audit.group = c.dataset.g;
     for (const b of $("auditFilters").querySelectorAll(".chip")) b.setAttribute("aria-pressed", String(b === c));
     setFold("audit", true, true);
+    exitSelMode();
     audit.rows = []; $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li>';
     loadAudit();
   });
+
+  // ---------- إدارة سجل العمليات: تحديد / سحب / مسح / استعادة ----------
+  function refreshSelCount() {
+    const n = audit.sel.size;
+    $("auditSelCount").textContent = "محدّد: " + fmtInt(n);
+    $("auditDelSel").disabled = n === 0;
+    const total = audit.rows.length;
+    const all = $("auditSelAll");
+    all.checked = total > 0 && n >= total;
+    all.indeterminate = n > 0 && n < total;
+  }
+  function enterSelMode() {
+    if (audit.selMode) return;
+    audit.selMode = true;
+    $("sAudit").classList.add("selmode");
+    $("auditSelBar").classList.remove("hidden"); $("auditSelBar").classList.add("flex");
+    $("auditTools").classList.add("hidden");
+    refreshSelCount();
+  }
+  function exitSelMode() {
+    audit.selMode = false; audit.sel.clear();
+    $("sAudit").classList.remove("selmode");
+    $("auditSelBar").classList.add("hidden"); $("auditSelBar").classList.remove("flex");
+    $("auditTools").classList.remove("hidden");
+    for (const li of $("auditList").querySelectorAll(".audit-li.sel")) li.classList.remove("sel");
+    for (const c of $("auditList").querySelectorAll(".adchk")) c.checked = false;
+  }
+  function toggleSel(id, li) {
+    if (audit.sel.has(id)) { audit.sel.delete(id); li.classList.remove("sel"); li.querySelector(".adchk").checked = false; }
+    else { audit.sel.add(id); li.classList.add("sel"); li.querySelector(".adchk").checked = true; }
+    refreshSelCount();
+  }
+  $("auditSelectBtn").addEventListener("click", enterSelMode);
+  $("auditSelCancel").addEventListener("click", exitSelMode);
+  $("auditSelAll").addEventListener("change", (e) => {
+    audit.sel.clear();
+    if (e.target.checked) for (const r of audit.rows) audit.sel.add(r.id);
+    for (const li of $("auditList").querySelectorAll(".audit-li")) {
+      const on = audit.sel.has(Number(li.dataset.id));
+      li.classList.toggle("sel", on); li.querySelector(".adchk").checked = on;
+    }
+    refreshSelCount();
+  });
+  // نقر/تحديد داخل القائمة
+  $("auditList").addEventListener("click", (e) => {
+    if (!audit.selMode) return;
+    const li = e.target.closest(".audit-li"); if (!li) return;
+    toggleSel(Number(li.dataset.id), li);
+  });
+
+  // استعادة
+  function showUndo(n, batch) {
+    if (!n) return;
+    audit.lastBatch = batch;
+    $("auditUndoText").textContent = "تم مسح " + fmtInt(n) + " عملية";
+    const bar = $("auditUndo"); bar.classList.remove("hidden"); bar.classList.add("flex");
+    clearTimeout(audit.undoTimer);
+    audit.undoTimer = setTimeout(hideUndo, 12000);
+  }
+  function hideUndo() { const b = $("auditUndo"); b.classList.add("hidden"); b.classList.remove("flex"); audit.lastBatch = null; }
+  $("auditUndoBtn").addEventListener("click", async () => {
+    const batch = audit.lastBatch; if (!batch) return;
+    await busy($("auditUndoBtn"), async () => {
+      try { const n = await rpc("admin_audit_unhide", { p_batch: batch }); toast("تمت استعادة " + fmtInt(n) + " عملية"); hideUndo(); loadAudit(); }
+      catch (e) { toast(errMsg(e), "err"); }
+    });
+  });
+
+  async function hideIds(ids) {
+    if (!ids.length) return;
+    try {
+      const r = await rpc("admin_audit_hide", { p_ids: ids });
+      const row = Array.isArray(r) ? r[0] : r;
+      const idset = new Set(ids);
+      audit.rows = audit.rows.filter((x) => !idset.has(x.id));
+      renderAudit(); updateAuditCount();
+      showUndo(row ? row.hidden : ids.length, row ? row.batch : null);
+    } catch (e) { toast(errMsg(e), "err"); loadAudit(); }
+  }
+  $("auditDelSel").addEventListener("click", async () => {
+    const ids = [...audit.sel]; if (!ids.length) return;
+    await busy($("auditDelSel"), async () => { await hideIds(ids); exitSelMode(); });
+  });
+
+  // مسح بالمدة
+  const SCOPE_AR = { day: "آخر يوم", week: "آخر أسبوع", month: "آخر شهر", year: "آخر سنة", all: "كل السجل" };
+  $("auditClearScope").addEventListener("change", (e) => { $("auditClearBtn").disabled = !e.target.value; });
+  $("auditClearBtn").addEventListener("click", async () => {
+    const scope = $("auditClearScope").value; if (!scope) return;
+    const ok = await openModal({ title: "مسح " + (SCOPE_AR[scope] || "") + " من السجل؟", body: "ستُخفى العمليات من العرض ويمكنك الاستعادة فوراً. تُحذف نهائياً بعد 7 أيام.", ok: "مسح", danger: true });
+    if (!ok) return;
+    await busy($("auditClearBtn"), async () => {
+      try {
+        const r = await rpc("admin_audit_hide_scope", { p_scope: scope });
+        const row = Array.isArray(r) ? r[0] : r;
+        $("auditClearScope").value = ""; $("auditClearBtn").disabled = true;
+        if (!row || !row.hidden) { toast("لا توجد عمليات في هذه المدة", ""); return; }
+        toast("تم مسح " + fmtInt(row.hidden) + " عملية");
+        await loadAudit();
+        showUndo(row.hidden, row.batch);
+      } catch (e) { toast(errMsg(e), "err"); }
+    });
+  });
+
+  // سحب لمسح عملية واحدة + ضغط مطوّل للتحديد
+  (function auditGestures() {
+    const list = $("auditList");
+    let li = null, id = 0, x0 = 0, y0 = 0, dir = 0, lpTimer = null, moved = false, pid = null;
+    const THRESH = 90;
+    function reset() {
+      clearTimeout(lpTimer); lpTimer = null;
+      if (li) { li.classList.add("swipe-x"); li.style.transform = ""; li.style.opacity = ""; }
+      li = null; id = 0; dir = 0; moved = false; pid = null;
+    }
+    list.addEventListener("pointerdown", (e) => {
+      if (audit.selMode) return;
+      if (e.target.closest("button, a, input")) return;
+      const el = e.target.closest(".audit-li"); if (!el) return;
+      li = el; id = Number(el.dataset.id); x0 = e.clientX; y0 = e.clientY; dir = 0; moved = false; pid = e.pointerId;
+      li.classList.remove("swipe-x");
+      lpTimer = setTimeout(() => { if (li && !moved) { enterSelMode(); toggleSel(id, li); reset(); } }, 500);
+    });
+    list.addEventListener("pointermove", (e) => {
+      if (!li || e.pointerId !== pid) return;
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (!dir) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.3) { dir = 1; clearTimeout(lpTimer); try { li.setPointerCapture(pid); } catch (_) {} }
+        else if (Math.abs(dy) > 10) { clearTimeout(lpTimer); return; }
+        else return;
+      }
+      moved = true;
+      li.style.transform = "translateX(" + dx + "px)";
+      li.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / 260));
+    });
+    function finish(e) {
+      if (!li || (pid !== null && e.pointerId !== pid)) return;
+      clearTimeout(lpTimer);
+      const dx = e.clientX - x0;
+      if (dir && Math.abs(dx) > THRESH) {
+        const theId = id, el = li;
+        el.classList.add("swipe-x");
+        el.style.transform = "translateX(" + (dx > 0 ? 1 : -1) * 400 + "px)";
+        el.style.opacity = "0";
+        li = null;
+        setTimeout(() => hideIds([theId]), 150);
+      } else {
+        reset();
+      }
+    }
+    list.addEventListener("pointerup", finish);
+    list.addEventListener("pointercancel", reset);
+  })();
 
 
   // ---------- طيّ القوائم الطويلة (يُحفظ اختيارك في هذا المتصفح) ----------

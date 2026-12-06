@@ -2,7 +2,16 @@ name: Build EmadShettos APK
 on:
   push:
     branches: [main, Test]
-  workflow_dispatch:
+    # ابنِ APK جديداً فقط عند تغيّر كود التطبيق، لا عند تعديل اللوحة (admin/) أو ملفات SQL (supabase/)
+    # حتى لا يُرسَل تحديث للمستخدمين بلا داعٍ على نسخة مطابقة.
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/build.yml'
+  workflow_dispatch: {}
 permissions:
   contents: write
 jobs:
