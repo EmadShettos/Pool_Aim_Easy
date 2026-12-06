@@ -302,6 +302,10 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     </div>
     <p class="fold-note hidden" data-note="dev">القائمة مخفية. اضغط السهم لعرضها، أو ابحث أو اختر تصنيفاً.</p>
     <div class="fold-panel" id="devPanel"><div class="fold-in">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="devBulk">
+      <button id="devBulkBtn" type="button" class="btn btn-gold btn-sm" disabled>+ أيام للنتائج الظاهرة</button>
+      <span id="devBulkHint" class="text-[12px] text-[var(--mute)]">ابحث أو اختر تصنيفاً أولاً لتحديد الأجهزة.</span>
+    </div>
     <div class="scroll max-h-[640px] overflow-y-auto">
       <table class="stack sticky-head">
         <thead><tr><th>الحالة</th><th>المستخدم</th><th>معرّف الجهاز</th><th>النوع</th><th>الاشتراك</th><th>آخر ظهور</th><th>إجراءات</th></tr></thead>
@@ -527,6 +531,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     if (code === "42501" || /not allowed|permission denied/i.test(m)) return "غير مسموح: هذا الحساب ليس مديراً";
     if (code === "P0002" || /device not found/i.test(m)) return "الجهاز غير موجود";
     if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملفات SQL حتى phase6-features.sql";
+    if (/narrow the list first/i.test(m)) return "ضيّق القائمة أولاً بالبحث أو بتصنيف. للجميع استخدم «إضافة أيام للجميع».";
+    if (/too many devices/i.test(m)) return "عدد الأجهزة أكبر من 1000. ضيّق البحث ثم أعد المحاولة.";
     if (code === "22023") return "قيمة غير صالحة: " + m;
     if (/Invalid login credentials/i.test(m)) return "البريد أو كلمة المرور غير صحيحة";
     if (/Email not confirmed/i.test(m)) return "البريد غير مؤكد: فعّله من Authentication > Users";
@@ -826,6 +832,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         '</div></td></tr>';
     }).join("");
     const size = CFG.DEVICES_PAGE_SIZE;
+    updateBulkBtn();
     $("devCount").textContent = "(" + fmtInt(dev.total) + ")";
     const page = Math.floor(dev.offset / size) + 1, pages = Math.max(1, Math.ceil(dev.total / size));
     $("devPage").textContent = "صفحة " + fmtInt(page) + " من " + fmtInt(pages);
@@ -910,6 +917,34 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         catch (err) { toast(errMsg(err), "err"); }
       });
     }
+  });
+
+  // ---------- تمديد جماعي للنتائج الظاهرة ----------
+  const FILTER_AR = { all: "الكل", online: "متصل الآن", pro: "مشترك", free: "مجاني", banned: "محظور" };
+  function updateBulkBtn() {
+    const narrowed = dev.q !== "" || dev.filter !== "all";
+    $("devBulkBtn").disabled = !narrowed || dev.total === 0;
+    $("devBulkHint").textContent = !narrowed
+      ? "ابحث أو اختر تصنيفاً أولاً لتحديد الأجهزة. للجميع استخدم «إضافة أيام للجميع»."
+      : (dev.total === 0 ? "لا توجد أجهزة في هذه النتيجة." : "يُطبَّق على كل نتائج البحث في كل الصفحات، عدا المحظورين.");
+  }
+  $("devBulkBtn").addEventListener("click", async () => {
+    const q = dev.q, f = dev.filter;
+    let n;
+    try { n = await busy($("devBulkBtn"), () => rpc("admin_extend_filtered_count", { p_query: q, p_filter: f })); }
+    catch (e) { toast(errMsg(e), "err"); return; }
+    if (!n) { toast("لا توجد أجهزة غير محظورة في هذه النتيجة", "warn"); return; }
+    if (n > 1000) { toast(errMsg({ message: "too many devices" }), "warn"); return; }
+    const desc = "التصنيف: " + (FILTER_AR[f] || f) + (q ? " • البحث: «" + q + "»" : "") + ". تُضاف الأيام فوق الرصيد المتبقي، ولا يشمل المحظورين.";
+    const days = await openModal({ title: "إضافة أيام إلى " + fmtInt(n) + " جهاز؟", body: desc, ok: "إضافة", days: 30 });
+    if (!days) return;
+    await busy($("devBulkBtn"), async () => {
+      try {
+        const done = await rpc("admin_extend_filtered", { p_query: q, p_filter: f, p_days: days });
+        toast("أُضيف " + days + " يوم إلى " + fmtInt(done) + " جهاز");
+        loadDevices(); loadStats();
+      } catch (e) { toast(errMsg(e), "err"); }
+    });
   });
 
   // ---------- ملاحظة الجهاز ----------
