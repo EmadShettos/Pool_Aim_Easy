@@ -3,6 +3,7 @@ package com.example.poolaim
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -26,6 +27,10 @@ data class DeviceState(
     val proForAll: Boolean = false,
     /** فرق ساعة الخادم عن ساعة الهاتف؛ العداد يعتمد على وقت الخادم فلا يفيد تغيير ساعة الهاتف */
     val serverOffsetMs: Long = 0L,
+    /** آخر إعلان من لوحة التحكم موجّه لهذا الجهاز (0 = لا يوجد) */
+    val annId: Long = 0L,
+    val annTitle: String = "",
+    val annBody: String = "",
     val synced: Boolean = false,
     val lastError: String? = null
 ) {
@@ -86,7 +91,8 @@ object DeviceRepository {
 
     private val tick = object : Runnable {
         override fun run() {
-            sync()
+            val ctx = appCtx
+            if (ctx == null || screenOn(ctx)) sync()
             main.postDelayed(this, AppConfig.HEARTBEAT_INTERVAL_MS)
         }
     }
@@ -109,7 +115,10 @@ object DeviceRepository {
             premiumUntilMs = sp.getLong("premium_until", 0L),
             allowedFeatures = features,
             proForAll = sp.getBoolean("pro_for_all", false),
-            serverOffsetMs = sp.getLong("server_offset", 0L)
+            serverOffsetMs = sp.getLong("server_offset", 0L),
+            annId = sp.getLong("ann_id", 0L),
+            annTitle = sp.getString("ann_title", "") ?: "",
+            annBody = sp.getString("ann_body", "") ?: ""
         )
         state = s
         return s
@@ -257,7 +266,10 @@ object DeviceRepository {
                 val offset = if (serverMs > 0L) serverMs - (t0 + t1) / 2 else (state ?: cur).serverOffsetMs
                 val fa = o.optJSONArray("allowed_features") ?: JSONArray()
                 val feats = List(fa.length()) { fa.optString(it) }.filter { it.isNotBlank() }
-                val serverName = o.optString("user_name", "").let { if (it == "null") "" else it }
+                val serverName = str(o, "user_name")
+                val annId = if (o.isNull("ann_id")) 0L else o.optLong("ann_id", 0L)
+                val annTitle = if (annId > 0L) str(o, "ann_title").take(80) else ""
+                val annBody = if (annId > 0L) str(o, "ann_body").take(600) else ""
                 val latest = state ?: cur
                 val next = latest.copy(
                     publicId = o.optInt("public_id", latest.publicId),
@@ -268,6 +280,9 @@ object DeviceRepository {
                     allowedFeatures = feats,
                     proForAll = o.optBoolean("pro_for_all", false),
                     serverOffsetMs = offset,
+                    annId = if (annTitle.isBlank()) 0L else annId,
+                    annTitle = annTitle,
+                    annBody = annBody,
                     synced = true,
                     lastError = null
                 )
@@ -281,6 +296,9 @@ object DeviceRepository {
                     .putString("features", JSONArray(feats).toString())
                     .putBoolean("pro_for_all", next.proForAll)
                     .putLong("server_offset", next.serverOffsetMs)
+                    .putLong("ann_id", next.annId)
+                    .putString("ann_title", next.annTitle)
+                    .putString("ann_body", next.annBody)
                     .apply()
                 main.post { publish(next) }
             } catch (e: Exception) {
@@ -291,6 +309,14 @@ object DeviceRepository {
             }
         }
     }
+
+    /** قيمة نصية من JSON؛ null من الخادم = نص فارغ (optString يعيد "null" حرفياً). */
+    private fun str(o: JSONObject, key: String): String =
+        if (o.isNull(key)) "" else o.optString(key, "")
+
+    /** الشاشة مطفأة: لا داعي للاتصال (توفير البطارية). يُستأنف تلقائياً في النبضة التالية بعد التشغيل. */
+    private fun screenOn(ctx: Context): Boolean =
+        (ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
 
     private fun publish(s: DeviceState) {
         state = s

@@ -148,6 +148,46 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     </div>
   </section>
 
+  <!-- النشاط اليومي -->
+  <style>
+  .chart-wrap{position:relative}
+  .chart-wrap svg{display:block;width:100%;height:auto;overflow:visible}
+  .ch-grid{stroke:var(--line);stroke-width:1}
+  .ch-axis{fill:var(--mute);font-size:11px;font-family:"IBM Plex Mono",ui-monospace,monospace}
+  .ch-bar{fill:var(--felt)}
+  .ch-bar.today{fill:var(--gold)}
+  .ch-hit{fill:transparent;cursor:crosshair}
+  .ch-hit:hover+.ch-hl,.ch-hl.on{opacity:1}
+  .ch-hl{fill:color-mix(in srgb,var(--ink) 8%,transparent);opacity:0;pointer-events:none}
+  .ch-tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.18);white-space:nowrap;z-index:5}
+  .mini{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .mini b{font-size:22px;font-variant-numeric:tabular-nums;display:block;line-height:1.2}
+  </style>
+  <section class="card p-5 sm:p-6" aria-labelledby="hDaily">
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <h2 id="hDaily" class="text-[20px] font-bold me-auto">الأجهزة النشطة يومياً</h2>
+      <div class="flex gap-2" id="dailyRange">
+        <button type="button" class="chip" aria-pressed="false" data-r="7">7 أيام</button>
+        <button type="button" class="chip" aria-pressed="true" data-r="30">30 يوماً</button>
+        <button type="button" class="chip" aria-pressed="false" data-r="90">90 يوماً</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">نشط اليوم</span><b id="dToday">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">متوسط يومي</span><b id="dAvg">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">أجهزة جديدة في الفترة</span><b id="dNew">—</b></div>
+      <div class="mini"><span class="text-[12px] text-[var(--mute)]">مفاتيح فُعّلت في الفترة</span><b id="dKeys">—</b></div>
+    </div>
+    <div id="dailyChart" class="chart-wrap" role="img" aria-label="عدد الأجهزة التي فتحت التطبيق في كل يوم"></div>
+    <details class="mt-3">
+      <summary class="text-[13px] text-[var(--mute)] cursor-pointer">عرض البيانات كجدول</summary>
+      <div class="scroll max-h-[300px] overflow-y-auto mt-2">
+        <table><thead><tr><th>اليوم</th><th>نشط</th><th>جديد</th><th>مفاتيح مفعّلة</th></tr></thead><tbody id="dailyBody"></tbody></table>
+      </div>
+    </details>
+    <p class="text-[12px] text-[var(--mute)] mt-2">يُحسب الجهاز نشطاً في اليوم إذا فتح التطبيق مرة واحدة على الأقل (بتوقيت الرياض). يبدأ التسجيل من تاريخ تفعيل هذه الميزة، ويُحتفظ به 120 يوماً.</p>
+  </section>
+
   <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
 
     <!-- التحكم العام -->
@@ -264,6 +304,37 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       </table>
     </div>
   </section>
+
+  <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
+    <!-- الإعلانات -->
+    <section class="card p-5 sm:p-6" aria-labelledby="hAnn">
+      <h2 id="hAnn" class="text-[20px] font-bold mb-1">إعلان داخل التطبيق</h2>
+      <p class="text-[13px] text-[var(--mute)] mb-4">يظهر في أعلى الشاشة الرئيسية للتطبيق خلال دقيقتين، ويستطيع المستخدم إغلاقه. الإعلان الأحدث يحلّ محل السابق لنفس الفئة.</p>
+      <form id="annForm" class="space-y-3" novalidate>
+        <div><label class="lbl" for="annTitle">العنوان (حتى 80 حرفاً)</label><input id="annTitle" class="inp" type="text" maxlength="80" required placeholder="مثال: تحديث جديد متاح"></div>
+        <div><label class="lbl" for="annBody">الرسالة (حتى 600 حرف) <span id="annCount" class="mono">0/600</span></label>
+          <textarea id="annBody" class="inp" rows="4" maxlength="600" required placeholder="اكتب الرسالة. الروابط التي تبدأ بـ https:// تصبح قابلة للضغط."></textarea></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="lbl" for="annAudience">يظهر لـ</label>
+            <select id="annAudience" class="inp"><option value="all">جميع المستخدمين</option><option value="free">غير المشتركين فقط</option><option value="pro">المشتركين فقط</option></select></div>
+          <div><label class="lbl" for="annDays">مدة الظهور بالأيام (1–365)</label><input id="annDays" class="inp mono" type="number" min="1" max="365" value="7" inputmode="numeric"></div>
+        </div>
+        <button id="annBtn" class="btn btn-main w-full" type="submit">إرسال الإعلان</button>
+      </form>
+      <h3 class="font-bold text-[16px] mt-6 mb-2">آخر الإعلانات</h3>
+      <ul id="annList" class="space-y-2"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+    </section>
+
+    <!-- سجل العمليات -->
+    <section class="card p-5 sm:p-6" aria-labelledby="hAudit">
+      <div class="flex items-center gap-3 mb-1">
+        <h2 id="hAudit" class="text-[20px] font-bold me-auto">سجل العمليات</h2>
+      </div>
+      <p class="text-[13px] text-[var(--mute)] mb-4">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم، ولا يمكن تعديله من اللوحة. يُحتفظ به سنة.</p>
+      <ul id="auditList" class="space-y-2 max-h-[620px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+      <button id="auditMore" class="btn btn-soft btn-sm w-full mt-3 hidden" type="button">عرض الأقدم</button>
+    </section>
+  </div>
 </main>
 </div>
 
@@ -344,7 +415,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const code = String(e.code || ""), m = String(e.message || e);
     if (code === "42501" || /not allowed|permission denied/i.test(m)) return "غير مسموح: هذا الحساب ليس مديراً";
     if (code === "P0002" || /device not found/i.test(m)) return "الجهاز غير موجود";
-    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملف phase2-admin.sql";
+    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملفات SQL حتى phase6-features.sql";
     if (code === "22023") return "قيمة غير صالحة: " + m;
     if (/Invalid login credentials/i.test(m)) return "البريد أو كلمة المرور غير صحيحة";
     if (/Email not confirmed/i.test(m)) return "البريد غير مؤكد: فعّله من Authentication > Users";
@@ -467,14 +538,14 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   function startTimers() {
     stopTimers();
     tOnline = setInterval(() => { if (!document.hidden) loadOnline(); }, CFG.ONLINE_REFRESH_MS);
-    tStats = setInterval(() => { if (!document.hidden) { loadStats(); loadDevices(); } }, CFG.STATS_REFRESH_MS);
+    tStats = setInterval(() => { if (!document.hidden) { loadStats(); loadDevices(); loadDaily(); loadAnns(); } }, CFG.STATS_REFRESH_MS);
     tTick = setInterval(tickCountdowns, 1000);
   }
   function stopTimers() { clearInterval(tOnline); clearInterval(tStats); clearInterval(tTick); tOnline = tStats = tTick = null; }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && tOnline) { loadOnline(); loadStats(); } });
 
   async function refreshAll() {
-    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys()]);
+    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit()]);
     $("lastSync").textContent = "آخر تحديث " + new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
@@ -501,6 +572,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       $("kKeysFree").textContent = fmtInt(s.keys_available);
       $("kKeysUsed").textContent = fmtInt(s.keys_redeemed);
       renderPro(!!s.pro_free_for_all);
+      if (audit.rows.length <= 30) loadAudit();
     } catch (e) { toast(errMsg(e), "err"); }
   }
 
@@ -784,6 +856,213 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   });
 
   // ---------- التشغيل ----------
+
+  // ---------- النشاط اليومي (رسم بياني) ----------
+  const daily = { days: 30, rows: [] };
+  const DOW = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  const fmtDay = (iso, long) => {
+    const [y, m, d] = String(iso).split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return long ? DOW[dt.getUTCDay()] + " " + d + "/" + m + "/" + y : d + "/" + m;
+  };
+  async function loadDaily() {
+    try {
+      const rows = await rpc("admin_daily_stats", { p_days: daily.days });
+      daily.rows = Array.isArray(rows) ? rows : [];
+      renderDaily();
+    } catch (e) {
+      $("dailyChart").innerHTML = '<p class="text-[14px] text-[var(--mute)] py-6 text-center">' + esc(errMsg(e)) + "</p>";
+    }
+  }
+  function niceMax(v) {
+    if (v <= 4) return 4;
+    const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+  function renderDaily() {
+    const rows = daily.rows, box = $("dailyChart");
+    const N = rows.length;
+    const sum = (k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+    $("dToday").textContent = N ? fmtInt(rows[N - 1].active_devices) : "—";
+    $("dAvg").textContent = N ? (sum("active_devices") / N).toFixed(1) : "—";
+    $("dNew").textContent = fmtInt(sum("new_devices"));
+    $("dKeys").textContent = fmtInt(sum("keys_redeemed"));
+    $("dailyBody").innerHTML = rows.slice().reverse().map((r) =>
+      "<tr><td>" + esc(fmtDay(r.day, true)) + '</td><td class="mono">' + fmtInt(r.active_devices) + '</td><td class="mono">' +
+      fmtInt(r.new_devices) + '</td><td class="mono">' + fmtInt(r.keys_redeemed) + "</td></tr>").join("");
+    if (!N) { box.innerHTML = '<p class="text-[14px] text-[var(--mute)] py-6 text-center">لا توجد بيانات بعد</p>'; return; }
+
+    const W = Math.max(320, Math.round(box.clientWidth || 640)), H = 220;
+    const padL = 34, padR = 8, padT = 10, padB = 26;
+    const iw = W - padL - padR, ih = H - padT - padB;
+    const max = niceMax(Math.max(1, ...rows.map((r) => Number(r.active_devices || 0))));
+    const slot = iw / N, gap = Math.min(2, slot * 0.25), bw = Math.max(1, slot - gap);
+    const y = (v) => padT + ih - (v / max) * ih;
+    const ticks = [0, max / 2, max];
+    let svg = '<svg viewBox="0 0 ' + W + " " + H + '" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">';
+    for (const t of ticks) {
+      const ty = y(t).toFixed(1);
+      svg += '<line class="ch-grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + ty + '" y2="' + ty + '"/>';
+      svg += '<text class="ch-axis" x="' + (padL - 6) + '" y="' + (Number(ty) + 4) + '" text-anchor="end">' + fmtInt(t) + "</text>";
+    }
+    const every = N <= 10 ? 1 : N <= 31 ? 5 : 15;
+    rows.forEach((r, i) => {
+      const v = Number(r.active_devices || 0);
+      const x = padL + i * slot + gap / 2, top = y(v), base = padT + ih;
+      const h = base - top, rr = Math.min(4, bw / 2, h);
+      svg += '<rect class="ch-hit" data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '"/>';
+      svg += '<rect class="ch-hl" data-h="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '"/>';
+      if (v > 0) {
+        svg += '<path class="ch-bar' + (i === N - 1 ? " today" : "") + '" pointer-events="none" d="M' + x.toFixed(1) + "," + base +
+          "V" + (top + rr).toFixed(1) + "Q" + x.toFixed(1) + "," + top.toFixed(1) + " " + (x + rr).toFixed(1) + "," + top.toFixed(1) +
+          "H" + (x + bw - rr).toFixed(1) + "Q" + (x + bw).toFixed(1) + "," + top.toFixed(1) + " " + (x + bw).toFixed(1) + "," + (top + rr).toFixed(1) +
+          "V" + base + 'Z"/>';
+      }
+      if ((N - 1 - i) % every === 0) {
+        const last = i === N - 1;
+        svg += '<text class="ch-axis" x="' + (last ? x + bw : x + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + (last ? "end" : "middle") + '">' + esc(fmtDay(r.day)) + "</text>";
+      }
+    });
+    svg += '<line class="ch-grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + (padT + ih) + '" y2="' + (padT + ih) + '" style="stroke:var(--mute)"/>';
+    svg += "</svg>";
+    box.innerHTML = svg + '<div class="ch-tip hidden" id="chTip"></div>';
+  }
+  $("dailyChart").addEventListener("mousemove", (e) => {
+    const hit = e.target.closest && e.target.closest(".ch-hit");
+    const tip = $("chTip"); if (!tip) return;
+    if (!hit) { tip.classList.add("hidden"); return; }
+    const r = daily.rows[Number(hit.dataset.i)]; if (!r) return;
+    tip.innerHTML = "<b>" + esc(fmtDay(r.day, true)) + "</b><br>نشط: <b>" + fmtInt(r.active_devices) +
+      "</b><br>جديد: " + fmtInt(r.new_devices) + " • مفاتيح: " + fmtInt(r.keys_redeemed);
+    tip.classList.remove("hidden");
+    const box = $("dailyChart").getBoundingClientRect();
+    let left = e.clientX - box.left + 12;
+    if (left + tip.offsetWidth > box.width) left = e.clientX - box.left - tip.offsetWidth - 12;
+    tip.style.left = Math.max(0, left) + "px"; tip.style.top = Math.max(0, e.clientY - box.top - tip.offsetHeight - 8) + "px";
+  });
+  $("dailyChart").addEventListener("mouseleave", () => { const t = $("chTip"); if (t) t.classList.add("hidden"); });
+  $("dailyChart").addEventListener("click", (e) => {
+    // اللمس على الهاتف: إظهار القيم لليوم الملموس
+    const hit = e.target.closest && e.target.closest(".ch-hit"); if (!hit) return;
+    $("dailyChart").dispatchEvent(new MouseEvent("mousemove", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
+    for (const h of $("dailyChart").querySelectorAll(".ch-hl")) h.classList.toggle("on", h.dataset.h === hit.dataset.i);
+  });
+  $("dailyRange").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    daily.days = Number(c.dataset.r);
+    for (const b of $("dailyRange").querySelectorAll(".chip")) b.setAttribute("aria-pressed", String(b === c));
+    loadDaily();
+  });
+  let resizeT = null;
+  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (daily.rows.length) renderDaily(); }, 150); });
+
+  // ---------- الإعلانات ----------
+  const AUD = { all: "الجميع", free: "غير المشتركين", pro: "المشتركين" };
+  $("annBody").addEventListener("input", () => { $("annCount").textContent = $("annBody").value.length + "/600"; });
+  async function loadAnns() {
+    try {
+      const rows = await rpc("admin_list_announcements", { p_limit: 10 });
+      const list = Array.isArray(rows) ? rows : [];
+      if (!list.length) { $("annList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لم ترسل أي إعلان بعد</li>'; return; }
+      $("annList").innerHTML = list.map((a) => {
+        const live = !!a.is_live;
+        const badge = live
+          ? '<span class="badge" style="background:color-mix(in srgb,var(--felt) 18%,transparent);color:var(--felt)">ظاهر الآن</span>'
+          : '<span class="badge" style="background:var(--card2);color:var(--mute)">منتهٍ</span>';
+        return '<li class="rounded-xl p-3 border" style="border-color:var(--line);background:var(--card2)">' +
+          '<div class="flex items-center gap-2 flex-wrap"><b class="me-auto">' + esc(a.title) + "</b>" + badge +
+          '<span class="badge" style="background:var(--card);color:var(--mute)">' + esc(AUD[a.audience] || a.audience) + "</span></div>" +
+          '<p class="text-[14px] mt-1" style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(a.body) + "</p>" +
+          '<div class="flex items-center gap-2 mt-2 text-[12px] text-[var(--mute)]"><span class="me-auto">' +
+          (live ? "ينتهي " : "أُرسل ") + esc(fmtDate(live ? a.expires_at : a.created_at)) + "</span>" +
+          (live ? '<button class="btn btn-soft btn-sm" type="button" data-end="' + esc(a.id) + '">إنهاء الآن</button>' : "") +
+          "</div></li>";
+      }).join("");
+    } catch (e) { $("annList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+  $("annForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = $("annTitle").value.trim(), body = $("annBody").value.trim();
+    const days = Math.floor(Number($("annDays").value));
+    if (!title || title.length > 80) { toast("اكتب عنواناً من 1 إلى 80 حرفاً", "warn"); return; }
+    if (!body || body.length > 600) { toast("اكتب رسالة من 1 إلى 600 حرف", "warn"); return; }
+    if (!(days >= 1 && days <= 365)) { toast("مدة الظهور من 1 إلى 365 يوماً", "warn"); return; }
+    const aud = $("annAudience").value;
+    const ok = await openModal({ title: "إرسال الإعلان إلى " + (AUD[aud] || aud) + "؟", body: "«" + title + "» — يظهر لمدة " + days + " يوم.", ok: "إرسال" });
+    if (!ok) return;
+    await busy($("annBtn"), async () => {
+      try {
+        await rpc("admin_announce", { p_title: title, p_body: body, p_audience: aud, p_days: days });
+        toast("تم إرسال الإعلان");
+        $("annTitle").value = ""; $("annBody").value = ""; $("annCount").textContent = "0/600";
+        loadAnns(); loadAudit();
+      } catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+  $("annList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-end]"); if (!b) return;
+    const ok = await openModal({ title: "إنهاء هذا الإعلان؟", body: "سيختفي من التطبيق مع النبضة التالية.", ok: "إنهاء", danger: true });
+    if (!ok) return;
+    await busy(b, async () => {
+      try { await rpc("admin_end_announcement", { p_id: Number(b.dataset.end) }); toast("تم إنهاء الإعلان"); loadAnns(); loadAudit(); }
+      catch (err) { toast(errMsg(err), "err"); }
+    });
+  });
+
+  // ---------- سجل العمليات ----------
+  const ACT = {
+    pro_extended: ["تمديد «احترافي»", "var(--gold)"], pro_revoked: ["تصفير الاشتراك", "var(--red)"],
+    device_banned: ["حظر جهاز", "var(--red)"], device_unbanned: ["إلغاء حظر", "var(--felt)"],
+    features_changed: ["تعديل الميزات", "var(--blue)"], devices_deleted: ["حذف أجهزة", "var(--red)"],
+    keys_generated: ["توليد مفاتيح", "var(--felt)"], key_deleted: ["حذف مفتاح", "var(--red)"],
+    key_redeemed: ["تفعيل مفتاح", "var(--gold)"], pro_for_all_on: ["فتح «احترافي» للجميع", "var(--felt)"],
+    pro_for_all_off: ["قصر «احترافي» على المشتركين", "var(--mute)"], announcement_sent: ["إرسال إعلان", "var(--blue)"],
+    announcement_ended: ["إنهاء إعلان", "var(--mute)"]
+  };
+  const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
+  const audit = { rows: [], last: null };
+  function auditDetail(r) {
+    const d = r.details || {};
+    const smp = Array.isArray(d.sample) ? d.sample : [];
+    switch (r.action) {
+      case "pro_extended": case "pro_revoked":
+        if (d.count === 1 && smp[0]) return "ID " + esc(smp[0].id) + (smp[0].name ? " (" + esc(smp[0].name) + ")" : "") + " — حتى " + esc(smp[0].to ? fmtDate(smp[0].to) : "بلا اشتراك");
+        return fmtInt(d.count) + " جهاز";
+      case "device_banned": case "device_unbanned":
+        return d.count === 1 && smp[0] ? "ID " + esc(smp[0].id) + (smp[0].name ? " (" + esc(smp[0].name) + ")" : "") : fmtInt(d.count) + " جهاز";
+      case "devices_deleted": return fmtInt(d.count) + " جهاز";
+      case "keys_generated": return fmtInt(d.count) + " مفتاح • " + esc((d.days || []).join("/")) + " يوم" + (d.note ? " • " + esc(d.note) : "");
+      case "key_redeemed": return '<span class="mono">' + esc(r.target) + "</span> • " + esc(d.days) + " يوم • ID " + esc(d.device ?? "—");
+      case "key_deleted": return '<span class="mono">' + esc(r.target) + "</span>";
+      case "announcement_sent": return "«" + esc(r.target) + "» إلى " + esc(AUD[d.audience] || d.audience || "");
+      case "announcement_ended": return "«" + esc(r.target) + "»";
+      default: return esc(r.target);
+    }
+  }
+  function renderAudit() {
+    if (!audit.rows.length) { $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لا توجد عمليات مسجلة بعد</li>'; return; }
+    $("auditList").innerHTML = audit.rows.map((r) => {
+      const a = ACT[r.action] || [r.action, "var(--mute)"];
+      const who = r.actor_kind === "admin" ? (r.actor_email || "مدير") : (ACTOR[r.actor_kind] || r.actor_kind);
+      return '<li class="flex gap-3 items-start rounded-xl p-3 border" style="border-color:var(--line)">' +
+        '<span class="dot mt-2" style="background:' + a[1] + '"></span><div class="flex-1">' +
+        '<div class="flex flex-wrap gap-x-2"><b class="me-auto">' + esc(a[0]) + '</b><span class="text-[12px] text-[var(--mute)]">' + esc(fmtDate(r.at)) + "</span></div>" +
+        '<div class="text-[14px]">' + auditDetail(r) + "</div>" +
+        '<div class="text-[12px] text-[var(--mute)]">' + esc(who) + "</div></div></li>";
+    }).join("");
+  }
+  async function loadAudit(more) {
+    try {
+      const before = more && audit.rows.length ? audit.rows[audit.rows.length - 1].id : null;
+      const rows = await rpc("admin_audit_log", { p_limit: 30, p_before_id: before });
+      const list = Array.isArray(rows) ? rows : [];
+      audit.rows = more ? audit.rows.concat(list) : list;
+      $("auditMore").classList.toggle("hidden", list.length < 30);
+      renderAudit();
+    } catch (e) { $("auditList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+  $("auditMore").addEventListener("click", () => busy($("auditMore"), () => loadAudit(true)));
+
   async function boot() {
     if (!configured()) { $("setupNote").classList.remove("hidden"); showLogin(); return; }
     if (!window.supabase || typeof window.supabase.createClient !== "function") { showLogin("تعذّر تحميل مكتبة Supabase. تحقق من الإنترنت ثم أعد تحميل الصفحة."); return; }

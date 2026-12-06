@@ -24,6 +24,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.text.util.Linkify
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -626,6 +627,27 @@ class MainActivity : Activity() {
             card.addView(label(T(desc), 13f, soft, false, true),
                 LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(6) })
         }
+        // ===== زر القوة: الوضع الاحترافي =====
+        fun fh(k: String) = ForceHelp.t(this, k)
+        card.addView(label(fh("title"), 18f, gold, true, true),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(26) })
+        card.addView(label(fh("intro"), 13f, soft, false, false),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
+        for ((sec, diagram) in listOf("cue" to "cue", "pull" to "pull", "path" to "path")) {
+            card.addView(label(fh(sec + "_title"), 15f, gold, true, false),
+                LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16) })
+            card.addView(ForceDiagram(this, diagram),
+                LinearLayout.LayoutParams(match, dp(if (diagram == "pull") 190 else 170)).apply { topMargin = dp(6) })
+            card.addView(label(fh(sec), 13f, soft, false, false),
+                LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(6) })
+        }
+        for (sec in listOf("steps", "tips")) {
+            card.addView(label(fh(sec + "_title"), 15f, gold, true, false),
+                LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16) })
+            card.addView(label(fh(sec), 13f, soft, false, false),
+                LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(6) })
+        }
+
         card.addView(styled(T("back_top"), 0xFF0B0B0B.toInt(), gold) { onTop() },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(18) })
         return card
@@ -660,7 +682,110 @@ class MainActivity : Activity() {
     private var subscribeBtn: TextView? = null
     private val deviceListener: (DeviceState) -> Unit = { s -> applyDeviceState(s) }
 
+    // ===== تنبيهات الشاشة الرئيسية: قرب انتهاء الاشتراك + إعلانات المطوّر =====
+    private var noticeBox: LinearLayout? = null
+    private var noticeSig = ""
+
+    private fun uiPrefs() = getSharedPreferences(Lang.PREFS, MODE_PRIVATE)
+
+    private fun renderNotices(s: DeviceState) {
+        val box = noticeBox ?: return
+        val isAr = ar()
+        val now = s.serverNow()
+        val today = now / 86_400_000L
+        val left = if (s.isActive && s.hasOwnSubscription(now)) s.remainingMs(now) else 0L
+        val warnDays = if (left > 0L) s.daysLeft(now) else 0
+        val showWarn = warnDays in 1..AppConfig.EXPIRY_WARN_DAYS &&
+            uiPrefs().getLong("expiry_hidden_day", -1L) != today
+        val showAnn = s.annId > 0L && s.annTitle.isNotBlank() &&
+            uiPrefs().getLong("ann_dismissed", 0L) != s.annId
+        val sig = "$isAr|$showWarn|$warnDays|${left < 86_400_000L}|$showAnn|${s.annId}|${s.annTitle.hashCode()}|${s.annBody.hashCode()}"
+        if (sig == noticeSig) return
+        noticeSig = sig
+        box.removeAllViews()
+
+        if (showWarn) {
+            val title = if (isAr) "اشتراكك على وشك الانتهاء" else "Your subscription is ending soon"
+            val arDays = when (warnDays) { 1 -> "يوم واحد"; 2 -> "يومان"; else -> "$warnDays أيام" }
+            val body = when {
+                left < 86_400_000L -> if (isAr) "ينتهي اشتراك «احترافي» خلال أقل من يوم. جدّده الآن حتى لا تتوقف الميزات."
+                    else "Your Pro subscription ends in less than a day. Renew now to keep the features."
+                isAr -> "يتبقى $arDays على انتهاء اشتراك «احترافي». جدّده الآن حتى لا تتوقف الميزات."
+                else -> "$warnDays days left on your Pro subscription. Renew now to keep the features."
+            }
+            box.addView(noticeCard(HomeTheme.GOLD, title, body,
+                if (isAr) "تجديد الاشتراك" else "Renew",
+                { ProfileUi.showSubscribe(this) },
+                {
+                    uiPrefs().edit().putLong("expiry_hidden_day", today).apply()
+                    noticeSig = ""
+                    renderNotices(DeviceRepository.state ?: s)
+                }), noticeLp())
+        }
+        if (showAnn) {
+            val id = s.annId
+            box.addView(noticeCard(HomeTheme.BLUE, s.annTitle, s.annBody, null, null) {
+                uiPrefs().edit().putLong("ann_dismissed", id).apply()
+                noticeSig = ""
+                renderNotices(DeviceRepository.state ?: s)
+            }, noticeLp())
+        }
+        box.visibility = if (box.childCount > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun noticeLp() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = dp(10) }
+
+    private fun noticeCard(
+        accent: Int, title: String, body: String,
+        action: String?, onAction: (() -> Unit)?, onClose: () -> Unit
+    ): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundBg(HomeTheme.SURFACE, 14, 1, accent)
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(View(this).apply { background = roundBg(accent, 5) },
+            LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
+        head.addView(TextView(this).apply {
+            text = title; textSize = 15f; setTextColor(HomeTheme.TEXT); typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = "\u2715"; textSize = 16f; setTextColor(HomeTheme.MUTED); gravity = Gravity.CENTER
+            contentDescription = if (ar()) "إغلاق" else "Close"
+            setOnClickListener { onClose() }
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+        card.addView(head)
+        if (body.isNotBlank()) {
+            card.addView(TextView(this).apply {
+                text = body; textSize = 13f; setTextColor(HomeTheme.MUTED)
+                setLineSpacing(0f, 1.15f)
+                Linkify.addLinks(this, Linkify.WEB_URLS)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            })
+        }
+        if (action != null && onAction != null) {
+            card.addView(TextView(this).apply {
+                text = action; textSize = 14f; setTextColor(0xFF111111.toInt()); typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = roundBg(accent, 10)
+                setOnClickListener { onAction() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            })
+        }
+        return card
+    }
+
     private fun applyDeviceState(s: DeviceState) {
+        renderNotices(s)
         idChip?.text = s.shownId()
         subscribeBtn?.text = if (s.isFreeForAllOnly()) {
             if (ar()) "احترافي مفعّل للجميع" else "Pro free for all"
@@ -947,6 +1072,8 @@ class MainActivity : Activity() {
         videoSlider?.release()
         videoSlider = null
         statusView = null
+        noticeBox = null
+        noticeSig = ""
         if (isUpdateRequired) {
             scroll = null
             idChip = null
@@ -1004,6 +1131,9 @@ class MainActivity : Activity() {
                 }, lp())
             }
             else -> {
+                val notices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+                noticeBox = notices
+                content.addView(notices, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 val slider = VideoSliderView(this)
                 videoSlider = slider
                 content.addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))

@@ -446,7 +446,7 @@ grant execute on function public.device_set_name(text, text)                 to 
 grant execute on function public.redeem_key(text, text)                      to anon, authenticated;
 grant execute on function public.admin_online_count()                        to authenticated;
 grant execute on function public.admin_generate_keys(integer, integer, text) to authenticated;
-grant execute on function public.is_admin()                                  to anon, authenticated;
+grant execute on function public.is_admin()                                  to authenticated;
 
 -- =====================================================================
 -- Make yourself admin (after creating your login in Authentication > Users):
