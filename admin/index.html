@@ -61,6 +61,14 @@ th{font-size:13px;color:var(--mute);font-weight:600;text-align:start;padding:10p
 td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
 .badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
 .hidden{display:none!important}
+.fold-btn{min-height:36px;padding:0 10px 0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer;flex:none}
+.fold-btn:hover{background:var(--card2)}.fold-btn:focus-visible{outline:3px solid color-mix(in srgb,var(--felt) 55%,transparent);outline-offset:2px}
+.fold-btn svg{transition:transform .25s}.fold-btn[aria-expanded=true] svg{transform:rotate(180deg)}
+.fold-panel{display:grid;grid-template-rows:1fr;transition:grid-template-rows .25s ease}
+.fold-panel>.fold-in{overflow:hidden;min-height:0}
+.fold-panel.closed{grid-template-rows:0fr}
+.fold-note{font-size:13px;color:var(--mute);padding:6px 2px}
+.sticky-head th{position:sticky;top:0;background:var(--card);z-index:1}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:700px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
 </style>
@@ -122,6 +130,19 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     <button id="logoutBtn" class="btn btn-sm" style="background:rgba(255,255,255,.12);color:#fff" type="button">تسجيل الخروج</button>
   </div>
 </header>
+<style>
+.subnav{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.subnav nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0}.subnav nav::-webkit-scrollbar{display:none}
+.subnav a{flex:none;min-height:34px;padding:0 12px;border-radius:999px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--ink);text-decoration:none;border:1px solid var(--line);background:var(--card)}
+.subnav a:hover,.subnav a[aria-current=true]{background:var(--felt);color:var(--on);border-color:var(--felt)}
+.subnav a:focus-visible{outline:3px solid color-mix(in srgb,var(--felt) 55%,transparent);outline-offset:2px}
+.jump{scroll-margin-top:64px}
+</style>
+<div class="subnav"><div class="max-w-[1240px] mx-auto px-4 sm:px-6">
+  <nav aria-label="أقسام اللوحة" id="subnav">
+    <a href="#sDaily">النشاط</a><a href="#sGlobal">التحكم العام</a><a href="#sGen">توليد مفاتيح</a><a href="#sDev">الأجهزة</a><a href="#sKeys">المفاتيح</a><a href="#sAnn">الإعلانات</a><a href="#sAudit">سجل العمليات</a>
+  </nav>
+</div></div>
 
 <main class="max-w-[1240px] mx-auto px-4 sm:px-6 py-6 space-y-6">
 
@@ -163,7 +184,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   .mini{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
   .mini b{font-size:22px;font-variant-numeric:tabular-nums;display:block;line-height:1.2}
   </style>
-  <section class="card p-5 sm:p-6" aria-labelledby="hDaily">
+  <section id="sDaily" class="card p-5 sm:p-6 jump" aria-labelledby="hDaily">
     <div class="flex flex-wrap items-center gap-3 mb-4">
       <h2 id="hDaily" class="text-[20px] font-bold me-auto">الأجهزة النشطة يومياً</h2>
       <div class="flex gap-2" id="dailyRange">
@@ -191,7 +212,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
 
     <!-- التحكم العام -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hGlobal">
+    <section id="sGlobal" class="card p-5 sm:p-6 jump" aria-labelledby="hGlobal">
       <h2 id="hGlobal" class="text-[20px] font-bold mb-4">التحكم العام والمكافآت</h2>
       <style>
       .sw{position:relative;width:64px;height:36px;border-radius:999px;background:var(--line);flex:none;cursor:pointer;transition:background .2s}
@@ -231,7 +252,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     </section>
 
     <!-- مولّد المفاتيح -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hGen">
+    <section id="sGen" class="card p-5 sm:p-6 jump" aria-labelledby="hGen">
       <h2 id="hGen" class="text-[20px] font-bold mb-4">مولّد مفاتيح التفعيل</h2>
       <form id="genForm" class="space-y-3" novalidate>
         <div class="flex flex-wrap gap-2" id="genPresets">
@@ -259,21 +280,24 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   </div>
 
   <!-- الأجهزة -->
-  <section class="card p-5 sm:p-6" aria-labelledby="hDev">
+  <section id="sDev" class="card p-5 sm:p-6 jump" aria-labelledby="hDev">
     <div class="flex flex-wrap items-end gap-3 mb-4">
       <h2 id="hDev" class="text-[20px] font-bold me-auto">الأجهزة <span id="devCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
       <div class="w-full sm:w-[320px]"><label class="lbl" for="devSearch">بحث بالمعرّف أو الـ ID أو الاسم</label>
         <input id="devSearch" class="inp" type="search" maxlength="40" placeholder="ABCD-1234… أو 123456 أو الاسم" autocomplete="off"></div>
     </div>
-    <div class="flex flex-wrap gap-2 mb-3" id="devFilters">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="devFilters">
       <button type="button" class="chip" aria-pressed="true" data-f="all">الكل</button>
       <button type="button" class="chip" aria-pressed="false" data-f="online">متصل الآن</button>
       <button type="button" class="chip" aria-pressed="false" data-f="pro">مشترك</button>
       <button type="button" class="chip" aria-pressed="false" data-f="free">مجاني</button>
       <button type="button" class="chip" aria-pressed="false" data-f="banned">محظور</button>
+      <button type="button" class="fold-btn ms-auto" data-fold="dev" aria-controls="devPanel" aria-expanded="true" aria-label="إظهار أو إخفاء قائمة الأجهزة"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
-    <div class="scroll">
-      <table class="stack">
+    <p class="fold-note hidden" data-note="dev">القائمة مخفية. اضغط السهم لعرضها، أو ابحث أو اختر تصنيفاً.</p>
+    <div class="fold-panel" id="devPanel"><div class="fold-in">
+    <div class="scroll max-h-[640px] overflow-y-auto">
+      <table class="stack sticky-head">
         <thead><tr><th>الحالة</th><th>المستخدم</th><th>معرّف الجهاز</th><th>النوع</th><th>الاشتراك</th><th>آخر ظهور</th><th>إجراءات</th></tr></thead>
         <tbody id="devBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
       </table>
@@ -283,31 +307,36 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       <span id="devPage" class="text-[13px] text-[var(--mute)]"></span>
       <button id="devNext" class="btn btn-soft btn-sm" type="button" disabled>التالي</button>
     </div>
+    </div></div>
   </section>
 
   <!-- المفاتيح -->
-  <section class="card p-5 sm:p-6" aria-labelledby="hKeys">
+  <section id="sKeys" class="card p-5 sm:p-6 jump" aria-labelledby="hKeys">
     <div class="flex flex-wrap items-end gap-3 mb-4">
       <h2 id="hKeys" class="text-[20px] font-bold me-auto">جميع المفاتيح <span id="keyCount" class="text-[15px] font-medium text-[var(--mute)]"></span></h2>
       <div class="w-full sm:w-[280px]"><label class="lbl" for="keySearch">بحث</label>
         <input id="keySearch" class="inp" type="search" maxlength="40" placeholder="المفتاح أو الملاحظة أو الجهاز" autocomplete="off"></div>
     </div>
-    <div class="flex flex-wrap gap-2 mb-3" id="keyFilters">
+    <div class="flex flex-wrap items-center gap-2 mb-3" id="keyFilters">
       <button type="button" class="chip" aria-pressed="true" data-k="all">الكل</button>
       <button type="button" class="chip" aria-pressed="false" data-k="available">متاح</button>
       <button type="button" class="chip" aria-pressed="false" data-k="redeemed">مستخدم</button>
+      <button type="button" class="fold-btn ms-auto" data-fold="keys" aria-controls="keyPanel" aria-expanded="true" aria-label="إظهار أو إخفاء قائمة المفاتيح"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
+    <p class="fold-note hidden" data-note="keys">القائمة مخفية. اضغط السهم لعرضها، أو ابحث أو اختر تصنيفاً.</p>
+    <div class="fold-panel" id="keyPanel"><div class="fold-in">
     <div class="scroll max-h-[560px] overflow-y-auto">
-      <table class="stack">
+      <table class="stack sticky-head">
         <thead><tr><th>المفتاح</th><th>المدة</th><th>الحالة</th><th>استخدمه</th><th>تاريخ الاستخدام</th><th>الملاحظة</th><th>إجراء</th></tr></thead>
         <tbody id="keyBody"><tr><td colspan="7" class="text-center text-[var(--mute)] py-8">جارٍ التحميل…</td></tr></tbody>
       </table>
     </div>
+    </div></div>
   </section>
 
   <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
     <!-- الإعلانات -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hAnn">
+    <section id="sAnn" class="card p-5 sm:p-6 jump" aria-labelledby="hAnn">
       <h2 id="hAnn" class="text-[20px] font-bold mb-1">إعلان داخل التطبيق</h2>
       <p class="text-[13px] text-[var(--mute)] mb-4">يظهر في أعلى الشاشة الرئيسية للتطبيق خلال دقيقتين، ويستطيع المستخدم إغلاقه. الإعلان الأحدث يحلّ محل السابق لنفس الفئة.</p>
       <form id="annForm" class="space-y-3" novalidate>
@@ -321,18 +350,27 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         </div>
         <button id="annBtn" class="btn btn-main w-full" type="submit">إرسال الإعلان</button>
       </form>
-      <h3 class="font-bold text-[16px] mt-6 mb-2">آخر الإعلانات</h3>
-      <ul id="annList" class="space-y-2"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+      <div class="flex items-center gap-2 mt-6 mb-2">
+        <h3 class="font-bold text-[16px]">آخر الإعلانات <span id="annCountLive" class="text-[13px] font-medium text-[var(--mute)]"></span></h3>
+        <button type="button" class="fold-btn ms-auto" data-fold="ann" aria-controls="annPanel" aria-expanded="true" aria-label="إظهار أو إخفاء آخر الإعلانات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="fold-panel" id="annPanel"><div class="fold-in">
+      <ul id="annList" class="space-y-2 max-h-[480px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
+      </div></div>
     </section>
 
     <!-- سجل العمليات -->
-    <section class="card p-5 sm:p-6" aria-labelledby="hAudit">
+    <section id="sAudit" class="card p-5 sm:p-6 jump" aria-labelledby="hAudit">
       <div class="flex items-center gap-3 mb-1">
-        <h2 id="hAudit" class="text-[20px] font-bold me-auto">سجل العمليات</h2>
+        <h2 id="hAudit" class="text-[20px] font-bold">سجل العمليات</h2>
+        <button type="button" class="fold-btn ms-auto" data-fold="audit" aria-controls="auditPanel" aria-expanded="true" aria-label="إظهار أو إخفاء سجل العمليات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
-      <p class="text-[13px] text-[var(--mute)] mb-4">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم، ولا يمكن تعديله من اللوحة. يُحتفظ به سنة.</p>
+      <p class="text-[13px] text-[var(--mute)] mb-3">كل تمديد أو حظر أو حذف أو توليد مفاتيح أو تفعيل مفتاح يُسجَّل تلقائياً على الخادم، ولا يمكن تعديله من اللوحة. يُحتفظ به سنة.</p>
+      <p id="auditLast" class="text-[13px] mb-3"></p>
+      <div class="fold-panel" id="auditPanel"><div class="fold-in">
       <ul id="auditList" class="space-y-2 max-h-[620px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li></ul>
       <button id="auditMore" class="btn btn-soft btn-sm w-full mt-3 hidden" type="button">عرض الأقدم</button>
+      </div></div>
     </section>
   </div>
 </main>
@@ -963,6 +1001,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     try {
       const rows = await rpc("admin_list_announcements", { p_limit: 10 });
       const list = Array.isArray(rows) ? rows : [];
+      const liveN = list.filter((a) => a.is_live).length;
+      $("annCountLive").textContent = liveN ? "(" + liveN + " ظاهر الآن)" : "";
       if (!list.length) { $("annList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لم ترسل أي إعلان بعد</li>'; return; }
       $("annList").innerHTML = list.map((a) => {
         const live = !!a.is_live;
@@ -1040,6 +1080,10 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     }
   }
   function renderAudit() {
+    const top = audit.rows[0];
+    $("auditLast").innerHTML = top
+      ? 'آخر عملية: <b>' + esc((ACT[top.action] || [top.action])[0]) + '</b> <span class="text-[var(--mute)]">' + esc(fmtAgo(top.at)) + "</span>"
+      : "";
     if (!audit.rows.length) { $("auditList").innerHTML = '<li class="text-[var(--mute)] text-[14px]">لا توجد عمليات مسجلة بعد</li>'; return; }
     $("auditList").innerHTML = audit.rows.map((r) => {
       const a = ACT[r.action] || [r.action, "var(--mute)"];
@@ -1062,6 +1106,57 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     } catch (e) { $("auditList").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
   }
   $("auditMore").addEventListener("click", () => busy($("auditMore"), () => loadAudit(true)));
+
+
+  // ---------- طيّ القوائم الطويلة (يُحفظ اختيارك في هذا المتصفح) ----------
+  const FOLD_DEFAULT = { dev: false, keys: false, audit: false, ann: true };
+  function foldOpen(name) {
+    const v = safeStorage.getItem("poolaim.fold." + name);
+    return v === null ? FOLD_DEFAULT[name] !== false : v === "1";
+  }
+  function setFold(name, open, save) {
+    const b = document.querySelector('.fold-btn[data-fold="' + name + '"]'); if (!b) return;
+    const panel = $(b.getAttribute("aria-controls"));
+    b.setAttribute("aria-expanded", String(open));
+    b.querySelector(".fold-txt").textContent = open ? "إخفاء" : "إظهار";
+    panel.classList.toggle("closed", !open);
+    if (open) panel.removeAttribute("inert"); else panel.setAttribute("inert", "");
+    const note = document.querySelector('[data-note="' + name + '"]');
+    if (note) note.classList.toggle("hidden", open);
+    if (save) safeStorage.setItem("poolaim.fold." + name, open ? "1" : "0");
+  }
+  for (const b of document.querySelectorAll(".fold-btn")) {
+    setFold(b.dataset.fold, foldOpen(b.dataset.fold), false);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setFold(b.dataset.fold, b.getAttribute("aria-expanded") !== "true", true);
+    });
+  }
+  // البحث أو اختيار تصنيف يفتح القائمة تلقائياً
+  $("devSearch").addEventListener("input", () => setFold("dev", true, true));
+  $("devFilters").addEventListener("click", (e) => { if (e.target.closest(".chip")) setFold("dev", true, true); });
+  $("keySearch").addEventListener("input", () => setFold("keys", true, true));
+  $("keyFilters").addEventListener("click", (e) => { if (e.target.closest(".chip")) setFold("keys", true, true); });
+
+
+  // ---------- شريط التنقل بين الأقسام ----------
+  $("subnav").addEventListener("click", (e) => {
+    const a = e.target.closest("a[href^='#']"); if (!a) return;
+    e.preventDefault();
+    const sec = document.querySelector(a.getAttribute("href")); if (!sec) return;
+    const name = { sDev: "dev", sKeys: "keys", sAudit: "audit" }[sec.id];
+    if (name) setFold(name, true, true);
+    sec.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  });
+  if ("IntersectionObserver" in window) {
+    const links = [...$("subnav").querySelectorAll("a")];
+    const io = new IntersectionObserver((ents) => {
+      for (const en of ents) if (en.isIntersecting) {
+        for (const l of links) l.setAttribute("aria-current", String(l.getAttribute("href") === "#" + en.target.id));
+      }
+    }, { rootMargin: "-70px 0px -60% 0px" });
+    for (const l of links) { const t = document.querySelector(l.getAttribute("href")); if (t) io.observe(t); }
+  }
 
   async function boot() {
     if (!configured()) { $("setupNote").classList.remove("hidden"); showLogin(); return; }
