@@ -568,6 +568,20 @@ class MainActivity : Activity() {
         }
     }
 
+    /** يفتح رابطاً خارجياً (الموقع الرسمي أو قناة التليجرام) في المتصفح أو التطبيق المناسب. */
+    private fun openLink(url: String, failAr: String, failEn: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: Exception) {
+            Toast.makeText(this, if (ar()) failAr else failEn, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openWebsite() = openLink(AppConfig.WEBSITE_URL, "تعذر فتح الموقع", "Could not open the website")
+
+    private fun openTelegramChannel() =
+        openLink(AppConfig.TELEGRAM_CHANNEL_URL, "تعذر فتح قناة التليجرام", "Could not open the Telegram channel")
+
     private fun helpCard(onTop: () -> Unit): LinearLayout {
         val isAr = Lang.isAr(this)
         val card = LinearLayout(this).apply {
@@ -1123,6 +1137,10 @@ class MainActivity : Activity() {
                     if (isAr) "الظهور فوق التطبيقات • تثبيت التطبيقات" else "Display over apps • Install unknown apps") {
                     ProfileUi.showPermissions(this)
                 }, lp())
+                content.addView(settingsRow("web", if (isAr) "الموقع الرسمي" else "Official website",
+                    AppConfig.WEBSITE_URL.removePrefix("https://")) { openWebsite() }, lp())
+                content.addView(settingsRow("telegram", if (isAr) "قناة التليجرام" else "Telegram channel",
+                    "@" + AppConfig.TELEGRAM_CHANNEL_URL.substringAfterLast('/')) { openTelegramChannel() }, lp())
                 content.addView(settingsRow("privacy", if (isAr) "سياسة الخصوصية" else "Privacy Policy", null) { openPrivacyPolicy() }, lp())
                 content.addView(settingsRow("whatsapp", T("dev"), T("whatsapp")) { ProfileUi.openWhatsApp(this, null) }, lp())
                 content.addView(settingsRow("exit", T("exit"), null) {
@@ -1142,7 +1160,9 @@ class MainActivity : Activity() {
                     tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
                     tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
                     tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
-                    tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
+                    tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) },
+                    tile("web", if (isAr) "الموقع الرسمي" else "Official website", false) { openWebsite() },
+                    tile("telegram", if (isAr) "قناة التليجرام" else "Telegram channel", false) { openTelegramChannel() }
                 )
                 content.addView(sectionHeader(if (isAr) "أدوات التطبيق" else "App tools", tools.size), lp())
                 content.addView(tileGrid(tools), lp())

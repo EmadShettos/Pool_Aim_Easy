@@ -178,6 +178,15 @@ class IconView(ctx: Context, var kind: String, var tint: Int = HomeTheme.TEXT) :
                 c.drawLine(cx - s * 0.02f, cy, cx + s * 0.36f, cy, p)
                 c.drawLine(cx + s * 0.26f, cy, cx + s * 0.26f, cy + s * 0.14f, p)
             }
+            "web" -> {
+                fill(); p.color = 0xFF12894B.toInt(); c.drawCircle(cx, cy, s * 0.44f, p)
+                stroke(); p.color = Color.WHITE; p.strokeWidth = s * 0.05f
+                c.drawCircle(cx, cy, s * 0.28f, p)
+                r.set(cx - s * 0.12f, cy - s * 0.28f, cx + s * 0.12f, cy + s * 0.28f); c.drawOval(r, p)
+                c.drawLine(cx - s * 0.28f, cy, cx + s * 0.28f, cy, p)
+                c.drawLine(cx - s * 0.24f, cy - s * 0.14f, cx + s * 0.24f, cy - s * 0.14f, p)
+                c.drawLine(cx - s * 0.24f, cy + s * 0.14f, cx + s * 0.24f, cy + s * 0.14f, p)
+            }
             "lang" -> {
                 stroke(); p.strokeWidth = s * 0.06f
                 c.drawCircle(cx, cy, s * 0.36f, p)
