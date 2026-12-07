@@ -482,11 +482,11 @@ const SITE_CONFIG = {
   heroImage: "assets/icon-512.webp",       // صورة الواجهة (مربّعة، 1024×1024 مثالية)
 
   // التحميل: ارفع كل إصدار جديد في مجلد MediaFire واحذف القديم (ملف واحد فقط في المجلد).
-  // على Netlify يفتح الزر صفحة تحميل الملف مباشرة، ويقرأ حجمه وتاريخه تلقائياً.
+  // على استضافة الموقع (Cloudflare Pages) يفتح الزر صفحة تحميل الملف مباشرة، ويقرأ حجمه وتاريخه تلقائياً.
   // في أي مكان آخر (أو إن تعذّر ذلك) يفتح صفحة المجلد.
   apkUrl: "https://www.mediafire.com/folder/5rysz7yk3nrnd/Pool+Aim+Shettos+Beta",
   apkResolver: "/download",
-  apkResolverHosts: [".netlify.app"],   // إن ربطت نطاقاً خاصاً لاحقاً أضفه هنا، مثل "poolaimeasy.com"
+  apkResolverHosts: [".pages.dev", "poolaimeasy.com", "www.poolaimeasy.com"],
   apkHost: "MediaFire",
   apkMeta: { build: "", sizeMB: "2", date: "" },      // تظهر في بطاقة التحميل. date بصيغة 2026-12-07 (فارغ = يظهر اسم موقع التحميل بدله)
   minAndroid: "Android 8.0+",
@@ -1357,7 +1357,7 @@ const POLICIES = {
       $("apkDate").textContent = C.apkHost || "—";
     }
   }
-  // حجم الملف وتاريخ رفعه من MediaFire (عبر دالة الموقع على Netlify)
+  // حجم الملف وتاريخ رفعه من MediaFire (عبر دالة الموقع /download/info)
   async function loadApkInfo() {
     if (!onResolverHost) return;
     try {
