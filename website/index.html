@@ -481,8 +481,12 @@ const SITE_CONFIG = {
   logo: "assets/logo-160.webp",           // الشعار (مربّع، 160×160 أو أكبر)
   heroImage: "assets/icon-512.webp",       // صورة الواجهة (مربّعة، 1024×1024 مثالية)
 
-  // التحميل: الزر يفتح مجلد MediaFire. ارفع فيه كل إصدار جديد واحذف القديم، فيبقى الزر محدَّثاً دائماً دون تعديل الموقع.
+  // التحميل: ارفع كل إصدار جديد في مجلد MediaFire واحذف القديم (ملف واحد فقط في المجلد).
+  // على Netlify يفتح الزر صفحة تحميل الملف مباشرة، ويقرأ حجمه وتاريخه تلقائياً.
+  // في أي مكان آخر (أو إن تعذّر ذلك) يفتح صفحة المجلد.
   apkUrl: "https://www.mediafire.com/folder/5rysz7yk3nrnd/Pool+Aim+Shettos+Beta",
+  apkResolver: "/download",
+  apkResolverHosts: [".netlify.app"],   // إن ربطت نطاقاً خاصاً لاحقاً أضفه هنا، مثل "poolaimeasy.com"
   apkHost: "MediaFire",
   apkMeta: { build: "", sizeMB: "2", date: "" },      // تظهر في بطاقة التحميل. date بصيغة 2026-12-07 (فارغ = يظهر اسم موقع التحميل بدله)
   minAndroid: "Android 8.0+",
@@ -1028,7 +1032,13 @@ const POLICIES = {
   $("ctTg").href = tgChat(""); $("ctTgT").textContent = "@" + C.telegramUser;
   $("ctWa").href = waChat(""); $("ctWaT").textContent = "+" + String(C.whatsapp).replace(/\D/g, "");
   if (C.email) { $("ctMail").href = mailTo("", ""); $("ctMailT").textContent = C.email; } else { $("ctMail").classList.add("hidden"); $("sendMail").classList.add("hidden"); }
-  if (/^https:\/\/[^\s"'<>]+$/.test(C.apkUrl || "")) $("apkBtn").href = C.apkUrl; else $("apkBtn").setAttribute("aria-disabled", "true");
+  const onResolverHost = (() => {
+    const h = location.hostname;
+    return !!C.apkResolver && /^\/[a-z0-9/_-]+$/i.test(C.apkResolver) && (C.apkResolverHosts || []).some((x) => x && (x.charAt(0) === "." ? h.endsWith(x) : h === x));
+  })();
+  if (onResolverHost) $("apkBtn").href = C.apkResolver;
+  else if (/^https:\/\/[^\s"'<>]+$/.test(C.apkUrl || "")) $("apkBtn").href = C.apkUrl;
+  else $("apkBtn").setAttribute("aria-disabled", "true");
 
   /* ---------- Toast + نسخ ---------- */
   let toastT = 0;
@@ -1347,11 +1357,25 @@ const POLICIES = {
       $("apkDate").textContent = C.apkHost || "—";
     }
   }
+  // حجم الملف وتاريخ رفعه من MediaFire (عبر دالة الموقع على Netlify)
+  async function loadApkInfo() {
+    if (!onResolverHost) return;
+    try {
+      const r = await fetch(C.apkResolver.replace(/\/$/, "") + "/info", { signal: AbortSignal.timeout(6000) });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (!j || j.ok !== true) return;
+      if (/^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || ""))) apkMeta.sizeMB = String(j.sizeMB);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) apkMeta.date = j.date;
+      renderApkMeta();
+    } catch (_) { /* تبقى القيم الثابتة */ }
+  }
 
   /* ---------- تشغيل ---------- */
   renderOrdersBadge();
   applyLang();
   loadRates();
+  loadApkInfo();
 }
 </script>
 </body>
