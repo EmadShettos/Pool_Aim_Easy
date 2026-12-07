@@ -1,8 +1,11 @@
 # ينشر لوحة تحكم المطوّر (ملف ثابت، بلا خطوة بناء).
-# اضبط فرع النشر في Netlify على: Test
+# فرع الإنتاج في Netlify: main. فرع Test يُنشر كنسخة فرعية مجانية (test--...netlify.app).
 [build]
   publish = "admin"
   command = ""
+  # كل نشر للإنتاج يستهلك 15 من رصيد Netlify الشهري، فلا ننشر إلا إذا تغيّرت ملفات اللوحة.
+  # (إعادة النشر اليدوية لنفس الالتزام تعمل دائماً)
+  ignore = 'if [ "$CACHED_COMMIT_REF" = "$COMMIT_REF" ]; then exit 1; fi; git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- admin/ netlify.toml'
 
 # ترويسات أمان للوحة: منع التضمين في إطارات، ومنع تخمين نوع الملف،
 # وتقييد الاتصالات بمشروع Supabase والمصادر المستخدمة فقط.

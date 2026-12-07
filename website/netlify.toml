@@ -1,8 +1,11 @@
 # الموقع الرسمي (ملف ثابت، بلا خطوة بناء).
-# في Netlify: Base directory = website ، Publish directory = website ، Branch = Test (أو main)
+# في Netlify: Branch = main ، Base directory = website ، Publish directory = website/.
 [build]
   publish = "."
   command = ""
+  # كل نشر للإنتاج يستهلك 15 من رصيد Netlify الشهري، فلا ننشر إلا إذا تغيّر مجلد website.
+  # (إعادة النشر اليدوية لنفس الالتزام تعمل دائماً)
+  ignore = 'if [ "$CACHED_COMMIT_REF" = "$COMMIT_REF" ]; then exit 1; fi; git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- .'
 
 # دالة زر التحميل (/download): تفتح صفحة الملف داخل مجلد MediaFire مباشرة
 [functions]
