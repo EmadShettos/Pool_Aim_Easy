@@ -19,6 +19,10 @@ object AppConfig {
     // البريد الإلكتروني
     const val SUPPORT_EMAIL = "YOUR_EMAIL@example.com"
 
+    // ===== الموقع الرسمي وقناة التليجرام =====
+    const val WEBSITE_URL = "https://poolaimeasy.pages.dev"
+    const val TELEGRAM_CHANNEL_URL = "https://t.me/PoolAimEasy"
+
     // ===== هوية التطبيق =====
     const val APP_NAME = "Pool Aim Easy"
     const val PLATFORM = "android"
