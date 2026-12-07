@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>poolaimeasy</title>
+<meta name="description" content="Pool Aim Easy — خطوط تصويب دقيقة للبلياردو على أندرويد. اشتراك شهري بدولارين.">
+<meta name="theme-color" content="#06140f">
+<link rel="icon" type="image/png" href="assets/favicon-64.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style>
+/* VOICE  occasion: a premium storefront, confident and calm
+   IDEA   a pool hall at night: felt-green fields, wooden rails, gold trim like the crowned 8-ball
+   PICTURE the hero is a lit pool table: the crowned 8-ball sits on the felt with a dotted aim path into a pocket
+   COLOUR night felt #06140f ground, felt green #0f5a3c fields, gold #f2c14e accent, ivory ink
+   TYPE   Cairo 800 for display, IBM Plex Sans Arabic for text
+   LAYOUT laptop: header, quick bar, full-width table with the copy in its quiet corner and the ball on the far side; phone: title, ball, buttons */
+:root{color-scheme:dark;--bg:#06140f;--bg2:#0a1d16;--card:#0e2a20;--card2:#123528;--felt:#0f5a3c;--felt2:#147a50;--gold:#f2c14e;--gold2:#ffd97a;--wood:#6b3d1f;--wood2:#9a5d2e;--ink:#f4efe2;--mute:#a9bdb2;--line:rgba(242,193,78,.18);--red:#ff6b5a}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Arabic",system-ui,"Segoe UI",Tahoma,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Cairo,"IBM Plex Sans Arabic",system-ui,sans-serif;line-height:1.1;letter-spacing:-.01em;margin:0;text-wrap:balance}
+a{color:inherit}
+img{max-width:100%;display:block}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:max(4vw,16px)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:12px;border:1px solid transparent;font-weight:700;text-decoration:none;cursor:pointer;transition:transform .15s,background .15s,border-color .15s}
+.btn:focus-visible,.ico:focus-visible,.chip:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.btn-gold{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1d1405}
+.btn-gold:hover{transform:translateY(-1px)}
+.btn-line{border-color:var(--line);background:rgba(255,255,255,.03)}
+.btn-line:hover{border-color:var(--gold)}
+.ico{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);cursor:pointer;position:relative}
+.ico svg{width:20px;height:20px}
+.sec{padding-block:clamp(40px,6vw,80px)}
+.sec h2{font-size:clamp(28px,4vw,40px)}
+.lead{color:var(--mute);max-width:62ch;margin:10px 0 0}
+.nowrap{white-space:nowrap}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<!-- 1) شريط الإعلانات -->
+<style>
+.ann{background:linear-gradient(90deg,#3b2a07,#5a4210,#3b2a07);color:#fff4d6;font-size:14px}
+.ann .wrap{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;min-height:44px;padding-block:6px;text-align:center}
+.code{display:inline-flex;align-items:center;gap:6px;background:#1d1405;border:1px dashed var(--gold);color:var(--gold2);border-radius:8px;padding:2px 6px 2px 10px;font-weight:700;letter-spacing:.04em}
+.code button{border:0;background:var(--gold);color:#1d1405;border-radius:6px;font-size:13px;font-weight:700;padding:3px 9px;cursor:pointer;min-height:28px}
+.ann-x{background:none;border:0;color:#fff4d6;opacity:.7;cursor:pointer;width:32px;height:32px;font-size:18px}
+</style>
+<div class="ann" id="annBar" role="region" aria-label="إعلان">
+  <div class="wrap">
+    <span id="annText"></span>
+    <span class="code"><span id="annCode"></span><button type="button" id="annCopy" data-i="copy"></button></span>
+    <button type="button" class="ann-x" id="annClose" aria-label="إغلاق">×</button>
+  </div>
+</div>
+
+<!-- 2) الهيدر -->
+<style>
+.hdr{position:sticky;top:0;z-index:30;background:rgba(6,20,15,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.hdr .wrap{display:flex;align-items:center;gap:14px;min-height:68px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:Cairo,sans-serif;font-weight:800;font-size:19px}
+.brand img{width:40px;height:40px;border-radius:11px;border:1px solid var(--line)}
+.nav{display:flex;gap:4px;margin-inline-start:12px}
+.nav a,.nav button{background:none;border:0;padding:8px 12px;border-radius:10px;text-decoration:none;color:var(--mute);font-weight:600;cursor:pointer;white-space:nowrap}
+.nav a:hover,.nav button:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+.tools{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;background:none;min-width:44px;height:42px;padding:0 10px;font-weight:700;color:var(--mute);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--gold);color:#1d1405}
+.cur-sel{height:44px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a9bdb2' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat;background-size:14px;background-position:right 8px center;padding:0 28px 0 10px;font-weight:700;color:var(--ink);appearance:none;cursor:pointer;font-size:15px}
+[dir=rtl] .cur-sel{background-position:left 8px center;padding:0 10px 0 28px}
+.cur-sel option{background:#0a1d16;color:var(--ink)}
+.badge{position:absolute;top:-5px;inset-inline-end:-5px;min-width:19px;height:19px;border-radius:10px;background:var(--gold);color:#1d1405;font-size:12px;font-weight:800;display:grid;place-items:center;padding:0 5px}
+.burger{display:none}
+@media(max-width:980px){.nav{display:none}.burger{display:inline-grid}.nav.open{display:flex;position:absolute;top:68px;inset-inline:0;flex-direction:column;background:var(--bg2);border-bottom:1px solid var(--line);padding:8px max(4vw,16px) 14px;margin:0}}
+@media(max-width:520px){.brand span{display:none}.tools{gap:6px}.seg button{min-width:40px;padding:0 7px}}
+</style>
+<header class="hdr">
+  <div class="wrap">
+    <a class="brand" href="#home"><img src="assets/logo-160.webp" alt="" width="40" height="40"><span id="brandName"></span></a>
+    <nav class="nav" id="nav" aria-label="القائمة">
+      <a href="#home" data-i="nav_home"></a>
+      <a href="#downloads" data-i="nav_dl"></a>
+      <a href="#contact" data-i="nav_contact"></a>
+      <button type="button" data-policy="terms" data-i="nav_policies"></button>
+    </nav>
+    <div class="tools">
+      <div class="seg" role="group" aria-label="Language"><button type="button" data-lang="ar">ع</button><button type="button" data-lang="en">EN</button></div>
+      <select id="curSel" class="cur-sel" data-i-aria="cur_lbl"></select>
+      <button type="button" class="ico" id="searchBtn" data-i-aria="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <button type="button" class="ico" id="ordersBtn" data-i-aria="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg><span class="badge hidden" id="ordersCount">0</span></button>
+      <button type="button" class="ico burger" id="burger" aria-controls="nav" aria-expanded="false" data-i-aria="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<!-- 3) قائمة الوصول السريع -->
+<style>
+.quick{border-bottom:1px solid var(--line);background:var(--bg2)}
+.quick .wrap{padding-block:12px}
+.qhead{display:flex;justify-content:flex-end}
+.qtoggle{background:none;border:0;color:var(--mute);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:36px}
+.qtoggle svg{width:16px;height:16px;transition:transform .2s}
+.qtoggle[aria-expanded=false] svg{transform:rotate(180deg)}
+.qgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:6px}
+.qgrid a{display:flex;align-items:center;gap:10px;min-height:58px;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-decoration:none;font-weight:700}
+.qgrid a:hover{border-color:var(--gold)}
+.qgrid .qi{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:rgba(242,193,78,.12);color:var(--gold)}
+.qgrid .qi svg{width:19px;height:19px}
+@media(max-width:820px){.qgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<div class="quick">
+  <div class="wrap">
+    <div class="qhead"><button type="button" class="qtoggle" id="qToggle" aria-controls="qGrid" aria-expanded="true"><span id="qLabel"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button></div>
+    <div class="qgrid" id="qGrid">
+      <a href="#plans"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.9 6.2 6.6.8-4.9 4.6 1.3 6.6L12 17l-5.9 3.2 1.3-6.6L2.5 9l6.6-.8z"/></svg></span><span data-i="q_buy"></span></a>
+      <a href="#downloads"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></span><span data-i="q_dl"></span></a>
+      <a href="#pay" id="qPay"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg></span><span data-i="q_pay"></span></a>
+      <a id="qTg" target="_blank" rel="noopener"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.3A8.5 8.5 0 1 1 21 11.5z"/></svg></span><span data-i="q_tg"></span></a>
+    </div>
+  </div>
+</div>
+
+<!-- 4) الواجهة: طاولة بلياردو مضاءة -->
+<style>
+.hero{padding-block:clamp(18px,3vw,34px)}
+.table{position:relative;border-radius:34px;padding:clamp(14px,2vw,22px);background:linear-gradient(160deg,var(--wood2),var(--wood) 45%,#3f2210);box-shadow:inset 0 2px 0 rgba(255,255,255,.18),0 22px 60px rgba(0,0,0,.45)}
+.felt{position:relative;border-radius:22px;overflow:hidden;min-height:min(560px,78vh);background:radial-gradient(120% 90% at 70% 40%,#1c8a5c 0%,var(--felt) 45%,#0a3d29 100%);box-shadow:inset 0 0 0 3px rgba(0,0,0,.25),inset 0 0 80px rgba(0,0,0,.45);display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);grid-template-areas:"copy ball" "more ball" "acts ball";grid-template-rows:auto auto 1fr;align-items:end;gap:0 24px;padding:clamp(26px,4.5vw,64px)}
+.pk{position:absolute;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#000 55%,#1d0f06 100%);box-shadow:0 0 0 5px rgba(0,0,0,.25)}
+.pk.tl{top:-14px;inset-inline-start:-14px}.pk.tr{top:-14px;inset-inline-end:-14px}.pk.bl{bottom:-14px;inset-inline-start:-14px}.pk.br{bottom:-14px;inset-inline-end:-14px}.pk.tm{top:-20px;left:calc(50% - 22px)}.pk.bm{bottom:-20px;left:calc(50% - 22px)}
+.aim{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+[dir=rtl] .aim{transform:scaleX(-1)}
+.copy{grid-area:copy;position:relative;z-index:1}
+.ver{display:inline-block;background:rgba(0,0,0,.28);border:1px solid rgba(242,193,78,.4);color:var(--gold2);border-radius:999px;padding:4px 14px;font-weight:700;font-size:14px}
+.copy h1{font-size:clamp(38px,6vw,66px);margin-top:14px;color:#fff}
+.copy h1 .v{color:var(--gold2);white-space:nowrap}
+.copy h1 sup{font-size:.35em;color:var(--gold2);vertical-align:super}
+.avail{font-family:Cairo,sans-serif;font-weight:800;font-size:clamp(22px,3vw,30px);color:var(--gold2);margin-top:8px}
+.more{grid-area:more;position:relative;z-index:1}
+.more p{color:#d9e9e0;max-width:46ch;margin:14px 0 0;font-size:17px}
+.ball{align-self:center}
+.acts{grid-area:acts;display:flex;flex-wrap:wrap;gap:12px;margin-top:22px;position:relative;z-index:1;align-self:start}
+.acts .btn{min-height:52px;padding:0 24px;font-size:17px}
+.acts .btn-line{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.25);color:#fff}
+.ball{grid-area:ball;position:relative;z-index:1;justify-self:center;align-self:center;width:min(100%,430px);aspect-ratio:1}
+.ball img{width:100%;height:100%;object-fit:cover;border-radius:50%;box-shadow:0 0 0 6px rgba(242,193,78,.35),0 30px 60px rgba(0,0,0,.5),0 0 120px rgba(242,193,78,.25)}
+.ball::after{content:"";position:absolute;inset:auto 12% -9% 12%;height:14%;border-radius:50%;background:rgba(0,0,0,.35);filter:blur(10px);z-index:-1}
+.trust{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;color:#cfe3d7;font-size:14px}
+.trust span{display:inline-flex;align-items:center;gap:6px}
+.trust svg{width:16px;height:16px;color:var(--gold2)}
+@media(max-width:760px){.aim{display:none}.felt{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy" "ball" "acts" "more";grid-template-rows:none;text-align:center;min-height:0;gap:18px}.more p{margin-inline:auto;margin-top:0}.acts{justify-content:center;margin-top:0}.ball{width:min(70%,260px)}.trust{justify-content:center}.acts .btn{flex:1 1 220px}}
+</style>
+<section class="hero" id="home">
+  <div class="wrap">
+    <div class="table">
+      <div class="felt">
+        <span class="pk tl"></span><span class="pk tr"></span><span class="pk bl"></span><span class="pk br"></span><span class="pk tm"></span><span class="pk bm"></span>
+        <svg class="aim" viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M54 57 C 60 50, 66 45, 73 40" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0 13" vector-effect="non-scaling-stroke"/>
+          <path d="M73 40 C 82 30, 90 17, 98.5 2.5" fill="none" stroke="#ffd97a" stroke-opacity=".9" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0 13" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <div class="copy">
+          <span class="ver" data-i="pill"></span>
+          <h1><span id="heroName"></span><sup>™</sup> <span id="heroV" class="v"></span></h1>
+          <div class="avail" data-i="avail"></div>
+        </div>
+        <div class="more">
+          <p data-i="hero_p"></p>
+          <div class="trust">
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg><span data-i="t1"></span></span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg><span data-i="t2"></span></span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg><span data-i="t3"></span></span>
+          </div>
+        </div>
+        <div class="ball"><img id="heroImg" src="assets/icon-512.webp" alt="Pool Aim Easy" width="512" height="512"></div>
+        <div class="acts">
+          <a class="btn btn-gold" href="#plans" data-i="get_sub"></a>
+          <a class="btn btn-line" id="heroTg" target="_blank" rel="noopener" data-i="msg_tg"></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5) الباقات -->
+<style>
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-top:28px}
+.plan{position:relative;display:flex;flex-direction:column;border-radius:20px;border:1px solid var(--line);background:linear-gradient(180deg,var(--card2),var(--card));padding:22px}
+.plan.best{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 18px 40px rgba(0,0,0,.35)}
+.plan .tag{position:absolute;top:-12px;inset-inline-start:18px;background:var(--gold);color:#1d1405;font-weight:800;font-size:13px;border-radius:999px;padding:3px 12px}
+.plan h3{font-size:22px}
+.plan .days{color:var(--mute);font-size:14px;margin-top:2px}
+.price{display:flex;align-items:baseline;gap:6px;margin-top:16px;white-space:nowrap}
+.price b{font-family:Cairo,sans-serif;font-size:clamp(32px,3.4vw,40px);line-height:1;color:#fff}
+.price span{color:var(--mute);font-size:14px}
+.perday{color:var(--gold2);font-size:13px;margin-top:6px;min-height:20px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.save{border:1px solid rgba(242,193,78,.5);border-radius:999px;padding:1px 9px;font-weight:700;white-space:nowrap}
+.gift{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;margin-top:12px;background:rgba(242,193,78,.14);border:1px dashed rgba(242,193,78,.55);color:var(--gold2);border-radius:999px;padding:3px 12px 3px 10px;font-weight:700;font-size:14px}
+.gift svg{width:16px;height:16px;flex:none}
+.sugg{margin-top:10px;border-radius:12px;border:1px solid rgba(242,193,78,.35);background:rgba(242,193,78,.08);padding:8px 10px;font-size:13px;color:#e8dcbc;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.sugg button{border:0;background:var(--gold);color:#1d1405;border-radius:8px;font-weight:800;font-size:13px;padding:4px 12px;min-height:32px;cursor:pointer}
+.feat{list-style:none;padding:0;margin:16px 0 20px;display:grid;gap:8px;font-size:15px}
+.feat li{display:flex;gap:8px;align-items:flex-start}
+.feat svg{flex:none;width:18px;height:18px;margin-top:3px;color:var(--gold)}
+.plan .btn{margin-top:auto;width:100%}
+.cust{display:flex;align-items:center;gap:8px;margin-top:12px}
+.cust input[type=range]{flex:1;accent-color:var(--gold);height:44px}
+.cust output{font-weight:800;color:#fff;white-space:nowrap;min-width:5.5em;text-align:end}
+.rate{color:var(--mute);font-size:14px;margin:14px 0 0}
+.rate a{color:var(--gold2)}
+.how-h{font-size:22px;margin-top:40px}
+.req{color:var(--mute);font-size:14px}
+.pc-p{color:var(--mute);margin:18px 0 20px}
+.how{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:26px;counter-reset:s}
+.how div{border-radius:16px;background:var(--bg2);border:1px solid var(--line);padding:16px;font-size:15px;color:var(--mute)}
+.how b{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+.how div::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--felt);color:#fff;font-weight:800;margin-bottom:10px}
+@media(max-width:1060px){.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.how{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec" id="plans">
+  <div class="wrap">
+    <h2 data-i="plans_h"></h2>
+    <p class="lead" data-i="plans_p"></p>
+    <div class="plans" id="planGrid"></div>
+    <p class="rate" id="rateNote" aria-live="polite"></p>
+    <h3 class="how-h text-[22px] mt-10" data-i="how_h"></h3>
+    <div class="how">
+      <div><b data-i="how1"></b><span data-i="how1p"></span></div>
+      <div><b data-i="how2"></b><span data-i="how2p"></span></div>
+      <div><b data-i="how3"></b><span data-i="how3p"></span></div>
+      <div><b data-i="how4"></b><span data-i="how4p"></span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6) التحميلات -->
+<style>
+.dls{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:28px}
+.dl{border-radius:20px;border:1px solid var(--line);background:var(--card);padding:24px;display:flex;flex-direction:column}
+.dl-top{display:flex;align-items:center;gap:14px}
+.dl-top img{width:64px;height:64px;border-radius:16px}
+.os{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:var(--card2);color:var(--mute)}
+.os svg{width:30px;height:30px}
+.dl h3{font-size:22px}
+.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0}
+.meta div{background:var(--bg2);border-radius:12px;padding:10px 12px}
+.meta small{display:block;color:var(--mute);font-size:13px}
+.meta b{font-size:16px;white-space:nowrap}
+.steps{margin:0 0 20px;padding-inline-start:20px;color:var(--mute);font-size:15px;display:grid;gap:4px}
+.soon{display:inline-block;margin-top:8px;background:rgba(242,193,78,.14);color:var(--gold2);border:1px solid rgba(242,193,78,.35);border-radius:999px;padding:3px 12px;font-weight:700;font-size:14px}
+.dl .btn{margin-top:auto}
+.btn[aria-disabled=true]{opacity:.5;pointer-events:none}
+@media(max-width:820px){.dls{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.meta{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+</style>
+<section class="sec" id="downloads" style="background:var(--bg2)">
+  <div class="wrap">
+    <h2 data-i="dl_h"></h2>
+    <p class="lead" data-i="dl_p"></p>
+    <div class="dls">
+      <article class="dl">
+        <div class="dl-top"><img src="assets/logo-160.webp" alt="" width="64" height="64"><div><h3 data-i="dl_android"></h3><span class="req text-sm text-[var(--mute)]" data-i="dl_req"></span></div></div>
+        <div class="meta">
+          <div><small data-i="m_ver"></small><b id="apkVer" dir="ltr">—</b></div>
+          <div><small data-i="m_size"></small><b id="apkSize" dir="ltr">—</b></div>
+          <div><small id="apkDateLbl" data-i="m_date"></small><b id="apkDate">—</b></div>
+        </div>
+        <ol class="steps"><li data-i="st1"></li><li data-i="st2"></li><li data-i="st3"></li></ol>
+        <p class="hint" style="margin:-8px 0 18px" data-i="dl_note"></p>
+        <a class="btn btn-gold" id="apkBtn" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span data-i="dl_btn"></span></a>
+      </article>
+      <article class="dl">
+        <div class="dl-top"><span class="os"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><div><h3 data-i="dl_pc"></h3><span class="soon" data-i="soon"></span></div></div>
+        <p class="pc-p text-[var(--mute)] mt-[18px] mb-5" data-i="dl_pc_p"></p>
+        <a class="btn btn-line" aria-disabled="true" data-i="soon"></a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- 7) المجتمع -->
+<style>
+.comm{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:20px;align-items:center;border-radius:24px;padding:clamp(22px,3vw,34px);background:linear-gradient(120deg,#123f30,#0d2e22 60%,#1a3a1f);border:1px solid var(--line)}
+.comm .big{width:76px;height:76px;border-radius:22px;display:grid;place-items:center;background:rgba(242,193,78,.14);color:var(--gold)}
+.comm .big svg{width:38px;height:38px}
+.comm h2{font-size:clamp(24px,3vw,32px)}
+@media(max-width:760px){.comm{grid-template-columns:minmax(0,1fr);text-align:center;justify-items:center}}
+</style>
+<section class="sec" id="community">
+  <div class="wrap">
+    <div class="comm">
+      <span class="big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l15-6v14L3 13z"/><path d="M7 13v5a2 2 0 0 0 4 0v-4"/><path d="M21 9v4"/></svg></span>
+      <div><h2 data-i="comm_h"></h2><p class="lead" style="margin-top:6px" data-i="comm_p"></p></div>
+      <a class="btn btn-gold" id="commBtn" target="_blank" rel="noopener" data-i="comm_btn"></a>
+    </div>
+  </div>
+</section>
+
+<!-- تواصل معنا -->
+<style>
+.contacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:24px}
+.ct{display:flex;align-items:center;gap:14px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--card);text-decoration:none}
+.ct:hover{border-color:var(--gold)}
+.ct .qi{flex:none;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:rgba(242,193,78,.12);color:var(--gold)}
+.ct .qi svg{width:22px;height:22px}
+.ct small{display:block;color:var(--mute);font-size:13px}
+.ct b{display:block;overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate;text-align:start}
+</style>
+<section class="sec" id="contact" style="padding-top:0">
+  <div class="wrap">
+    <h2 data-i="ct_h"></h2>
+    <p class="lead" data-i="ct_p"></p>
+    <div class="contacts">
+      <a class="ct" id="ctTg" target="_blank" rel="noopener"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/></svg></span><span><small>Telegram</small><b id="ctTgT"></b></span></a>
+      <a class="ct" id="ctWa" target="_blank" rel="noopener"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l1.2-3.6A8 8 0 1 1 9 18.6z"/><path d="M9 9.5c.5 2 2 3.6 4.5 4.6"/></svg></span><span><small>WhatsApp</small><b id="ctWaT"></b></span></a>
+      <a class="ct" id="ctMail"><span class="qi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span><span><small>Email</small><b id="ctMailT"></b></span></a>
+    </div>
+  </div>
+</section>
+
+<!-- 8) الفوتر -->
+<style>
+.ftr{border-top:1px solid var(--line);background:#041009;padding-block:34px 26px}
+.pays{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.pays span{border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:5px 12px;font-size:14px;font-weight:700;color:#e9e2cf;background:rgba(255,255,255,.04);white-space:nowrap}
+.flinks{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:22px}
+.flinks button{background:none;border:0;color:var(--mute);cursor:pointer;padding:6px 0;min-height:36px}
+.flinks button:hover{color:var(--ink)}
+.copyr{color:var(--mute);font-size:14px;margin-top:18px}
+</style>
+<footer class="ftr" id="pay">
+  <div class="wrap">
+    <b data-i="pay_h"></b>
+    <div class="pays" id="payList"></div>
+    <div class="flinks">
+      <button type="button" data-policy="refund" data-i="p_refund"></button>
+      <button type="button" data-policy="privacy" data-i="p_privacy"></button>
+      <button type="button" data-policy="terms" data-i="p_terms"></button>
+      <button type="button" data-policy="contact" data-i="p_contact"></button>
+    </div>
+    <div class="copyr"><bdi id="copyr"></bdi></div>
+  </div>
+</footer>
+
+<!-- النوافذ: الطلب، السياسات، البحث، الطلبات -->
+<style>
+.dlg{border:0;padding:0;background:transparent;color:var(--ink);max-width:min(620px,calc(100vw - 24px));width:100%}
+.dlg::backdrop{background:rgba(0,0,0,.65)}
+.box{background:var(--bg2);border:1px solid var(--line);border-radius:22px;padding:22px;max-height:min(86vh,860px);overflow:auto}
+.box-h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.box-h h3{font-size:22px;margin-inline-end:auto}
+.x{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:none;cursor:pointer;font-size:20px;color:var(--ink)}
+.lbl{display:block;font-weight:600;font-size:14px;margin:14px 0 6px;color:#e0d8c4}
+.inp{width:100%;min-height:46px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:#071a13;padding:10px 12px;font-size:16px}
+.inp:focus{outline:2px solid var(--gold);outline-offset:1px}
+.inp.bad{border-color:var(--red)}
+.hint{font-size:13px;color:var(--mute);margin-top:6px}
+.err{font-size:13px;color:var(--red);margin-top:6px;min-height:0}
+.choice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.chip{display:flex;align-items:center;justify-content:center;text-align:center;min-height:46px;padding:8px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:#071a13;cursor:pointer;font-weight:700;font-size:15px}
+.chip[aria-pressed=true]{border-color:var(--gold);background:rgba(242,193,78,.14);color:var(--gold2)}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.sum{margin-top:16px;border-radius:14px;background:#071a13;border:1px solid var(--line);padding:12px 14px;display:grid;gap:4px;font-size:15px}
+.sum div{display:flex;justify-content:space-between;gap:10px}
+.sum .tot{font-size:19px;font-weight:800;color:var(--gold2);border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
+.sum s{color:var(--mute)}
+.msg{white-space:pre-wrap;font-size:14px;background:#071a13;border:1px dashed var(--line);border-radius:12px;padding:12px;margin-top:14px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.send{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.send .btn{padding:0 10px}
+.send .dim{opacity:.55}
+.ostep{display:flex;align-items:center;gap:10px;margin:22px 0 2px;padding-top:16px;border-top:1px solid var(--line);font-family:Cairo,sans-serif;font-size:17px}
+.ostep.first{margin-top:4px;padding-top:0;border-top:0}
+.ostep span{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--felt);color:#fff;font-weight:800;font-size:14px}
+.paybox{margin-top:12px;border-radius:14px;border:1px solid rgba(242,193,78,.45);background:rgba(242,193,78,.06);padding:12px 14px;display:grid;gap:10px}
+.pb-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}
+.pb-row small{grid-column:1/-1;color:var(--mute);font-size:13px}
+.pb-row b{font-size:18px;overflow-wrap:anywhere}
+.pb-row .amt{font-family:Cairo,sans-serif;font-size:22px;color:var(--gold2)}
+.pb-copy{border:1px solid var(--line);background:#071a13;color:var(--ink);border-radius:10px;min-height:38px;padding:0 14px;font-weight:700;cursor:pointer}
+.pb-copy:hover{border-color:var(--gold)}
+.paybox .btn{width:100%}
+.paybox p{margin:0}
+.chk{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:#071a13;cursor:pointer;font-size:15px}
+.chk input{flex:none;width:20px;height:20px;margin-top:2px;accent-color:var(--gold)}
+.chk.bad{border-color:var(--red)}
+.proof{margin-top:12px;border-radius:12px;background:rgba(242,193,78,.1);border:1px solid rgba(242,193,78,.4);color:#f3e6c2;padding:10px 12px;font-size:14px;font-weight:600}
+.policy{color:#d6dfd9;font-size:15px}
+.policy h4{font-size:17px;margin:18px 0 6px;color:var(--ink)}
+.policy p,.policy li{margin:0 0 8px}
+.policy ul{padding-inline-start:20px;margin:0 0 8px}
+.res a{display:block;padding:12px;border-radius:12px;border:1px solid var(--line);margin-top:8px;text-decoration:none;background:var(--card)}
+.res a:hover{border-color:var(--gold)}
+.res small{display:block;color:var(--mute)}
+.ord{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px;background:var(--card)}
+.ord-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0e2a20;border:1px solid var(--gold);color:var(--ink);padding:10px 18px;border-radius:12px;z-index:60;font-weight:600;max-width:calc(100vw - 32px);text-align:center}
+@media(max-width:520px){.send{grid-template-columns:minmax(0,1fr)}.box{padding:18px}}
+</style>
+
+<dialog class="dlg" id="orderDlg" aria-labelledby="oTitle">
+  <form class="box" id="orderForm" novalidate>
+    <div class="box-h"><h3 id="oTitle"></h3><button type="button" class="x" data-close aria-label="close">×</button></div>
+    <div class="ostep first"><span>1</span><b data-i="st_plan"></b></div>
+    <div id="oCustom" class="hidden">
+      <label class="lbl" for="oDays" data-i="o_days"></label>
+      <div class="cust"><input id="oDays" type="range" min="2" max="12" value="2"><output id="oDaysOut"></output></div>
+      <div class="sugg hidden" id="oSugg"></div>
+    </div>
+    <div class="hint" id="oPlanLine"></div>
+    <span class="lbl" data-i="o_method"></span>
+    <div class="choice" role="group">
+      <button type="button" class="chip" data-m="device" aria-pressed="true" data-i="o_m_dev"></button>
+      <button type="button" class="chip" data-m="key" aria-pressed="false" data-i="o_m_key"></button>
+    </div>
+    <div id="oDevWrap">
+      <label class="lbl" for="oDev" data-i="o_dev"></label>
+      <input class="inp" id="oDev" dir="ltr" autocomplete="off" spellcheck="false" inputmode="text" maxlength="19" placeholder="ABCD-1234-EF56-7890  /  123456">
+      <div class="hint" data-i="o_dev_h"></div>
+      <div class="err" id="oDevErr"></div>
+    </div>
+    <label class="lbl" for="oName" data-i="o_name"></label>
+    <input class="inp" id="oName" maxlength="40" autocomplete="name">
+    <label class="lbl" for="oCode" data-i="o_code"></label>
+    <div class="row2"><input class="inp" id="oCode" dir="ltr" maxlength="24" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-line" id="oApply" data-i="apply"></button></div>
+    <div class="err" id="oCodeMsg"></div>
+    <div class="sum" id="oSum"></div>
+
+    <div class="ostep"><span>2</span><b data-i="st_pay"></b></div>
+    <span class="lbl" id="oPayLbl" data-i="o_pay"></span>
+    <div class="choice" role="group" id="oPayGrp" aria-labelledby="oPayLbl"></div>
+    <div class="paybox" id="oPayBox" aria-live="polite"></div>
+
+    <div class="ostep"><span>3</span><b data-i="st_proof"></b></div>
+    <label class="lbl" for="oTxn" id="oTxnLbl"></label>
+    <input class="inp" id="oTxn" dir="ltr" maxlength="64" autocomplete="off" spellcheck="false" inputmode="text">
+    <div class="hint" data-i="o_txn_h"></div>
+    <div class="err" id="oTxnErr"></div>
+    <label class="chk" id="oProofWrap"><input type="checkbox" id="oProof"><span data-i="o_proof"></span></label>
+    <div class="err" id="oProofErr"></div>
+    <div class="msg" id="oMsg"></div>
+    <div class="send">
+      <a class="btn btn-gold" id="sendTg" target="_blank" rel="noopener">Telegram</a>
+      <a class="btn btn-line" id="sendWa" target="_blank" rel="noopener">WhatsApp</a>
+      <a class="btn btn-line" id="sendMail">Email</a>
+    </div>
+    <button type="button" class="btn btn-line" id="oCopy" style="width:100%;margin-top:8px" data-i="o_copy"></button>
+    <div class="proof" data-i="o_note"></div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="policyDlg" aria-labelledby="pTitle">
+  <div class="box"><div class="box-h"><h3 id="pTitle"></h3><button type="button" class="x" data-close aria-label="close">×</button></div><div class="policy" id="pBody"></div></div>
+</dialog>
+
+<dialog class="dlg" id="searchDlg" aria-labelledby="sTitle">
+  <div class="box"><div class="box-h"><h3 id="sTitle" data-i="search"></h3><button type="button" class="x" data-close aria-label="close">×</button></div>
+    <input class="inp" id="sInput" type="search" autocomplete="off"><div class="res" id="sRes"></div></div>
+</dialog>
+
+<dialog class="dlg" id="ordersDlg" aria-labelledby="rTitle">
+  <div class="box"><div class="box-h"><h3 id="rTitle" data-i="orders"></h3><button type="button" class="x" data-close aria-label="close">×</button></div><div id="rList"></div></div>
+</dialog>
+
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* =====================================================================
+   SITE_CONFIG — كل ما تحتاج تعديله موجود هنا فقط.
+   ===================================================================== */
+const SITE_CONFIG = {
+  appName: "Pool Aim Easy",
+  version: "v1.0",
+  logo: "assets/logo-160.webp",           // الشعار (مربّع، 160×160 أو أكبر)
+  heroImage: "assets/icon-512.webp",       // صورة الواجهة (مربّعة، 1024×1024 مثالية)
+
+  // التحميل: ارفع كل إصدار جديد في مجلد MediaFire واحذف القديم (ملف واحد فقط في المجلد).
+  // على Netlify يفتح الزر صفحة تحميل الملف مباشرة، ويقرأ حجمه وتاريخه تلقائياً.
+  // في أي مكان آخر (أو إن تعذّر ذلك) يفتح صفحة المجلد.
+  apkUrl: "https://www.mediafire.com/folder/5rysz7yk3nrnd/Pool+Aim+Shettos+Beta",
+  apkResolver: "/download",
+  apkResolverHosts: [".netlify.app"],   // إن ربطت نطاقاً خاصاً لاحقاً أضفه هنا، مثل "poolaimeasy.com"
+  apkHost: "MediaFire",
+  apkMeta: { build: "", sizeMB: "2", date: "" },      // تظهر في بطاقة التحميل. date بصيغة 2026-12-07 (فارغ = يظهر اسم موقع التحميل بدله)
+  minAndroid: "Android 8.0+",
+
+  // التواصل
+  telegramUser: "Shettos00",                         // بدون @
+  telegramChannel: "https://t.me/",                   // رابط القناة الرسمية
+  whatsapp: "201093532277",                           // بالصيغة الدولية بدون + أو أصفار
+  email: "",                                           // بريد الدعم (يُخفى إن كان فارغاً)
+
+  // الإعلان العلوي
+  announceCode: "POOL20",
+
+  // العملات: الدولار هو الأساس، والباقي يُحوَّل تلقائياً بسعر صرف اليوم
+  baseCurrency: "USD",
+  currencies: ["USD", "SAR", "EGP"],
+  currencyDefault: "auto",     // auto: مصر => EGP، السعودية => SAR، غير ذلك => USD (ما لم يختر الزائر)
+  ratesSources: [
+    "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json",
+    "https://latest.currency-api.pages.dev/v1/currencies/usd.min.json",
+    "https://open.er-api.com/v6/latest/USD"
+  ],
+  fallbackRates: { USD: 1, SAR: 3.75, EGP: 50.5 },   // تُستخدم فقط إن تعذّر جلب السعر
+
+  // الباقات بالدولار. days = المدة المدفوعة، bonus = أيام مجانية تُضاف فوقها.
+  // مدة المفتاح الذي تولّده من لوحة التحكم = days + bonus. اجعل السعر 0 لإخفاء الباقة.
+  plans: [
+    { id: "day",   days: 1,   bonus: 0,  USD: 0 },
+    { id: "week",  days: 7,   bonus: 3,  USD: 1 },
+    { id: "month", days: 30,  bonus: 3,  USD: 2 },
+    { id: "m3",    days: 90,  bonus: 3,  USD: 6 },
+    { id: "m6",    days: 180, bonus: 7,  USD: 10 },
+    { id: "year",  days: 365, bonus: 10, USD: 18 },
+    { id: "custom", unit: "month", perUnitUSD: 2, bonus: 3, min: 2, max: 12, def: 2 }
+  ],
+  featured: "month",           // تُستخدم فقط إن لم توجد باقة «أفضل قيمة» واضحة
+
+  // أكواد الخصم: الكود => نسبة الخصم %
+  discounts: { POOL20: 20 },
+
+  // وسائل الدفع.
+  //   cur    : العملة التي يحوّل بها العميل (USD / USDT / EGP)
+  //   payTo  : الحساب الذي يحوّل إليه العميل. إن تُرك فارغاً يطلب العميل البيانات منك في المحادثة.
+  //   payName: اسم صاحب الحساب (اختياري، يطمئن العميل أنه يحوّل للشخص الصحيح)
+  //   payLink: رابط دفع مباشر (اختياري). مع PayPal ضع https://paypal.me/اسمك ليُفتح بالمبلغ تلقائياً.
+  paymentMethods: [
+    { id: "binance",  ar: "Binance Pay", en: "Binance Pay", cur: "USDT",
+      toAr: "Binance Pay ID", toEn: "Binance Pay ID", payTo: "478981555", payName: "", payLink: "" },
+    { id: "paypal",   ar: "PayPal", en: "PayPal", cur: "USD",
+      toAr: "حساب PayPal", toEn: "PayPal account", payTo: "moahmedmahmoudah00@gmail.com", payName: "", payLink: "https://paypal.me/MOHAMEDABDELGALIL00" },
+    { id: "redotpay", ar: "RedotPay", en: "RedotPay", cur: "USDT",
+      toAr: "RedotPay ID", toEn: "RedotPay ID", payTo: "1323102761", payName: "", payLink: "" },
+    { id: "vodafone", ar: "فودافون كاش (مصر)", en: "Vodafone Cash (Egypt)", cur: "EGP",
+      toAr: "رقم محفظة فودافون كاش", toEn: "Vodafone Cash wallet number", payTo: "01093532277", payName: "", payLink: "" }
+  ],
+
+  copyright: "© 2026, Pool Aim Easy Official"
+};
+
+/* ===================== الترجمة ===================== */
+const I18N = {
+  ar: {
+    copy: "نسخ", copied: "تم النسخ", ann: "تفعيل سريع بعد تأكيد الدفع لـ Pool Aim Easy! خصم 20% بالكود:",
+    nav_home: "الرئيسية", nav_dl: "التحميلات", nav_contact: "تواصل معنا", nav_policies: "الشروط والخصوصية والاسترجاع",
+    search: "بحث", orders: "طلباتك", menu: "القائمة",
+    q_hide: "إخفاء القائمة", q_show: "إظهار القائمة", q_buy: "شراء اشتراك", q_dl: "تحميل الملفات", q_pay: "وسائل الدفع", q_tg: "قناة التليجرام",
+    pill: "لأجهزة أندرويد", avail: "متاح الآن!!", hero_p: "خطوط تصويب واضحة فوق طاولة البلياردو، ارتداد على الجدران، ووضع «احترافي» يحسب مسار الكرة حسب قوة ضربتك.",
+    t1: "تفعيل فور التحقق من الدفع", t2: "دعم فني عبر تليجرام وواتساب", t3: "تحديثات من داخل التطبيق",
+    get_sub: "احصل على اشتراك", msg_tg: "راسلنا على تليجرام",
+    plans_h: "الباقات", plans_p: "اختر المدة المناسبة. كل باقة تفتح ميزة «احترافي» كاملة على جهاز واحد، ومعها أيام مجانية فوق مدتها.",
+    p_day: "يومي", p_week: "أسبوعي", p_month: "شهري", p_m3: "3 أشهر", p_m6: "6 أشهر", p_year: "سنوي", p_custom: "مخصص",
+    gift: "+{b} مجاناً", total_days: "{d} إجمالاً", save: "وفّر {p}", sugg: "باقة «{plan}» أوفر: {d} بـ {p}.", sugg_btn: "اخترها",
+    per_month: "{p} للشهر", cur_lbl: "العملة", s_usd: "بالدولار",
+    rate_base: "الأسعار بالدولار الأمريكي.", rate_live: "السعر الأساسي بالدولار، والمعروض محوَّل بسعر صرف {d}: {r}.", rate_approx: "السعر الأساسي بالدولار، والمعروض تحويل تقريبي: {r}.",
+    c_USD: "دولار $", c_SAR: "ريال ر.س", c_EGP: "جنيه ج.م",
+    day1: "يوم واحد", days_n: "{n} يوم", per_day: "{p} لليوم", best: "أفضل قيمة",
+    f_pro: "ميزة «احترافي» كاملة", f_fast: "تفعيل سريع بعد تأكيد الدفع", f_support: "دعم فني", f_custom: "اختر عدد الأشهر بنفسك",
+    buy: "شراء الآن",
+    how_h: "كيف يتم الطلب", how1: "اختر الباقة", how1p: "واضغط «شراء الآن».", how2: "أدخل معرّف جهازك", how2p: "من شاشة الملف الشخصي في التطبيق، أو اختر استلام مفتاح.",
+    how3: "ادفع المبلغ", how3p: "إلى الحساب الظاهر في نافذة الطلب حسب وسيلة الدفع التي تختارها.", how4: "أرسل الإثبات", how4p: "رقم العملية وصورة الإيصال على تليجرام أو واتساب، ونفعّل اشتراكك على جهازك أو نرسل لك مفتاحاً بعد التحقق.",
+    dl_h: "التحميلات", dl_p: "نزّل أحدث إصدار رسمي. التطبيق يحدّث نفسه تلقائياً بعد التثبيت.",
+    dl_android: "نسخة أندرويد", dl_req: "يتطلب {v}", m_ver: "الإصدار", m_size: "الحجم", m_date: "آخر تحديث", m_host: "التحميل من",
+    st1: "اضغط «تحميل APK»، ثم زر Download في صفحة MediaFire.", st2: "اسمح بالتثبيت من هذا المصدر إن طُلب منك.", st3: "افتح التطبيق وفعّل اشتراكك.", dl_note: "صفحة التحميل قد تعرض إعلانات أو نوافذ منبثقة: تجاهلها، ولا تثبّت إلا ملف APK الخاص بالتطبيق.",
+    dl_btn: "تحميل APK", dl_pc: "نسخة الكمبيوتر", soon: "قريباً", dl_pc_p: "نسخة ويندوز قيد التطوير. انضم لقناة التليجرام ليصلك موعد الإطلاق.",
+    comm_h: "انضم لقناة التليجرام الرسمية", comm_p: "أخبار التحديثات أولاً بأول، وأكواد خصم تُنشر في القناة فقط.", comm_btn: "انضم الآن",
+    ct_h: "تواصل معنا", ct_p: "نرد عادةً خلال ساعات. أرسل معرّف جهازك مع رسالتك لنساعدك أسرع.",
+    pay_h: "وسائل الدفع", p_refund: "سياسة الاسترجاع", p_privacy: "سياسة الخصوصية", p_terms: "شروط الاستخدام", p_contact: "معلومات التواصل",
+    o_title: "طلب باقة {plan}", o_days: "عدد الأشهر", o_method: "طريقة التفعيل", o_m_dev: "تفعيل على جهازي", o_m_key: "استلام مفتاح تفعيل",
+    o_dev: "معرّف الجهاز (Device ID أو ID من 6 أرقام)", o_dev_h: "تجده في التطبيق: شاشة الملف الشخصي. يكفي أحدهما.",
+    o_dev_bad: "صيغة غير صحيحة. مثال: ABCD-1234-EF56-7890 أو 123456", o_dev_req: "أدخل معرّف الجهاز أو اختر استلام مفتاح.",
+    o_name: "اسمك (اختياري)", o_pay: "اختر وسيلة الدفع", o_code: "كود الخصم", apply: "تطبيق",
+    st_plan: "الباقة والتفعيل", st_pay: "ادفع المبلغ", st_proof: "أرسل إثبات الدفع",
+    pb_amount: "حوّل هذا المبلغ بالضبط", pb_to: "إلى {l}", pb_name: "باسم: {n}", pb_open: "ادفع عبر {m} بالمبلغ", pb_note: "إن أتاحت الوسيلة كتابة ملاحظة مع التحويل، اكتب رقم الطلب {r}.", pb_usdt: "تُحوَّل بعملة USDT بنفس قيمة الدولار.",
+    pb_missing: "سنرسل لك بيانات حساب {m} في المحادثة. أرسل الطلب الآن، ثم ادفع وأرسل رقم العملية وصورة الإيصال في نفس المحادثة.", pb_rate: "تعذّر تحديث سعر الصرف الآن، فالمبلغ تقريبي. أكّد المبلغ معنا قبل التحويل.",
+    pb_only: "لا تحوّل إلا للحساب الظاهر هنا. لا نطلب الدفع لأي حساب آخر.",
+    o_txn: "رقم العملية (Transaction ID)", o_txn_opt: "رقم العملية (إن كنت دفعت)", o_txn_h: "تجده في إيصال التحويل داخل تطبيق وسيلة الدفع.",
+    txn_req: "أدخل رقم العملية من إيصال الدفع.", txn_bad: "رقم العملية غير صالح: أحرف إنجليزية وأرقام فقط، 4 خانات على الأقل.",
+    o_proof: "دفعت المبلغ، وسأرسل صورة الإيصال في المحادثة.", proof_req: "أكّد أنك ستُرسل صورة الإيصال.",
+    code_ok: "تم تطبيق خصم {d}%", code_bad: "الكود غير صحيح",
+    s_price: "السعر", s_disc: "الخصم ({c})", s_total: "الإجمالي",
+    o_copy: "نسخ نص الطلب", o_note: "بعد فتح المحادثة: أرسل رسالة الطلب، ثم صورة إيصال الدفع. لا يُفعَّل أي طلب بدون رقم العملية وصورة الإيصال.",
+    msg_head: "طلب اشتراك {app}", msg_ref: "رقم الطلب", msg_plan: "الباقة", msg_price: "السعر", msg_after: "بعد خصم {c}",
+    msg_act: "التفعيل", msg_dev: "على الجهاز", msg_key: "أرغب باستلام مفتاح تفعيل", msg_name: "الاسم", msg_pay: "الدفع عبر",
+    plan_line: "{n}{d} + {b} مجاناً = {t}", msg_paid: "المبلغ المحوَّل", msg_due: "المبلغ المطلوب", msg_txn: "رقم العملية", msg_proof: "إثبات الدفع", msg_proof_v: "صورة الإيصال مرفقة في المحادثة", msg_proof_later: "سأرسل رقم العملية وصورة الإيصال بعد الدفع",
+    orders_empty: "لا توجد طلبات بعد. الطلبات التي ترسلها تُحفظ هنا على هذا الجهاز فقط.", resend: "إرسال مجدداً", clear: "مسح السجل",
+    s_none: "لا نتائج", s_ph: "ابحث: اشتراك، تحميل، استرجاع…",
+    sent_copied: "نُسخ الطلب. الصقه في المحادثة ثم أرفق صورة الإيصال.", sent_proof: "لا تنسَ إرسال صورة الإيصال في نفس المحادثة."
+  },
+  en: {
+    copy: "Copy", copied: "Copied", ann: "Fast activation after payment for Pool Aim Easy! 20% off with code:",
+    nav_home: "Home", nav_dl: "Downloads", nav_contact: "Contact us", nav_policies: "ToS, Privacy & Refunds",
+    search: "Search", orders: "Your orders", menu: "Menu",
+    q_hide: "Hide menu", q_show: "Show menu", q_buy: "Buy a subscription", q_dl: "Download files", q_pay: "Payment methods", q_tg: "Telegram channel",
+    pill: "For Android", avail: "Available now!!", hero_p: "Clear aim lines over the pool table, cushion banks, and a Pro mode that predicts the ball's path from your shot power.",
+    t1: "Activated once payment is verified", t2: "Support on Telegram & WhatsApp", t3: "In-app updates",
+    get_sub: "Get a subscription", msg_tg: "Message us on Telegram",
+    plans_h: "Subscriptions", plans_p: "Pick a duration. Every plan unlocks the full Pro mode on one device, plus free bonus days.",
+    p_day: "Daily", p_week: "Weekly", p_month: "Monthly", p_m3: "3 months", p_m6: "6 months", p_year: "Yearly", p_custom: "Custom",
+    gift: "+{b} free", total_days: "{d} in total", save: "Save {p}", sugg: "The {plan} plan is better value: {d} for {p}.", sugg_btn: "Choose it",
+    per_month: "{p} per month", cur_lbl: "Currency", s_usd: "In USD",
+    rate_base: "Prices are in US dollars.", rate_live: "Base price in USD, shown converted at the {d} rate: {r}.", rate_approx: "Base price in USD, shown as an approximate conversion: {r}.",
+    c_USD: "USD $", c_SAR: "SAR", c_EGP: "EGP",
+    day1: "1 day", days_n: "{n} days", per_day: "{p} per day", best: "Best value",
+    f_pro: "Full Pro mode", f_fast: "Fast activation after payment", f_support: "Support", f_custom: "Choose your own number of months",
+    buy: "Buy now",
+    how_h: "How ordering works", how1: "Pick a plan", how1p: "and tap Buy now.", how2: "Enter your device ID", how2p: "from the profile screen in the app, or choose to get a key.",
+    how3: "Pay the amount", how3p: "to the account shown in the order window for the method you pick.", how4: "Send the proof", how4p: "the transaction ID and a receipt screenshot on Telegram or WhatsApp. Once verified, we activate your device or send you a key.",
+    dl_h: "Downloads", dl_p: "Get the latest official release. The app updates itself after install.",
+    dl_android: "Android", dl_req: "Requires {v}", m_ver: "Version", m_size: "Size", m_date: "Updated", m_host: "Hosted on",
+    st1: "Tap Download APK, then the Download button on the MediaFire page.", st2: "Allow installs from this source if asked.", st3: "Open the app and activate your plan.", dl_note: "The download page may show ads or pop-ups: ignore them and install only the app's APK file.",
+    dl_btn: "Download APK", dl_pc: "Windows / Desktop", soon: "Coming soon", dl_pc_p: "The Windows version is in development. Join the Telegram channel to hear when it launches.",
+    comm_h: "Join the official Telegram channel", comm_p: "Update news first, plus discount codes posted only in the channel.", comm_btn: "Join now",
+    ct_h: "Contact us", ct_p: "We usually reply within hours. Include your device ID so we can help faster.",
+    pay_h: "Payment methods", p_refund: "Refund Policy", p_privacy: "Privacy Policy", p_terms: "Terms of Service", p_contact: "Contact Information",
+    o_title: "Order: {plan}", o_days: "Number of months", o_method: "Activation", o_m_dev: "Activate my device", o_m_key: "Send me a key",
+    o_dev: "Device ID (or the 6-digit ID)", o_dev_h: "Find it in the app's profile screen. Either one works.",
+    o_dev_bad: "Invalid format. Example: ABCD-1234-EF56-7890 or 123456", o_dev_req: "Enter your device ID or choose to get a key.",
+    o_name: "Your name (optional)", o_pay: "Choose a payment method", o_code: "Discount code", apply: "Apply",
+    st_plan: "Plan & activation", st_pay: "Pay the amount", st_proof: "Send proof of payment",
+    pb_amount: "Send exactly this amount", pb_to: "To {l}", pb_name: "Name: {n}", pb_open: "Pay with {m} (amount filled in)", pb_note: "If the method lets you add a note, write the order ref {r}.", pb_usdt: "Send it in USDT, same value as USD.",
+    pb_missing: "We'll send you the {m} account details in the chat. Send the order now, then pay and send the transaction ID and receipt screenshot in the same chat.", pb_rate: "Exchange rates couldn't be updated right now, so this amount is approximate. Confirm it with us before paying.",
+    pb_only: "Only pay to the account shown here. We never ask for payment to any other account.",
+    o_txn: "Transaction ID", o_txn_opt: "Transaction ID (if you've paid)", o_txn_h: "You'll find it on the transfer receipt in your payment app.",
+    txn_req: "Enter the transaction ID from your receipt.", txn_bad: "Invalid transaction ID: English letters and digits only, at least 4 characters.",
+    o_proof: "I've paid and will send the receipt screenshot in the chat.", proof_req: "Confirm you'll send the receipt screenshot.",
+    code_ok: "{d}% discount applied", code_bad: "Invalid code",
+    s_price: "Price", s_disc: "Discount ({c})", s_total: "Total",
+    o_copy: "Copy order text", o_note: "In the chat: send the order message, then the payment receipt screenshot. No order is activated without the transaction ID and receipt.",
+    msg_head: "{app} subscription order", msg_ref: "Order ref", msg_plan: "Plan", msg_price: "Price", msg_after: "after {c}",
+    msg_act: "Activation", msg_dev: "on device", msg_key: "Please send me an activation key", msg_name: "Name", msg_pay: "Payment",
+    plan_line: "{n}{d} + {b} free = {t}", msg_paid: "Amount sent", msg_due: "Amount due", msg_txn: "Transaction ID", msg_proof: "Proof", msg_proof_v: "receipt screenshot attached in this chat", msg_proof_later: "I'll send the transaction ID and receipt after paying",
+    orders_empty: "No orders yet. Orders you send are kept here, on this device only.", resend: "Send again", clear: "Clear history",
+    s_none: "No results", s_ph: "Search: subscription, download, refund…",
+    sent_copied: "Order copied. Paste it in the chat, then attach the receipt screenshot.", sent_proof: "Don't forget to send the receipt screenshot in the same chat."
+  }
+};
+
+/* ===================== نصوص السياسات ===================== */
+const POLICIES = {
+  ar: {
+    refund: ["سياسة الاسترجاع", `
+<p>الاشتراك منتج رقمي يُفعَّل على جهازك فور تأكيد الدفع، لذلك نتعامل مع الاسترجاع بهذه القواعد:</p>
+<h4>متى يحق لك الاسترجاع الكامل</h4>
+<ul><li>إذا وصلنا المبلغ وتعذّر تفعيل اشتراكك لسبب من جهتنا ولم نحلّ المشكلة خلال 48 ساعة من تواصلك.</li><li>إذا دفعت مرتين للطلب نفسه بالخطأ، نعيد المبلغ المكرر.</li></ul>
+<h4>فرق المبلغ</h4>
+<ul><li>إذا وصلنا أقل من المطلوب، نطلب منك إكمال الفرق قبل التفعيل، أو نعيد ما وصلنا إن لم ترغب في الإكمال.</li><li>إذا وصلنا أكثر من المطلوب، نعيد الفرق أو نحوّله إلى مدة إضافية حسب اختيارك.</li><li>رسوم التحويل التي تفرضها وسيلة الدفع على المُرسِل يتحملها المُرسِل.</li></ul>
+<h4>متى لا يحق الاسترجاع</h4>
+<ul><li>بعد تفعيل الاشتراك واستخدامه، أو بعد إرسال مفتاح تفعيل لم يُستخدم بعد طلبك له.</li><li>تغيير الرأي، أو عدم توافق جهازك مع متطلبات التطبيق المذكورة في صفحة التحميل.</li><li>التحويل إلى حساب غير الحساب الظاهر في نافذة الطلب على هذا الموقع.</li><li>الحظر بسبب مخالفة شروط الاستخدام.</li></ul>
+<p>الأيام المجانية هدية مع الباقة، ولا تُحتسب لها قيمة عند الاسترجاع.</p>
+<h4>كيف تطلب الاسترجاع</h4>
+<p>راسلنا خلال 7 أيام من الدفع مع رقم الطلب ومعرّف الجهاز ورقم العملية وصورة الإيصال. نرد خلال 48 ساعة، ويُعاد المبلغ بنفس وسيلة الدفع خلال 3 إلى 10 أيام عمل حسب الوسيلة. المبالغ بالجنيه المصري تُعاد بنفس قيمتها بالجنيه التي دفعتها.</p>`],
+    privacy: ["سياسة الخصوصية", `
+<h4>ما الذي يجمعه التطبيق</h4>
+<ul><li>معرّف جهاز مجهول يُشتق داخل التطبيق، ورقم عرض من 6 أرقام.</li><li>الاسم الذي تكتبه بنفسك (اختياري).</li><li>إصدار التطبيق، ووقت آخر استخدام، وحالة اشتراكك.</li></ul>
+<h4>ما الذي لا نجمعه</h4>
+<p>لا نصل إلى جهات اتصالك أو صورك أو موقعك أو رسائلك، ولا نطلب بريدك أو رقم هاتفك داخل التطبيق.</p>
+<h4>لماذا نستخدم البيانات</h4>
+<p>لتفعيل اشتراكك والتحقق منه، ومنع إساءة الاستخدام، وإظهار إعلانات التحديث داخل التطبيق.</p>
+<h4>التخزين والمشاركة</h4>
+<p>تُحفظ البيانات لدى مزوّد قاعدة بيانات سحابي (Supabase) خلف قواعد حماية لا تسمح بقراءتها إلا للإدارة. لا نبيع بياناتك ولا نشاركها مع معلنين.</p>
+<h4>مدة الاحتفاظ وحذف البيانات</h4>
+<p>تُحذف تلقائياً الأجهزة المجانية غير النشطة منذ 90 يوماً. ويمكنك طلب حذف بيانات جهازك في أي وقت عبر وسائل التواصل.</p>
+<h4>بيانات الدفع</h4>
+<p>رقم العملية وصورة الإيصال اللذان ترسلهما يُستخدمان فقط للتحقق من الدفع ومعالجة الاسترجاع إن طلبته. لا نطلب منك أبداً كلمات مرور أو رموز تحقق أو بيانات بطاقتك.</p>
+<p>بيانات الطلب التي ترسلها عبر تليجرام أو واتساب أو البريد تخضع أيضاً لسياسات تلك الخدمات. هذا الموقع لا يحفظ أي بيانات على خوادمنا؛ سجل «طلباتك» محفوظ في متصفحك فقط.</p>`],
+    terms: ["شروط الاستخدام", `
+<h4>الترخيص</h4>
+<p>كل اشتراك يخص جهازاً واحداً ولمدة الباقة المختارة. لا يجوز بيع المفاتيح أو مشاركتها أو إعادة توزيعها.</p>
+<h4>الاستخدام</h4>
+<ul><li>التطبيق أداة مساعدة بصرية تُعرض على شاشتك. أنت المسؤول عن طريقة استخدامه.</li><li>التطبيق غير تابع لأي مطوّر ألعاب ولا معتمد منه. قد تمنع بعض الألعاب استخدام أدوات مساعدة؛ راجع شروط اللعبة قبل الاستخدام، فالاستخدام على مسؤوليتك.</li></ul>
+<h4>الدفع والتفعيل</h4>
+<ul><li>الأسعار محددة بالدولار الأمريكي، والمبالغ بالعملات الأخرى تحويل بسعر صرف يوم الطلب.</li><li>نقبل الدفع فقط عبر الوسائل والحسابات الظاهرة في نافذة الطلب على هذا الموقع، ولا نطلب الدفع لأي حساب آخر.</li><li>يُعالَج الطلب بعد وصول رقم العملية وصورة الإيصال والتحقق من وصول المبلغ. الطلب بلا إثبات لا يُفعَّل.</li><li>الأيام المجانية عرض ترويجي قد يتغير أو يتوقف، ولا يؤثر التغيير على الطلبات المدفوعة قبله.</li><li>كود الخصم واحد لكل طلب، ويُطبَّق على سعر الباقة فقط.</li></ul>
+<h4>الإيقاف</h4>
+<p>يحق لنا إيقاف الاشتراك دون استرجاع عند مشاركة المفاتيح، أو إلغاء الدفع بعد التفعيل، أو إرسال إيصال معدَّل أو مزوَّر، أو محاولة التلاعب بالتطبيق أو بخدماتنا.</p>
+<h4>إخلاء المسؤولية</h4>
+<p>يُقدَّم التطبيق «كما هو». نعمل على دقته واستقراره، لكن لا نضمن خلوّه التام من الأخطاء، ولا نتحمل أي خسارة غير مباشرة ناتجة عن استخدامه.</p>
+<h4>التعديلات</h4>
+<p>قد نحدّث هذه الشروط، ويسري التحديث من تاريخ نشره على هذه الصفحة.</p>`],
+    contact: ["معلومات التواصل", ""]
+  },
+  en: {
+    refund: ["Refund Policy", `
+<p>A subscription is a digital product activated on your device once payment is confirmed, so refunds follow these rules:</p>
+<h4>When you get a full refund</h4>
+<ul><li>If we received your payment, cannot activate your plan for a reason on our side, and don't resolve it within 48 hours of your message.</li><li>If you were charged twice for the same order, we refund the duplicate.</li></ul>
+<h4>Amount differences</h4>
+<ul><li>If we receive less than the order total, we ask you to send the difference before activation, or refund what arrived if you'd rather not.</li><li>If we receive more, we refund the difference or turn it into extra days, as you prefer.</li><li>Transfer fees your payment method charges the sender are paid by the sender.</li></ul>
+<h4>When refunds don't apply</h4>
+<ul><li>After the plan has been activated and used, or after an activation key you asked for has been sent.</li><li>Change of mind, or a device that doesn't meet the requirements listed on the download page.</li><li>Payment sent to any account other than the one shown in this website's order window.</li><li>Suspension for breaking the Terms of Service.</li></ul>
+<p>Bonus days are a free gift with the plan and carry no value in a refund.</p>
+<h4>How to ask</h4>
+<p>Message us within 7 days of payment with your order ref, device ID, transaction ID and receipt screenshot. We reply within 48 hours; refunds go back to the same payment method within 3–10 business days. Payments made in Egyptian pounds are refunded as the same amount in pounds.</p>`],
+    privacy: ["Privacy Policy", `
+<h4>What the app collects</h4>
+<ul><li>An anonymous device ID derived inside the app, and a 6-digit display number.</li><li>A name you type yourself (optional).</li><li>App version, last-active time and your subscription status.</li></ul>
+<h4>What we don't collect</h4>
+<p>No access to your contacts, photos, location or messages. The app does not ask for your email or phone number.</p>
+<h4>Why we use it</h4>
+<p>To activate and verify your subscription, prevent abuse, and show update announcements in the app.</p>
+<h4>Storage and sharing</h4>
+<p>Data is stored with a cloud database provider (Supabase) behind access rules that only admins can read. We don't sell your data or share it with advertisers.</p>
+<h4>Retention and deletion</h4>
+<p>Free devices inactive for 90 days are deleted automatically. You can ask us to delete your device's data at any time.</p>
+<h4>Payment details</h4>
+<p>The transaction ID and receipt screenshot you send are used only to verify your payment and to handle a refund if you ask for one. We never ask for passwords, verification codes or card details.</p>
+<p>Order details you send by Telegram, WhatsApp or email are also subject to those services' policies. This website stores nothing on our servers; your "orders" history lives only in your browser.</p>`],
+    terms: ["Terms of Service", `
+<h4>License</h4>
+<p>Each subscription covers one device for the chosen period. Keys may not be sold, shared or redistributed.</p>
+<h4>Use</h4>
+<ul><li>The app is a visual helper drawn on your screen. You are responsible for how you use it.</li><li>The app is not affiliated with or endorsed by any game developer. Some games forbid helper tools; check a game's terms before using it, at your own risk.</li></ul>
+<h4>Payment and activation</h4>
+<ul><li>Prices are set in US dollars; amounts in other currencies are converted at the day's rate when you order.</li><li>We accept payment only through the methods and accounts shown in this website's order window, and never ask for payment to any other account.</li><li>An order is processed once we have the transaction ID and receipt screenshot and have confirmed the payment arrived. Orders without proof are not activated.</li><li>Bonus days are a promotion that may change or end; changes don't affect orders paid before them.</li><li>One discount code per order, applied to the plan price only.</li></ul>
+<h4>Suspension</h4>
+<p>We may suspend a plan without refund for key sharing, payment reversal after activation, a modified or forged receipt, or attempts to tamper with the app or our services.</p>
+<h4>Disclaimer</h4>
+<p>The app is provided "as is". We work for accuracy and stability but don't guarantee it is error-free, and aren't liable for indirect losses from its use.</p>
+<h4>Changes</h4>
+<p>We may update these terms; changes apply from the date they're posted on this page.</p>`],
+    contact: ["Contact Information", ""]
+  }
+};
+
+{
+  const C = SITE_CONFIG;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("pae." + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem("pae." + k, JSON.stringify(v)); } catch (_) {} }
+  };
+
+  /* ---------- العملات وأسعار الصرف ---------- */
+  const CUR = {
+    USD: { dec: 2, ar: (n) => "$" + n, en: (n) => "$" + n },
+    SAR: { dec: 2, ar: (n) => n + " ر.س", en: (n) => "SAR " + n },
+    EGP: { dec: 0, ar: (n) => n + " ج.م", en: (n) => "EGP " + n }
+  };
+  const BASE = C.baseCurrency;
+  const currencies = C.currencies.filter((c) => CUR[c]);
+  function autoCurrency() {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      if (tz === "Africa/Cairo" && currencies.includes("EGP")) return "EGP";
+      if (tz === "Asia/Riyadh" && currencies.includes("SAR")) return "SAR";
+    } catch (_) {}
+    return BASE;
+  }
+  const savedCur = store.get("cur", "");
+  const state = {
+    lang: store.get("lang", "ar") === "en" ? "en" : "ar",
+    cur: currencies.includes(savedCur) ? savedCur : (C.currencyDefault === "auto" ? autoCurrency() : (currencies.includes(C.currencyDefault) ? C.currencyDefault : BASE)),
+    order: null
+  };
+  const t = (k, vars) => {
+    let s = (I18N[state.lang][k] ?? I18N.ar[k] ?? k);
+    if (vars) for (const [a, b] of Object.entries(vars)) s = s.split("{" + a + "}").join(b);
+    return s;
+  };
+
+  // يقبل السعر فقط إن كان قريباً من القيمة الاحتياطية (يحمي من بيانات تالفة)
+  const sane = (c, v) => c === BASE ? v === 1 : (v > 0 && (!C.fallbackRates[c] || (v > C.fallbackRates[c] / 3 && v < C.fallbackRates[c] * 3)));
+  const rates = { map: Object.assign({}, C.fallbackRates), date: "", source: "fallback", live: false, at: 0 };
+  const cachedRates = store.get("rates", null);
+  if (cachedRates && cachedRates.map && currencies.every((c) => sane(c, Number(c === BASE ? 1 : cachedRates.map[c])))) {
+    Object.assign(rates, { map: Object.assign({}, C.fallbackRates, cachedRates.map), date: cachedRates.date || "", source: cachedRates.source || "", live: true, at: cachedRates.at || 0 });
+  }
+  const rate = (cur) => cur === BASE ? 1 : (Number(rates.map[cur]) || Number(C.fallbackRates[cur]) || 1);
+  const locale = () => state.lang === "ar" ? "ar-SA-u-nu-latn" : "en-US";
+  // المبلغ بعملة معيّنة. العملات بلا كسور (الجنيه) تُقرَّب لأعلى حتى لا يقل المبلغ المحوَّل عن السعر.
+  function conv(usd, cur = state.cur, fine = false) {
+    const info = CUR[cur];
+    const dec = fine ? Math.max(info.dec, 2) : info.dec;
+    const raw = Math.round(usd * rate(cur) * 10000) / 10000;
+    if (dec === 0) return Math.max(0, Math.ceil(raw - 1e-6));
+    const f = Math.pow(10, dec);
+    return Math.round(raw * f) / f;
+  }
+  function fmt(v, cur = state.cur, fine = false) {
+    const info = CUR[cur];
+    const dec = fine ? Math.max(info.dec, 2) : info.dec;
+    const num = new Intl.NumberFormat(locale(), { minimumFractionDigits: Number.isInteger(v) ? 0 : dec, maximumFractionDigits: dec }).format(v);
+    return info[state.lang](num);
+  }
+  const money = (usd, cur = state.cur, fine = false) => fmt(conv(usd, cur, fine), cur, fine);
+  const fmtDay = (iso) => {
+    const d = new Date(String(iso).slice(0, 10) + "T12:00:00");
+    return isNaN(d) ? "" : new Intl.DateTimeFormat(state.lang === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-GB", { day: "numeric", month: "long" }).format(d);
+  };
+  async function loadRates() {
+    if (rates.live && Date.now() - rates.at < 6 * 3600e3) return;
+    for (const src of C.ratesSources) {
+      try {
+        const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+        const r = await fetch(src, { signal: ctl.signal, cache: "no-cache" });
+        clearTimeout(tm);
+        if (!r.ok) continue;
+        const j = await r.json();
+        let map = null, date = "", source = "";
+        if (j && j.usd && typeof j.usd === "object") {
+          map = {}; for (const c of currencies) map[c] = c === BASE ? 1 : Number(j.usd[c.toLowerCase()]);
+          date = j.date || ""; source = "currency-api";
+        } else if (j && j.result === "success" && j.rates) {
+          map = {}; for (const c of currencies) map[c] = c === BASE ? 1 : Number(j.rates[c]);
+          const d = j.time_last_update_unix ? new Date(j.time_last_update_unix * 1000) : null;
+          date = d ? d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") : "";
+          source = "er-api";
+        }
+        if (!map || !currencies.every((c) => sane(c, map[c]))) continue;
+        Object.assign(rates, { map, date, source, live: true, at: Date.now() });
+        store.set("rates", { map, date, source, at: rates.at });
+        renderPlans(); renderRateNote(); if (state.order) refreshOrder();
+        return;
+      } catch (_) { /* المصدر التالي */ }
+    }
+  }
+  function renderRateNote() {
+    const el = $("rateNote");
+    if (state.cur === BASE) { el.textContent = t("rate_base"); return; }
+    const r = "$1 = " + money(1, state.cur, true);
+    el.textContent = rates.live ? t("rate_live", { d: fmtDay(rates.date) || "—", r }) : t("rate_approx", { r });
+    if (rates.source === "er-api") {
+      const a = document.createElement("a");
+      a.href = "https://www.exchangerate-api.com"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Rates By Exchange Rate API";
+      el.append(" ", a);
+    }
+  }
+
+  /* ---------- روابط التواصل ---------- */
+  const tgChat = (text) => "https://t.me/" + encodeURIComponent(C.telegramUser) + (text ? "?text=" + encodeURIComponent(text) : "");
+  const waChat = (text) => "https://wa.me/" + String(C.whatsapp).replace(/\D/g, "") + (text ? "?text=" + encodeURIComponent(text) : "");
+  const mailTo = (subject, body) => "mailto:" + encodeURIComponent(C.email) + "?subject=" + encodeURIComponent(subject || "") + "&body=" + encodeURIComponent(body || "");
+  const channelOk = /^https:\/\/t\.me\/[A-Za-z0-9_+]{3,}/.test(C.telegramChannel || "");
+
+  /* ---------- المدد والباقات ---------- */
+  const arDays = (n) => n === 1 ? "يوم واحد" : n === 2 ? "يومان" : (n % 100 >= 3 && n % 100 <= 10) ? n + " أيام" : n + " يوماً";
+  const daysPhrase = (n) => state.lang === "ar" ? arDays(n) : (n === 1 ? "1 day" : n + " days");
+  function dur(days) {
+    const ar = state.lang === "ar";
+    if (days === 7) return ar ? "أسبوع واحد" : "1 week";
+    if (days === 365) return ar ? "سنة واحدة" : "1 year";
+    if (days > 0 && days % 30 === 0) {
+      const m = days / 30;
+      if (ar) return m === 1 ? "شهر واحد" : m === 2 ? "شهران" : m <= 10 ? m + " أشهر" : m + " شهراً";
+      return m === 1 ? "1 month" : m + " months";
+    }
+    return daysPhrase(days);
+  }
+  const bonusPhrase = (b) => b === 7 ? (state.lang === "ar" ? "أسبوع" : "1 week") : daysPhrase(b);
+  const plans = C.plans.filter((p) => p.id === "custom" ? p.perUnitUSD > 0 : (p.USD > 0 && p.days > 0));
+  const unitDays = (p) => (p.unit === "day" ? 1 : 30);
+  const bonusOf = (p) => Math.max(0, Math.floor(Number(p.bonus) || 0));
+  const planDays = (p, units) => p.id === "custom" ? units * unitDays(p) : p.days;   // المدة المدفوعة
+  const planTotal = (p, units) => planDays(p, units) + bonusOf(p);                      // مدة المفتاح = المدفوعة + المجانية
+  const planUSD = (p, units) => p.id === "custom" ? Math.round(p.perUnitUSD * units * 100) / 100 : p.USD;
+  const planName = (p) => I18N[state.lang]["p_" + p.id] || dur(p.days);
+  const monthsOf = (days) => Math.round(days / 30.4);
+  const customPlan = plans.find((p) => p.id === "custom");
+  const clampUnits = (u) => customPlan ? Math.min(customPlan.max, Math.max(customPlan.min, Math.round(Number(u)) || customPlan.def)) : 1;
+  let customUnits = clampUnits(customPlan ? customPlan.def : 1);
+  const fixed = plans.filter((p) => p.id !== "custom");
+  const perDay = (p) => p.USD / planTotal(p, 1);
+  let bestId = "";
+  if (fixed.length > 1) {
+    const min = Math.min(...fixed.map(perDay));
+    const lows = fixed.filter((p) => Math.abs(perDay(p) - min) < 1e-9);
+    if (lows.length === 1) bestId = lows[0].id;
+  }
+  const featured = bestId || C.featured || "";
+  const monthRef = fixed.find((p) => p.id === "month");
+  // التوفير مقارنةً بشراء الباقة الشهرية شهراً بشهر
+  function saving(p, units) {
+    if (!monthRef || p === monthRef) return 0;
+    const m = monthsOf(planDays(p, units));
+    if (m < 2) return 0;
+    const s = Math.round((monthRef.USD * m - planUSD(p, units)) * 100) / 100;
+    return s > 0 ? s : 0;
+  }
+  function unitLine(p, units) {
+    const usd = planUSD(p, units), m = monthsOf(planDays(p, units));
+    if (m >= 2) return t("per_month", { p: money(usd / m, state.cur, true) });
+    return t("per_day", { p: money(usd / planTotal(p, units), state.cur, true) });
+  }
+  // باقة ثابتة أوفر من المخصّصة: سعرها أقل أو مساوٍ ومدتها أطول أو مساوية، وأفضل في أحدهما
+  function betterFixed(units) {
+    if (!customPlan) return null;
+    const cu = planUSD(customPlan, units), cd = planTotal(customPlan, units);
+    let best = null;
+    for (const p of fixed) {
+      const pu = p.USD, pd = planTotal(p, 1);
+      if (pu <= cu + 1e-9 && pd >= cd && (pu < cu - 1e-9 || pd > cd)) {
+        if (!best || pu < best.USD || (pu === best.USD && pd > planTotal(best, 1))) best = p;
+      }
+    }
+    return best;
+  }
+  const suggHtml = (b, attr) => b ? "<span>" + esc(t("sugg", { plan: planName(b), d: daysPhrase(planTotal(b, 1)), p: money(b.USD) })) + '</span><button type="button" ' + attr + '="' + esc(b.id) + '">' + esc(t("sugg_btn")) + "</button>" : "";
+  const unitHtml = (p, units) => {
+    const sv = saving(p, units);
+    return "<span>" + esc(unitLine(p, units)) + "</span>" + (sv ? '<span class="save">' + esc(t("save", { p: money(sv) })) + "</span>" : "");
+  };
+  const check = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg>';
+  const giftIco = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>';
+
+  function renderPlans() {
+    $("planGrid").innerHTML = plans.map((p) => {
+      const custom = p.id === "custom";
+      const u = custom ? customUnits : 1;
+      const bonus = bonusOf(p);
+      const feats = [t("f_pro"), t("f_fast"), t("f_support")].concat(custom ? [t("f_custom")] : []);
+      const isF = p.id === featured;
+      const sg = custom ? suggHtml(betterFixed(u), "data-buy") : "";
+      return '<article class="plan' + (isF ? " best" : "") + '">' +
+        (p.id === bestId ? '<span class="tag">' + esc(t("best")) + "</span>" : "") +
+        "<h3>" + esc(planName(p)) + "</h3>" +
+        '<div class="days" data-days="' + esc(p.id) + '">' + esc(t("total_days", { d: daysPhrase(planTotal(p, u)) })) + "</div>" +
+        (custom ? '<div class="cust"><input type="range" id="custRange" aria-label="' + esc(t("o_days")) + '" min="' + p.min + '" max="' + p.max + '" value="' + u + '"><output id="custOut">' + esc(dur(planDays(p, u))) + "</output></div>" : "") +
+        (bonus ? '<span class="gift">' + giftIco + "<span>" + esc(t("gift", { b: bonusPhrase(bonus) })) + "</span></span>" : "") +
+        '<div class="price"><b data-price="' + esc(p.id) + '">' + esc(money(planUSD(p, u))) + "</b></div>" +
+        '<div class="perday" data-perday="' + esc(p.id) + '">' + unitHtml(p, u) + "</div>" +
+        (custom ? '<div class="sugg' + (sg ? "" : " hidden") + '" data-sugg="custom">' + sg + "</div>" : "") +
+        '<ul class="feat">' + feats.map((f) => "<li>" + check + "<span>" + esc(f) + "</span></li>").join("") + "</ul>" +
+        '<button type="button" class="btn ' + (isF ? "btn-gold" : "btn-line") + '" data-buy="' + esc(p.id) + '">' + esc(t("buy")) + "</button>" +
+        "</article>";
+    }).join("");
+    const r = $("custRange");
+    if (r) r.addEventListener("input", () => {
+      customUnits = clampUnits(r.value);
+      const u = customUnits, sg = suggHtml(betterFixed(u), "data-buy");
+      $("custOut").textContent = dur(planDays(customPlan, u));
+      document.querySelector('[data-days="custom"]').textContent = t("total_days", { d: daysPhrase(planTotal(customPlan, u)) });
+      document.querySelector('[data-price="custom"]').textContent = money(planUSD(customPlan, u));
+      document.querySelector('[data-perday="custom"]').innerHTML = unitHtml(customPlan, u);
+      const s = document.querySelector('[data-sugg="custom"]'); s.innerHTML = sg; s.classList.toggle("hidden", !sg);
+    });
+  }
+  $("planGrid").addEventListener("click", (e) => { const b = e.target.closest("[data-buy]"); if (b) openOrder(b.dataset.buy); });
+
+  /* ---------- وسائل الدفع ---------- */
+  const methods = (() => {
+    const list = (C.paymentMethods || []).filter((m) => m && typeof m === "object" && (m.ar || m.en));
+    return list.length ? list : [{ id: "chat", ar: "حسب الاتفاق", en: "As agreed", cur: "USD", payTo: "" }];
+  })();
+  const payLabel = (m) => m[state.lang] || m.en || m.ar || "";
+  const payToLabel = (m) => (state.lang === "ar" ? m.toAr : m.toEn) || m.toEn || m.toAr || "";
+  const payCur = (m) => ["USD", "USDT", "EGP", "SAR"].includes(m.cur) ? m.cur : "USD";
+  const accOf = (m) => String(m.payTo || "").trim();
+  const hasAcc = (m) => accOf(m) !== "";
+  function payAmount(m, usd) {
+    const cur = payCur(m);
+    if (cur === "USD" || cur === "USDT") {
+      const v = Math.round(usd * 100) / 100;
+      const n = Number.isInteger(v) ? String(v) : v.toFixed(2);
+      return { cur, num: n, text: cur === "USDT" ? n + " USDT" : "$" + n };
+    }
+    const v = conv(usd, cur);
+    return { cur, num: String(v), text: fmt(v, cur) };
+  }
+  function payLinkOf(m, amt) {
+    const raw = String(m.payLink || "").trim();
+    if (!/^https:\/\/[^\s"'<>]+$/.test(raw)) return "";
+    if (/^https:\/\/(www\.)?paypal\.me\/[A-Za-z0-9_.-]+\/?$/i.test(raw) && payCur(m) === "USD") return raw.replace(/\/$/, "") + "/" + amt.num + "USD";
+    return raw;
+  }
+  function defaultPay() {
+    const i = methods.findIndex((m) => m.id && m.id === store.get("lastPay", ""));
+    if (i >= 0) return i;
+    if (state.cur === "EGP") { const e = methods.findIndex((m) => payCur(m) === "EGP"); if (e >= 0) return e; }
+    return 0;
+  }
+  const curPay = () => methods[state.order ? state.order.pay : 0] || methods[0];
+  function renderPayChips() {
+    const sel = state.order ? state.order.pay : -1;
+    $("oPayGrp").innerHTML = methods.map((m, i) => '<button type="button" class="chip" data-pay="' + i + '" aria-pressed="' + (i === sel) + '">' + esc(payLabel(m)) + "</button>").join("");
+  }
+  function renderPays() {
+    $("payList").innerHTML = methods.map((m) => "<span>" + esc(payLabel(m)) + "</span>").join("");
+    renderPayChips();
+  }
+  $("oPayGrp").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pay]"); if (!b || !state.order) return;
+    const i = Number(b.dataset.pay); if (!(i >= 0 && i < methods.length)) return;
+    state.order.pay = i; store.set("lastPay", methods[i].id || "");
+    renderPayChips(); refreshOrder();
+  });
+
+  /* ---------- اللغة والعملة ---------- */
+  function renderCurSel() {
+    $("curSel").innerHTML = currencies.map((c) => '<option value="' + c + '"' + (c === state.cur ? " selected" : "") + ">" + esc(t("c_" + c)) + "</option>").join("");
+  }
+  function applyLang() {
+    const L = state.lang;
+    document.documentElement.lang = L;
+    document.documentElement.dir = L === "ar" ? "rtl" : "ltr";
+    for (const el of document.querySelectorAll("[data-i]")) el.textContent = t(el.dataset.i);
+    for (const el of document.querySelectorAll("[data-i-aria]")) { el.setAttribute("aria-label", t(el.dataset.iAria)); el.title = t(el.dataset.iAria); }
+    for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === L));
+    $("annText").textContent = t("ann");
+    document.querySelector('[data-i="dl_req"]').textContent = t("dl_req", { v: "⁨" + C.minAndroid + "⁩" });
+    $("sInput").placeholder = t("s_ph");
+    setQuick(store.get("quickOpen", true));
+    renderCurSel(); renderPlans(); renderPays(); renderRateNote(); renderApkMeta();
+    if (state.order) refreshOrder();
+  }
+  for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("click", () => { state.lang = b.dataset.lang; store.set("lang", state.lang); applyLang(); });
+  $("curSel").addEventListener("change", () => {
+    if (!currencies.includes($("curSel").value)) return;
+    state.cur = $("curSel").value; store.set("cur", state.cur);
+    renderPlans(); renderRateNote(); if (state.order) refreshOrder();
+  });
+
+  /* ---------- ثوابت الصفحة ---------- */
+  $("brandName").textContent = C.appName;
+  $("heroName").textContent = C.appName;
+  $("heroV").textContent = C.version;
+  document.querySelector(".brand img").src = C.logo;
+  $("heroImg").src = C.heroImage;
+  $("annCode").textContent = C.announceCode;
+  $("copyr").textContent = C.copyright;
+  $("heroTg").href = tgChat("");
+  $("qTg").href = channelOk ? C.telegramChannel : tgChat("");
+  $("commBtn").href = channelOk ? C.telegramChannel : tgChat("");
+  $("ctTg").href = tgChat(""); $("ctTgT").textContent = "@" + C.telegramUser;
+  $("ctWa").href = waChat(""); $("ctWaT").textContent = "+" + String(C.whatsapp).replace(/\D/g, "");
+  if (C.email) { $("ctMail").href = mailTo("", ""); $("ctMailT").textContent = C.email; } else { $("ctMail").classList.add("hidden"); $("sendMail").classList.add("hidden"); }
+  const onResolverHost = (() => {
+    const h = location.hostname;
+    return !!C.apkResolver && /^\/[a-z0-9/_-]+$/i.test(C.apkResolver) && (C.apkResolverHosts || []).some((x) => x && (x.charAt(0) === "." ? h.endsWith(x) : h === x));
+  })();
+  if (onResolverHost) $("apkBtn").href = C.apkResolver;
+  else if (/^https:\/\/[^\s"'<>]+$/.test(C.apkUrl || "")) $("apkBtn").href = C.apkUrl;
+  else $("apkBtn").setAttribute("aria-disabled", "true");
+
+  /* ---------- Toast + نسخ ---------- */
+  let toastT = 0;
+  function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.remove("hidden"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add("hidden"), 2600); }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch (_) {
+      try { const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok; }
+      catch (__) { return false; }
+    }
+  }
+
+  /* ---------- شريط الإعلان ---------- */
+  $("annCopy").addEventListener("click", async () => { store.set("annCodeUse", C.announceCode); if (await copyText(C.announceCode)) toast(t("copied") + ": " + C.announceCode); });
+  if (store.get("annClosed", "") === C.announceCode) $("annBar").classList.add("hidden");
+  $("annClose").addEventListener("click", () => { $("annBar").classList.add("hidden"); store.set("annClosed", C.announceCode); });
+
+  /* ---------- القائمة السريعة + الجوال ---------- */
+  function setQuick(open) {
+    $("qGrid").classList.toggle("hidden", !open);
+    $("qToggle").setAttribute("aria-expanded", String(open));
+    $("qLabel").textContent = open ? t("q_hide") : t("q_show");
+  }
+  $("qToggle").addEventListener("click", () => { const open = $("qToggle").getAttribute("aria-expanded") !== "true"; store.set("quickOpen", open); setQuick(open); });
+  $("burger").addEventListener("click", () => { const o = !$("nav").classList.contains("open"); $("nav").classList.toggle("open", o); $("burger").setAttribute("aria-expanded", String(o)); });
+  $("nav").addEventListener("click", (e) => { if (e.target.closest("a,button")) { $("nav").classList.remove("open"); $("burger").setAttribute("aria-expanded", "false"); } });
+
+  /* ---------- النوافذ ---------- */
+  const openDlg = (d) => { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); };
+  const closeDlg = (d) => { if (typeof d.close === "function") d.close(); else d.removeAttribute("open"); };
+  for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) closeDlg(d); });
+
+  /* ---------- السياسات ---------- */
+  function contactHtml() {
+    const L = state.lang;
+    const rows = [["Telegram", "@" + C.telegramUser, tgChat("")], ["WhatsApp", "+" + String(C.whatsapp).replace(/\D/g, ""), waChat("")]];
+    if (C.email) rows.push(["Email", C.email, mailTo("", "")]);
+    return "<p>" + esc(L === "ar" ? "للطلبات والدعم والاسترجاع وحذف البيانات:" : "For orders, support, refunds and data deletion:") + "</p><ul>" +
+      rows.map((r) => "<li><b>" + esc(r[0]) + ":</b> <a href=\"" + esc(r[2]) + "\" target=\"_blank\" rel=\"noopener\" dir=\"ltr\">" + esc(r[1]) + "</a></li>").join("") + "</ul>" +
+      "<p>" + esc(L === "ar" ? "أرفق معرّف جهازك ورقم الطلب إن وُجد." : "Include your device ID and order ref if you have one.") + "</p>";
+  }
+  function openPolicy(key) {
+    const [title, html] = POLICIES[state.lang][key];
+    $("pTitle").textContent = title;
+    $("pBody").innerHTML = key === "contact" ? contactHtml() : html;
+    openDlg($("policyDlg"));
+  }
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-policy]"); if (b) openPolicy(b.dataset.policy); });
+
+  /* ---------- نافذة الطلب ---------- */
+  const DEV_RE = /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
+  const PUB_RE = /^[1-9][0-9]{5}$/;
+  const TXN_RE = /^[A-Za-z0-9][A-Za-z0-9._:#\/-]{3,63}$/;
+  // يحوّل الأرقام العربية والفارسية إلى أرقام لاتينية (لوحات مفاتيح الجوال العربية)
+  const toLatin = (v) => String(v || "").replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0));
+  function normDev(v) {
+    const raw = toLatin(v).trim().toUpperCase();
+    if (/^[0-9]{6}$/.test(raw)) return raw;
+    const hex = raw.replace(/[^0-9A-F]/g, "");
+    return hex.length === 16 ? hex.match(/.{4}/g).join("-") : raw;
+  }
+  const normTxn = (v) => toLatin(v).replace(/\s+/g, "");
+  const newRef = () => "PA-" + Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
+
+  function setPlanUI() {
+    const p = state.order.plan;
+    $("oCustom").classList.toggle("hidden", p.id !== "custom");
+    if (p.id === "custom") { $("oDays").min = p.min; $("oDays").max = p.max; $("oDays").value = state.order.units; }
+  }
+  function openOrder(planId) {
+    const p = plans.find((x) => x.id === planId); if (!p) return;
+    state.order = { plan: p, units: p.id === "custom" ? customUnits : 1, method: "device", code: "", pct: 0, ref: newRef(), pay: defaultPay(), show: { dev: false, txn: false, proof: false } };
+    setPlanUI();
+    $("oDev").value = store.get("lastDev", ""); $("oName").value = store.get("lastName", "");
+    $("oCode").value = ""; $("oCodeMsg").textContent = "";
+    $("oTxn").value = ""; $("oProof").checked = false;
+    renderPayChips();
+    setMethod("device");
+    const pre = store.get("annCodeUse", "");
+    if (pre) { $("oCode").value = pre; applyCode(true); }
+    refreshOrder();
+    if (!$("orderDlg").open) openDlg($("orderDlg"));
+    $("orderForm").scrollTop = 0;
+  }
+  function switchPlan(id) {
+    const p = plans.find((x) => x.id === id); if (!p || !state.order) return;
+    state.order.plan = p; state.order.units = p.id === "custom" ? customUnits : 1;
+    setPlanUI(); refreshOrder(); $("orderForm").scrollTop = 0;
+  }
+  $("oSugg").addEventListener("click", (e) => { const b = e.target.closest("[data-switch]"); if (b) switchPlan(b.dataset.switch); });
+  function setMethod(m) {
+    state.order.method = m;
+    for (const b of document.querySelectorAll("[data-m]")) b.setAttribute("aria-pressed", String(b.dataset.m === m));
+    $("oDevWrap").classList.toggle("hidden", m !== "device");
+    refreshOrder();
+  }
+  for (const b of document.querySelectorAll("[data-m]")) b.addEventListener("click", () => setMethod(b.dataset.m));
+
+  function applyCode(silent) {
+    const code = $("oCode").value.trim().toUpperCase();
+    const pct = Object.prototype.hasOwnProperty.call(C.discounts, code) ? Number(C.discounts[code]) : 0;
+    state.order.code = pct > 0 ? code : ""; state.order.pct = pct > 0 ? Math.min(pct, 100) : 0;
+    $("oCodeMsg").style.color = pct > 0 ? "var(--gold2)" : "var(--red)";
+    $("oCodeMsg").textContent = !code ? "" : pct > 0 ? t("code_ok", { d: state.order.pct }) : (silent ? "" : t("code_bad"));
+    refreshOrder();
+  }
+  $("oApply").addEventListener("click", () => applyCode(false));
+  $("oCode").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyCode(false); } });
+
+  $("oDays").addEventListener("input", () => { state.order.units = clampUnits($("oDays").value); refreshOrder(); });
+  for (const id of ["oDev", "oName", "oTxn"]) $(id).addEventListener("input", () => refreshOrder());
+  $("oDev").addEventListener("blur", () => { if (!state.order) return; const v = normDev($("oDev").value); if (v) { $("oDev").value = v; state.order.show.dev = true; } refreshOrder(); });
+  $("oTxn").addEventListener("blur", () => { if (!state.order) return; const v = normTxn($("oTxn").value); $("oTxn").value = v; if (v) state.order.show.txn = true; refreshOrder(); });
+  $("oProof").addEventListener("change", () => refreshOrder());
+
+  function devState() {
+    if (state.order.method !== "device") return { ok: true, value: "" };
+    const v = normDev($("oDev").value);
+    if (!v) return { ok: false, value: "", err: t("o_dev_req") };
+    if (DEV_RE.test(v) || PUB_RE.test(v)) return { ok: true, value: v };
+    return { ok: false, value: v, err: t("o_dev_bad") };
+  }
+  // رقم العملية إلزامي متى ظهر للعميل حساب يحوّل إليه
+  function txnState() {
+    const v = normTxn($("oTxn").value);
+    if (!v) return hasAcc(curPay()) ? { ok: false, value: "", err: t("txn_req") } : { ok: true, value: "" };
+    return TXN_RE.test(v) ? { ok: true, value: v } : { ok: false, value: v, err: t("txn_bad") };
+  }
+  const proofState = () => (!hasAcc(curPay()) || $("oProof").checked) ? { ok: true } : { ok: false, err: t("proof_req") };
+
+  function orderAmounts() {
+    const o = state.order;
+    const days = planDays(o.plan, o.units), bonus = bonusOf(o.plan), totalDays = planTotal(o.plan, o.units);
+    const base = planUSD(o.plan, o.units);
+    const total = Math.round(base * (1 - o.pct / 100) * 100) / 100;
+    return { days, bonus, totalDays, base, total };
+  }
+  function planLine(a) {
+    const name = planName(state.order.plan), d = dur(a.days);
+    if (!a.bonus) return (name === d ? "" : name + " — ") + daysPhrase(a.totalDays);
+    return t("plan_line", { n: name === d ? "" : name + " — ", d, b: bonusPhrase(a.bonus), t: daysPhrase(a.totalDays) });
+  }
+  function buildMessage() {
+    const o = state.order, a = orderAmounts(), d = devState(), x = txnState(), pm = curPay(), amt = payAmount(pm, a.total);
+    const paid = hasAcc(pm) || x.value !== "";
+    const show = (usd) => money(usd, BASE) + (state.cur !== BASE ? " (≈ " + money(usd) + ")" : "");
+    const lines = [
+      t("msg_head", { app: C.appName }),
+      t("msg_ref") + ": " + o.ref,
+      t("msg_plan") + ": " + planLine(a),
+      t("msg_price") + ": " + (o.pct ? show(a.base) + " → " + show(a.total) + " (" + t("msg_after", { c: o.code + " " + o.pct + "%" }) + ")" : show(a.base)),
+      t("msg_act") + ": " + (o.method === "key" ? t("msg_key") : t("msg_dev") + " " + (d.value || "—")),
+      t("msg_pay") + ": " + payLabel(pm),
+      (paid ? t("msg_paid") : t("msg_due")) + ": " + amt.text
+    ];
+    if (paid) lines.push(t("msg_txn") + ": " + (x.value || "—"));
+    lines.push(t("msg_proof") + ": " + (paid ? t("msg_proof_v") : t("msg_proof_later")));
+    const name = $("oName").value.trim();
+    if (name) lines.push(t("msg_name") + ": " + name);
+    return { text: lines.join("\n"), amt, ...a };
+  }
+  function setErr(inputId, errId, st, show) {
+    const bad = show && !st.ok;
+    $(errId).textContent = bad ? st.err : "";
+    $(inputId).classList.toggle("bad", bad);
+  }
+  function renderPayBox(pm, m) {
+    const amt = m.amt, fx = amt.cur !== "USD" && amt.cur !== "USDT";
+    let h = '<div class="pb-row"><small>' + esc(t("pb_amount")) + '</small><b class="amt"><bdi>' + esc(amt.text) + '</bdi></b><button type="button" class="pb-copy" data-copyv="' + esc(amt.num) + '">' + esc(t("copy")) + "</button></div>";
+    if (amt.cur === "USDT") h += '<p class="hint">' + esc(t("pb_usdt")) + "</p>";
+    if (fx && !rates.live) h += '<p class="err">' + esc(t("pb_rate")) + "</p>";
+    if (hasAcc(pm)) {
+      const acc = accOf(pm);
+      h += '<div class="pb-row"><small>' + esc(t("pb_to", { l: payToLabel(pm) })) + '</small><b><bdi dir="ltr">' + esc(acc) + '</bdi></b><button type="button" class="pb-copy" data-copyv="' + esc(acc) + '">' + esc(t("copy")) + "</button></div>";
+      if (pm.payName) h += '<p class="hint">' + esc(t("pb_name", { n: String(pm.payName) })) + "</p>";
+      const link = payLinkOf(pm, amt);
+      if (link) h += '<a class="btn btn-line" href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(t("pb_open", { m: payLabel(pm) })) + "</a>";
+      h += '<p class="hint">' + esc(t("pb_note", { r: state.order.ref })) + "</p>";
+      h += '<p class="hint" style="color:var(--gold2)">' + esc(t("pb_only")) + "</p>";
+    } else {
+      h += "<p>" + esc(t("pb_missing", { m: payLabel(pm) })) + "</p>";
+    }
+    $("oPayBox").innerHTML = h;
+  }
+  $("oPayBox").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copyv]");
+    if (b && await copyText(b.dataset.copyv)) toast(t("copied") + ": " + b.dataset.copyv);
+  });
+
+  function refreshOrder() {
+    const o = state.order; if (!o) return;
+    $("oTitle").textContent = t("o_title", { plan: planName(o.plan) });
+    const a = orderAmounts();
+    $("oDaysOut").textContent = dur(a.days);
+    $("oPlanLine").textContent = planLine(a);
+    const sb = o.plan.id === "custom" ? betterFixed(o.units) : null;
+    $("oSugg").innerHTML = suggHtml(sb, "data-switch");
+    $("oSugg").classList.toggle("hidden", !sb);
+
+    const pm = curPay(), acc = hasAcc(pm);
+    const d = devState(), x = txnState(), pr = proofState();
+    setErr("oDev", "oDevErr", d, o.show.dev);
+    setErr("oTxn", "oTxnErr", x, o.show.txn);
+    const prBad = acc && o.show.proof && !pr.ok;
+    $("oProofErr").textContent = prBad ? pr.err : "";
+    $("oProofWrap").classList.toggle("bad", prBad);
+    $("oProofWrap").classList.toggle("hidden", !acc);
+    $("oTxnLbl").textContent = acc ? t("o_txn") : t("o_txn_opt");
+
+    const m = buildMessage();
+    const cb = conv(m.base), ct = conv(m.total), disc = Math.round((cb - ct) * 100) / 100;
+    $("oSum").innerHTML =
+      "<div><span>" + esc(t("s_price")) + "</span><span class=\"nowrap\">" + (o.pct ? "<s>" + esc(fmt(cb)) + "</s>" : esc(fmt(cb))) + "</span></div>" +
+      (o.pct ? "<div><span>" + esc(t("s_disc", { c: o.code })) + "</span><span class=\"nowrap\">−" + esc(fmt(disc)) + "</span></div>" : "") +
+      "<div class=\"tot\"><span>" + esc(t("s_total")) + "</span><span class=\"nowrap\">" + esc(fmt(ct)) + "</span></div>" +
+      (state.cur !== BASE ? "<div><span>" + esc(t("s_usd")) + "</span><span class=\"nowrap\">" + esc(money(m.total, BASE)) + "</span></div>" : "");
+    renderPayBox(pm, m);
+    $("oMsg").textContent = m.text;
+    $("sendTg").href = tgChat(m.text);
+    $("sendWa").href = waChat(m.text);
+    if (C.email) $("sendMail").href = mailTo(t("msg_head", { app: C.appName }) + " " + o.ref, m.text);
+    const ready = d.ok && x.ok && pr.ok;
+    for (const id of ["sendTg", "sendWa", "sendMail"]) $(id).classList.toggle("dim", !ready);
+  }
+
+  function saveOrder(channel) {
+    const o = state.order, m = buildMessage();
+    const list = store.get("orders", []);
+    const rec = { ref: o.ref, at: Date.now(), plan: o.plan.id, days: m.totalDays, totalUSD: m.total, pay: curPay().id || "", txn: txnState().value, text: m.text, channel };
+    store.set("orders", [rec].concat(list.filter((x) => x.ref !== o.ref)).slice(0, 20));
+    const d = devState(); if (d.value) store.set("lastDev", d.value);
+    store.set("lastName", $("oName").value.trim());
+    renderOrdersBadge();
+  }
+  function guardSend(e, channel) {
+    const o = state.order, d = devState(), x = txnState(), pr = proofState();
+    if (!(d.ok && x.ok && pr.ok)) {
+      e.preventDefault();
+      o.show = { dev: true, txn: true, proof: true };
+      refreshOrder();
+      const el = !d.ok ? $("oDev") : !x.ok ? $("oTxn") : $("oProof");
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "center" });
+      return false;
+    }
+    saveOrder(channel); return true;
+  }
+  $("sendTg").addEventListener("click", async (e) => { if (!guardSend(e, "telegram")) return; if (await copyText(buildMessage().text)) toast(t("sent_copied")); });
+  $("sendWa").addEventListener("click", (e) => { if (guardSend(e, "whatsapp")) toast(t("sent_proof")); });
+  $("sendMail").addEventListener("click", (e) => { if (guardSend(e, "email")) toast(t("sent_proof")); });
+  $("oCopy").addEventListener("click", async () => { if (await copyText(buildMessage().text)) toast(t("copied")); });
+  $("orderForm").addEventListener("submit", (e) => e.preventDefault());
+
+  /* ---------- طلباتك (محفوظة في المتصفح فقط) ---------- */
+  function renderOrdersBadge() {
+    const n = store.get("orders", []).length;
+    $("ordersCount").textContent = String(n);
+    $("ordersCount").classList.toggle("hidden", n === 0);
+  }
+  function renderOrders() {
+    const list = store.get("orders", []);
+    if (!list.length) { $("rList").innerHTML = '<p style="color:var(--mute)">' + esc(t("orders_empty")) + "</p>"; return; }
+    const fmt = new Intl.DateTimeFormat(state.lang === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+    $("rList").innerHTML = list.map((o, i) =>
+      '<div class="ord"><div class="ord-top"><b dir="ltr">' + esc(o.ref) + "</b><span style=\"color:var(--mute);font-size:14px\">" + esc(fmt.format(new Date(o.at))) + "</span></div>" +
+      '<div class="msg" style="margin-top:8px">' + esc(o.text) + "</div>" +
+      '<div class="send" style="margin-top:8px"><a class="btn btn-line" target="_blank" rel="noopener" href="' + esc(tgChat(o.text)) + '" data-copy="' + i + '">Telegram</a><a class="btn btn-line" target="_blank" rel="noopener" href="' + esc(waChat(o.text)) + '">WhatsApp</a>' +
+      (C.email ? '<a class="btn btn-line" href="' + esc(mailTo(o.ref, o.text)) + '">Email</a>' : "") + "</div></div>").join("") +
+      '<button type="button" class="btn btn-line" id="rClear" style="width:100%;margin-top:12px">' + esc(t("clear")) + "</button>";
+  }
+  $("rList").addEventListener("click", async (e) => {
+    if (e.target.closest("#rClear")) { store.set("orders", []); renderOrders(); renderOrdersBadge(); return; }
+    const a = e.target.closest("[data-copy]");
+    if (a) { const o = store.get("orders", [])[Number(a.dataset.copy)]; if (o && await copyText(o.text)) toast(t("sent_copied")); }
+  });
+  $("ordersBtn").addEventListener("click", () => { renderOrders(); openDlg($("ordersDlg")); });
+
+  /* ---------- البحث ---------- */
+  const SEARCH = [
+    { href: "#plans", k: "plans_h", d: "plans_p", extra: "اشتراك باقة سعر شراء شهر subscription plan price buy month" },
+    { href: "#downloads", k: "dl_h", d: "dl_p", extra: "تحميل apk اندرويد download android" },
+    { href: "#downloads", k: "dl_pc", d: "dl_pc_p", extra: "كمبيوتر ويندوز windows pc desktop" },
+    { href: "#community", k: "comm_h", d: "comm_p", extra: "تليجرام قناة telegram channel" },
+    { href: "#contact", k: "ct_h", d: "ct_p", extra: "واتساب ايميل دعم whatsapp email support" },
+    { policy: "refund", k: "p_refund", extra: "استرجاع استرداد refund money back" },
+    { policy: "privacy", k: "p_privacy", extra: "خصوصية بيانات حذف privacy data delete" },
+    { policy: "terms", k: "p_terms", extra: "شروط ترخيص terms license" },
+    { href: "#pay", k: "pay_h", extra: "دفع باينانس بايبال فودافون كاش ريدوت ايصال إيصال رقم العملية binance paypal vodafone redotpay usdt payment receipt transaction" }
+  ];
+  function runSearch() {
+    const q = $("sInput").value.trim().toLowerCase();
+    const hits = SEARCH.filter((s) => !q || (t(s.k) + " " + (s.d ? t(s.d) : "") + " " + s.extra).toLowerCase().includes(q));
+    $("sRes").innerHTML = hits.length ? hits.map((s, i) =>
+      '<a href="' + esc(s.href || "#") + '" data-hit="' + i + '"' + (s.policy ? ' data-pol="' + esc(s.policy) + '"' : "") + "><b>" + esc(t(s.k)) + "</b>" + (s.d ? "<small>" + esc(t(s.d)) + "</small>" : "") + "</a>").join("")
+      : '<p style="color:var(--mute)">' + esc(t("s_none")) + "</p>";
+  }
+  $("searchBtn").addEventListener("click", () => { $("sInput").value = ""; runSearch(); openDlg($("searchDlg")); setTimeout(() => $("sInput").focus(), 30); });
+  $("sInput").addEventListener("input", runSearch);
+  $("sRes").addEventListener("click", (e) => {
+    const a = e.target.closest("a"); if (!a) return;
+    closeDlg($("searchDlg"));
+    if (a.dataset.pol) { e.preventDefault(); openPolicy(a.dataset.pol); }
+  });
+
+  /* ---------- معلومات ملف APK ---------- */
+  const apkMeta = Object.assign({ build: "", sizeMB: "", date: "" }, C.apkMeta || {});
+  function renderApkMeta() {
+    $("apkVer").textContent = C.version + (apkMeta.build ? " (" + apkMeta.build + ")" : "");
+    $("apkSize").textContent = apkMeta.sizeMB ? apkMeta.sizeMB + " MB" : "—";
+    const dt = apkMeta.date ? new Date(String(apkMeta.date).slice(0, 10) + "T12:00:00") : null;
+    if (dt && !isNaN(dt)) {
+      $("apkDateLbl").textContent = t("m_date");
+      $("apkDate").textContent = new Intl.DateTimeFormat(state.lang === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-GB", { day: "numeric", month: "short", year: "numeric" }).format(dt);
+    } else {
+      $("apkDateLbl").textContent = t("m_host");
+      $("apkDate").textContent = C.apkHost || "—";
+    }
+  }
+  // حجم الملف وتاريخ رفعه من MediaFire (عبر دالة الموقع على Netlify)
+  async function loadApkInfo() {
+    if (!onResolverHost) return;
+    try {
+      const r = await fetch(C.apkResolver.replace(/\/$/, "") + "/info", { signal: AbortSignal.timeout(6000) });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (!j || j.ok !== true) return;
+      if (/^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || ""))) apkMeta.sizeMB = String(j.sizeMB);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) apkMeta.date = j.date;
+      renderApkMeta();
+    } catch (_) { /* تبقى القيم الثابتة */ }
+  }
+
+  /* ---------- تشغيل ---------- */
+  renderOrdersBadge();
+  applyLang();
+  loadRates();
+  loadApkInfo();
+}
+</script>
+</body>
+</html>

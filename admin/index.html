@@ -261,15 +261,17 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     <section id="sGen" class="card p-5 sm:p-6 jump" aria-labelledby="hGen">
       <h2 id="hGen" class="text-[20px] font-bold mb-4">مولّد مفاتيح التفعيل</h2>
       <form id="genForm" class="space-y-3" novalidate>
+        <p class="text-[13px] text-[var(--mute)]">باقات الموقع شاملة الأيام المجانية:</p>
         <div class="flex flex-wrap gap-2" id="genPresets">
-          <button type="button" class="chip" data-days="1">يوم</button>
-          <button type="button" class="chip" data-days="7">أسبوع</button>
-          <button type="button" class="chip" aria-pressed="true" data-days="30">شهر</button>
-          <button type="button" class="chip" data-days="90">3 أشهر</button>
-          <button type="button" class="chip" data-days="365">سنة</button>
+          <button type="button" class="chip" data-days="1">يوم · 1</button>
+          <button type="button" class="chip" data-days="10">أسبوع · 10</button>
+          <button type="button" class="chip" aria-pressed="true" data-days="33">شهر · 33</button>
+          <button type="button" class="chip" data-days="93">3 أشهر · 93</button>
+          <button type="button" class="chip" data-days="187">6 أشهر · 187</button>
+          <button type="button" class="chip" data-days="375">سنة · 375</button>
         </div>
         <div class="grid grid-cols-2 gap-3">
-          <div><label class="lbl" for="genDays">المدة بالأيام</label><input id="genDays" class="inp mono" type="number" min="1" max="3650" value="30" inputmode="numeric"></div>
+          <div><label class="lbl" for="genDays">المدة بالأيام</label><input id="genDays" class="inp mono" type="number" min="1" max="3650" value="33" inputmode="numeric"></div>
           <div><label class="lbl" for="genCount">عدد المفاتيح</label><input id="genCount" class="inp mono" type="number" min="1" max="500" value="1" inputmode="numeric"></div>
         </div>
         <div><label class="lbl" for="genNote">ملاحظة (اختياري)</label><input id="genNote" class="inp" type="text" maxlength="100" placeholder="مثال: عميل واتساب"></div>
@@ -440,14 +442,15 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     <p id="mBody" class="text-[15px] text-[var(--mute)] mb-4"></p>
     <div id="mDaysBox" class="hidden mb-4">
       <div class="flex flex-wrap gap-2 mb-3" id="mPresets">
-        <button type="button" class="chip" data-days="1">يوم</button>
-        <button type="button" class="chip" data-days="7">أسبوع</button>
-        <button type="button" class="chip" data-days="30">شهر</button>
-        <button type="button" class="chip" data-days="90">3 أشهر</button>
-        <button type="button" class="chip" data-days="365">سنة</button>
+        <button type="button" class="chip" data-days="1">يوم · 1</button>
+        <button type="button" class="chip" data-days="10">أسبوع · 10</button>
+        <button type="button" class="chip" data-days="33">شهر · 33</button>
+        <button type="button" class="chip" data-days="93">3 أشهر · 93</button>
+        <button type="button" class="chip" data-days="187">6 أشهر · 187</button>
+        <button type="button" class="chip" data-days="375">سنة · 375</button>
       </div>
       <label class="lbl" for="mDays">عدد الأيام (1 إلى 3650)</label>
-      <input id="mDays" class="inp mono" type="number" min="1" max="3650" value="30" inputmode="numeric">
+      <input id="mDays" class="inp mono" type="number" min="1" max="3650" value="33" inputmode="numeric">
     </div>
     <p id="mErr" class="hidden mb-3 text-[14px] font-semibold" style="color:var(--red)"></p>
     <div class="flex gap-3">
@@ -888,7 +891,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const act = b.dataset.act;
     if (act === "copy") { copyText(id); return; }
     if (act === "extend") {
-      const days = await openModal({ title: "إضافة أيام تراكمية", body: who, ok: "إضافة", days: 30 });
+      const days = await openModal({ title: "إضافة أيام تراكمية", body: who, ok: "إضافة", days: 33 });
       if (!days) return;
       await busy(b, async () => {
         try {
