@@ -1,0 +1,69 @@
+name: Mirror APK to MediaFire
+# يرفع نسخة التطبيق المنشورة على GitHub إلى مجلد MediaFire الذي يفتحه زر التحميل في الموقع.
+# - يُستدعى تلقائياً من بناء التطبيق: فرع main = رفع النسخة الرسمية، فرع Test = فحص الاتصال فقط.
+# - ويمكن تشغيله يدوياً من تبويب Actions لرفع آخر نسخة رسمية أو لفحص الاتصال، بلا بناء جديد.
+# يحتاج سرّين في إعدادات المستودع: MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. بدونهما يتخطّى الرفع بهدوء.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: GitHub release tag to mirror (latest or test)
+        type: string
+        required: true
+      mode:
+        description: upload or check
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "upload = ارفع آخر نسخة رسمية الآن | check = افحص الاتصال فقط بلا تغيير"
+        type: choice
+        options: [upload, check]
+        default: check
+permissions:
+  contents: read
+jobs:
+  mirror:
+    name: MediaFire (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: mediafire-mirror
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            website/lib
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the APK from the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in latest|test) ;; *) echo "::error::unexpected tag $TAG"; exit 1;; esac
+          mkdir -p "$RUNNER_TEMP/apk"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern EmadShettos-PoolAim.apk --dir "$RUNNER_TEMP/apk" --clobber
+          BUILD=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body' | sed -n 's/.*build=\([0-9][0-9]*\).*/\1/p' | head -n1)
+          if [ -z "$BUILD" ]; then echo "::error::build number not found in release $TAG"; exit 1; fi
+          echo "release $TAG = build $BUILD"
+          echo "MF_FILE=$RUNNER_TEMP/apk/EmadShettos-PoolAim.apk" >> "$GITHUB_ENV"
+          echo "MF_NAME=PoolAimEasy-1.0.$BUILD.apk" >> "$GITHUB_ENV"
+      - name: Send to MediaFire
+        env:
+          MF_EMAIL: ${{ secrets.MEDIAFIRE_EMAIL }}
+          MF_PASSWORD: ${{ secrets.MEDIAFIRE_PASSWORD }}
+          MF_APP_ID: ${{ secrets.MEDIAFIRE_APP_ID }}
+          MF_API_KEY: ${{ secrets.MEDIAFIRE_API_KEY }}
+          MF_FOLDER_KEY: 5rysz7yk3nrnd
+          MF_MODE: ${{ inputs.mode || 'check' }}
+          # بعد كل رفع ناجح يبقى في المجلد آخر نسخة فقط، وتُنقل بقية ملفات APK إلى سلة MediaFire
+          # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). غيّر الرقم لإبقاء أكثر، أو 0 لإيقاف الحذف.
+          MF_KEEP: 1
+        run: node .github/scripts/mediafire-upload.mjs

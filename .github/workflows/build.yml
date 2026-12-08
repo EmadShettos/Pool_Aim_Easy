@@ -88,3 +88,13 @@ jobs:
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: EmadShettos-PoolAim.apk
+  # بعد النشر: main يرفع النسخة الرسمية إلى مجلد MediaFire، و Test يفحص الاتصال فقط.
+  # فشل هذه الخطوة لا يلغي النسخة المنشورة على GitHub، لكنه يظهر باللون الأحمر لتنتبه له.
+  mediafire:
+    needs: build
+    if: github.ref_name == 'main' || github.ref_name == 'Test'
+    uses: ./.github/workflows/mediafire.yml
+    with:
+      tag: ${{ github.ref_name == 'main' && 'latest' || 'test' }}
+      mode: ${{ github.ref_name == 'main' && 'upload' || 'check' }}
+    secrets: inherit
