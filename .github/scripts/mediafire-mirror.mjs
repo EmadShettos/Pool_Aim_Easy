@@ -8,7 +8,7 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 5; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 6; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
@@ -173,7 +173,10 @@ export async function main(env = process.env, deps = {}) {
     else warn("رُفع الملف، لكن زر الموقع لا يختاره حالياً. افحص المجلد في MediaFire.");
     lines.push(`- زر الموقع: ${sitePicksIt ? "يفتح هذا الملف ✅" : "لا يفتحه حالياً ⚠️"}`);
     if (keep > 0) lines.push(deleted.length ? `- نُقلت إلى سلة MediaFire (${deleted.length}): ${deleted.join("، ")}` : "- لا توجد نسخ قديمة للحذف");
-    if (failed.length) lines.push(`- تعذّر حذف: ${failed.join("، ")}`);
+    if (failed.length) {
+      warn(`تعذّر حذف ${failed.length} ملف(ات) قديمة: ${failed.join(" | ")}`);
+      lines.push(`- تعذّر حذف: ${failed.join("، ")}`);
+    }
     await summary(lines);
     return { ...u, deleted, failed, sitePicksIt };
   } catch (e) {
