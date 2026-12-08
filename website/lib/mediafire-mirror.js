@@ -283,7 +283,13 @@ export function createClient({
       } catch (e) {
         auth = { answered: false, ms: Date.now() - t1, error: e.message };
       }
-      return { systemInfo: info, loginEndpoint: auth };
+      // نفس قراءة زر التحميل: يتأكد أن المجلد ما زال يعمل (حتى بعد تغيير اسمه) وما الملف الذي يفتحه الزر
+      const picked = await sitePick();
+      return {
+        systemInfo: info,
+        loginEndpoint: auth,
+        folder: picked ? { ok: true, sitePicks: picked.name, sizeMB: picked.sizeMB, date: picked.date } : { ok: false }
+      };
     },
 
     async check({ build, keep }) {

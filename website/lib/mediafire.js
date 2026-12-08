@@ -2,7 +2,8 @@
 // يعمل داخل Cloudflare Pages Functions (functions/download/*). لا يحتاج تسجيل دخول ولا أسراراً.
 
 export const FOLDER_KEY = "5rysz7yk3nrnd";
-export const FOLDER_URL = "https://www.mediafire.com/folder/5rysz7yk3nrnd/Pool+Aim+Shettos+Beta";
+// الرابط بالمفتاح فقط: تغيير اسم المجلد في MediaFire لا يؤثر عليه
+export const FOLDER_URL = "https://www.mediafire.com/folder/5rysz7yk3nrnd";
 
 const API_URL =
   "https://www.mediafire.com/api/1.5/folder/get_content.php?response_format=json&content_type=files&folder_key=" +

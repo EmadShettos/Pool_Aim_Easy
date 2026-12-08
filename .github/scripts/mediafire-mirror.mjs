@@ -109,11 +109,14 @@ export async function main(env = process.env, deps = {}) {
       const reach = p.systemInfo.answered && p.loginEndpoint.answered;
       log(`Cloudflare → MediaFire: ${reach ? "reachable" : "NOT reachable"} (info ${p.systemInfo.ms}ms, login ${p.loginEndpoint.ms}ms)`);
       if (!reach) throw new CallError(`MediaFire does not answer Cloudflare either: ${JSON.stringify(p)}`, { fatal: true });
+      if (p.folder && p.folder.ok) log(`folder OK: the website download button opens "${p.folder.sitePicks}" (${p.folder.sizeMB} MB, ${p.folder.date})`);
+      else warn("تعذّر قراءة مجلد MediaFire العام: تأكد أن المجلد ما زال موجوداً وأنه عام (Public).");
       if (!p.configured) {
         notice("Cloudflare يصل إلى MediaFire بنجاح. بقي إضافة السرّين MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD في إعدادات مشروع Cloudflare.");
         await summary([
           "### MediaFire (فحص)",
           "- Cloudflare يصل إلى MediaFire: ✅",
+          `- المجلد العام: ${p.folder && p.folder.ok ? `يعمل ✅ وزر الموقع يفتح ${p.folder.sitePicks}` : "تعذّرت قراءته ⚠️"}`,
           "- بيانات الحساب في Cloudflare: لم تُضف بعد"
         ]);
         return { reachable: true, configured: false };
