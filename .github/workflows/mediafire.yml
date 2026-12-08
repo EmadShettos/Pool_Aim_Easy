@@ -67,3 +67,17 @@ jobs:
           # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). غيّر الرقم لإبقاء أكثر، أو 0 لإيقاف الحذف.
           MF_KEEP: 1
         run: node .github/scripts/mediafire-upload.mjs
+      - name: Network diagnostics (only when the step above failed)
+        if: failure()
+        run: |
+          set +e
+          echo "--- DNS"; getent ahosts www.mediafire.com | awk '{print $1}' | sort -u
+          probe() { curl "$@" -sS -o /tmp/body -w 'http=%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s first-byte=%{time_starttransfer}s total=%{time_total}s\n' --connect-timeout 8 --max-time 25; echo "exit=$?"; head -c 300 /tmp/body 2>/dev/null; echo; }
+          for v in 4 6; do
+            echo "--- IPv$v GET system/get_info"; probe -$v 'https://www.mediafire.com/api/1.5/system/get_info.php?response_format=json'
+          done
+          echo "--- GET public folder listing"; probe -4 'https://www.mediafire.com/api/1.5/folder/get_content.php?response_format=json&content_type=files&folder_key=5rysz7yk3nrnd'
+          echo "--- POST login with fake credentials"; probe -4 -d 'email=nobody%40example.com&password=x&application_id=42511&signature=0&token_version=2&response_format=json' 'https://www.mediafire.com/api/1.5/user/get_session_token.php'
+          echo "--- GET login with fake credentials"; probe -4 'https://www.mediafire.com/api/1.5/user/get_session_token.php?email=nobody%40example.com&password=x&application_id=42511&signature=0&token_version=2&response_format=json'
+          echo "--- node fetch GET system/get_info"
+          node -e 'const t=Date.now();fetch("https://www.mediafire.com/api/1.5/system/get_info.php?response_format=json",{signal:AbortSignal.timeout(20000)}).then(async r=>console.log("node http",r.status,(Date.now()-t)+"ms",(await r.text()).slice(0,120))).catch(e=>console.log("node error",e.name,e.cause&&e.cause.code,(Date.now()-t)+"ms"))'
