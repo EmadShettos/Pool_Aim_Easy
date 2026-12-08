@@ -349,7 +349,6 @@ class MainActivity : Activity() {
     private val APK_MIME = "application/vnd.android.package-archive"
     private val MANUAL_APK_NAME = "PoolAimEasy-update.apk"
     private val KEY_DM_ID = "update_dm_id"
-    private val PRIVACY_URL = "https://www.termsfeed.com/live/62a09e53-631e-42b3-b6dc-76bc545e19ba"
 
     private fun ar() = Lang.isAr(this)
 
@@ -558,17 +557,8 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, OverlayService::class.java))
     }
 
-    private fun openPrivacyPolicy() {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)))
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                if (ar()) "تعذر فتح سياسة الخصوصية" else "Could not open the privacy policy",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
+    private fun openPrivacyPolicy() =
+        openLink(AppConfig.privacyUrl(ar()), "تعذر فتح سياسة الخصوصية", "Could not open the privacy policy")
 
     /** يفتح رابطاً خارجياً (الموقع الرسمي أو قناة التليجرام) في المتصفح أو التطبيق المناسب. */
     private fun openLink(url: String, failAr: String, failEn: String) {
@@ -1149,6 +1139,10 @@ class MainActivity : Activity() {
                     stopService(Intent(this, OverlayService::class.java))
                     finishAndRemoveTask()
                 }, lp())
+                content.addView(TextView(this).apply {
+                    text = AppConfig.APP_NAME + " • " + (if (isAr) "الإصدار " else "Version ") + BuildConfig.VERSION_NAME
+                    textSize = 12f; setTextColor(HomeTheme.MUTED); gravity = Gravity.CENTER
+                }, lp(16))
             }
             else -> {
                 val notices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }

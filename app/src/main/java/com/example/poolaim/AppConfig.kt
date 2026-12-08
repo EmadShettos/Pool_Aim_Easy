@@ -23,6 +23,9 @@ object AppConfig {
     const val WEBSITE_URL = "https://poolaimeasy.pages.dev"
     const val TELEGRAM_CHANNEL_URL = "https://t.me/PoolAimEasy"
 
+    // سياسة الخصوصية: نفس النص المنشور في الموقع (مصدر واحد: POLICIES في website/public/index.html)
+    fun privacyUrl(arabic: Boolean) = "$WEBSITE_URL/?lang=" + (if (arabic) "ar" else "en") + "#privacy"
+
     // ===== هوية التطبيق =====
     const val APP_NAME = "Pool Aim Easy"
     const val PLATFORM = "android"

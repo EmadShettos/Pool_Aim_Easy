@@ -757,7 +757,12 @@ const POLICIES = {
   }
   const savedCur = store.get("cur", "");
   const state = {
-    lang: store.get("lang", "ar") === "en" ? "en" : "ar",
+    // ?lang=ar أو ?lang=en في الرابط (يستخدمه التطبيق) تتقدّم على اللغة المحفوظة
+    lang: (() => {
+      const q = new URLSearchParams(location.search).get("lang");
+      if (q === "ar" || q === "en") return q;
+      return store.get("lang", "ar") === "en" ? "en" : "ar";
+    })(),
     cur: currencies.includes(savedCur) ? savedCur : (C.currencyDefault === "auto" ? autoCurrency() : (currencies.includes(C.currencyDefault) ? C.currencyDefault : BASE)),
     order: null
   };
@@ -1084,8 +1089,16 @@ const POLICIES = {
     const [title, html] = POLICIES[state.lang][key];
     $("pTitle").textContent = title;
     $("pBody").innerHTML = key === "contact" ? contactHtml() : html;
-    openDlg($("policyDlg"));
+    if (!$("policyDlg").open) openDlg($("policyDlg"));
   }
+  // روابط مباشرة للسياسات: ‎/#privacy ‎/#refund ‎/#terms ‎/#contact (يفتحها زر سياسة الخصوصية في التطبيق)
+  const POLICY_KEYS = ["refund", "privacy", "terms", "contact"];
+  function policyFromHash() {
+    let k = "";
+    try { k = decodeURIComponent(location.hash.slice(1)).toLowerCase(); } catch (_) { return; }
+    if (POLICY_KEYS.includes(k)) openPolicy(k);
+  }
+  window.addEventListener("hashchange", policyFromHash);
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-policy]"); if (b) openPolicy(b.dataset.policy); });
 
   /* ---------- نافذة الطلب ---------- */
@@ -1374,6 +1387,7 @@ const POLICIES = {
   /* ---------- تشغيل ---------- */
   renderOrdersBadge();
   applyLang();
+  policyFromHash();
   loadRates();
   loadApkInfo();
 }
