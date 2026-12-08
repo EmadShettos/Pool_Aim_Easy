@@ -2,11 +2,11 @@ name: Mirror APK to MediaFire
 # يرفع نسخة التطبيق الرسمية إلى مجلد MediaFire الذي يفتحه زر التحميل في الموقع.
 # MediaFire لا يجيب خوادم GitHub إطلاقاً، لذلك يتم الرفع من Cloudflare عبر /api/mirror،
 # ويثبت GitHub هويته بشهادة OIDC يوقّعها بنفسه (لا كلمات سر مشتركة).
-# - من بناء التطبيق: main = رفع النسخة الرسمية، Test = فحص فقط.
+# - من بناء التطبيق: main = رفع النسخة الرسمية، Test = فحص فقط (لا يغيّر شيئاً).
 # - أي تعديل على كود الرفع في Test يُفحص تلقائياً.
 # - يدوياً من تبويب Actions: check (فحص) أو upload (رفع آخر نسخة رسمية بلا بناء جديد).
-# بيانات حساب MediaFire تُحفظ في Cloudflare (Settings > Variables and secrets) لبيئتي Production و Preview:
-# MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. أي تعديل عليها يعمل من النشر التالي.
+# بيانات حساب MediaFire تُحفظ في Cloudflare (Settings > Variables and secrets، بيئة Production):
+# MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. أي تعديل عليها يعمل من النشر التالي للموقع الرسمي.
 on:
   workflow_call:
     inputs:
@@ -64,7 +64,9 @@ jobs:
           echo "release $TAG = build $BUILD"
           echo "MF_BUILD=$BUILD" >> "$GITHUB_ENV"
           echo "MF_TAG=$TAG" >> "$GITHUB_ENV"
+      # الموقع الرسمي ينشر من main فقط، لذلك ننتظر نشر نفس الإصدار عند التشغيل من main
       - name: Wait until Cloudflare has deployed this commit
+        if: github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -80,8 +82,11 @@ jobs:
           echo "::warning::Cloudflare did not report a deployment for this commit in 10 minutes; continuing"
       - name: Send to MediaFire through Cloudflare
         env:
-          # main يستخدم الموقع الرسمي، وأي فرع آخر يستخدم نسخة التجربة على Cloudflare
-          MF_ENDPOINT: ${{ github.ref_name == 'main' && 'https://poolaimeasy.pages.dev/api/mirror' || 'https://test.poolaimeasy.pages.dev/api/mirror' }}
+          # كل الطلبات تذهب إلى الموقع الرسمي، حيث بيانات MediaFire محفوظة (بيئة Production).
+          # نسخة التجربة على Cloudflare محمية بتسجيل دخول (Preview access) ولا تحمل البيانات.
+          MF_ENDPOINT: https://poolaimeasy.pages.dev/api/mirror
+          # من main يجب أن تكون الدالة منشورة؛ من غير main يكفي تنبيه إن لم تُنشر بعد (تُنشر عند الدمج)
+          MF_REQUIRE_DEPLOYED: ${{ github.ref_name == 'main' && '1' || '0' }}
           MF_MODE: ${{ inputs.mode || 'check' }}
           # يبقى في المجلد آخر نسخة فقط، وتُنقل بقية ملفات APK إلى سلة MediaFire
           # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). 0 = إيقاف الحذف.

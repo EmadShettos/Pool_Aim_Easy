@@ -16,11 +16,12 @@ const warn = (m) => console.log(IN_CI ? `::warning::${m}` : `WARNING: ${m}`);
 const notice = (m) => console.log(IN_CI ? `::notice::${m}` : `NOTICE: ${m}`);
 
 class CallError extends Error {
-  constructor(message, { fatal = false, status = 0, notConfigured = false } = {}) {
+  constructor(message, { fatal = false, status = 0, notConfigured = false, notDeployed = false } = {}) {
     super(message);
     this.fatal = fatal;
     this.status = status;
     this.notConfigured = notConfigured;
+    this.notDeployed = notDeployed;
   }
 }
 
@@ -66,7 +67,9 @@ export async function callMirror(endpoint, body, { env = process.env, fetchImpl 
     }
     const deployed = j && typeof j.api === "number";
     if (!deployed || j.api < API_VERSION) {
-      if (i + 1 >= deployTries) throw new CallError(`Cloudflare function not deployed at ${endpoint} (HTTP ${r.status})`, { status: r.status });
+      if (i + 1 >= deployTries) {
+        throw new CallError(`Cloudflare function not deployed at ${endpoint} (HTTP ${r.status})`, { status: r.status, notDeployed: true });
+      }
       log(`waiting for Cloudflare to deploy /api/mirror (HTTP ${r.status})…`);
       await sleep(waitDeployMs);
       continue;
@@ -82,7 +85,7 @@ async function withRetry(fn, label) {
     try {
       return await fn();
     } catch (e) {
-      if (e.fatal || e.notConfigured || attempt >= 3) throw e;
+      if (e.fatal || e.notConfigured || e.notDeployed || attempt >= 3) throw e;
       warn(`${label} attempt ${attempt} failed: ${e.message} — retrying`);
       await sleep(Number(process.env.MF_RETRY_MS || 15000) * attempt);
     }
@@ -101,7 +104,9 @@ export async function main(env = process.env, deps = {}) {
   if (!Number.isInteger(build) || build < 1) throw new CallError("MF_BUILD missing", { fatal: true });
   const keep = Number(env.MF_KEEP ?? 1);
   const delayMs = Number(env.MF_CLEANUP_DELAY_S ?? 360) * 1000;
-  const call = (body) => callMirror(endpoint, body, { env, ...(deps.call || {}) });
+  // من main يجب أن تكون الدالة منشورة (ننتظرها)، ومن Test يكفي تنبيه إن لم تُدمج بعد
+  const strict = String(env.MF_REQUIRE_DEPLOYED ?? "1") !== "0";
+  const call = (body) => callMirror(endpoint, body, { env, ...(strict ? {} : { deployTries: 1 }), ...(deps.call || {}) });
 
   try {
     if (mode === "check") {
@@ -164,6 +169,11 @@ export async function main(env = process.env, deps = {}) {
     await summary(lines);
     return { ...u, deleted, failed, sitePicksIt };
   } catch (e) {
+    if (e.notDeployed && !strict) {
+      notice("دالة الرفع ليست على الموقع الرسمي بعد، وتُنشر تلقائياً عند الدمج في main. لم يتغير شيء.");
+      await summary(["### MediaFire (فحص)", "- دالة الرفع لم تُنشر على الموقع الرسمي بعد (تُنشر عند الدمج في main)"]);
+      return { skipped: true, notDeployed: true };
+    }
     if (e.notConfigured) {
       notice("لم تُضف بيانات MediaFire في Cloudflare بعد (MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD)، لذلك تم تخطي الرفع.");
       await summary(["### MediaFire", "تم التخطي: أضف السرّين MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD في إعدادات مشروع Cloudflare."]);
