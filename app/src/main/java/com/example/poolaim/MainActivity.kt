@@ -94,18 +94,20 @@ class BannerView(ctx: Context) : View(ctx) {
         p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         p.textAlign = Paint.Align.LEFT
         p.textSize = 100f
-        val full = p.measureText("Pool Aim Shettos")
+        // اسم التطبيق على صورة اللوحة: «Pool Aim » بالأبيض و«Easy» بالذهبي
+        val partA = "Pool Aim "
+        val partB = "Easy"
+        val full = p.measureText(partA + partB)
         val size = min(100f * (w * 0.86f) / full, w * 0.11f)
         p.textSize = size
-        val partA = "Pool Aim "
         val wA = p.measureText(partA)
-        val wB = p.measureText("Shettos")
+        val wB = p.measureText(partB)
         val x0 = (w - (wA + wB)) / 2f
         val base = size * 1.25f + 6 * d
         p.color = Color.WHITE
         c.drawText(partA, x0, base, p)
         p.color = gold
-        c.drawText("Shettos", x0 + wA, base, p)
+        c.drawText(partB, x0 + wA, base, p)
     }
 }
 
@@ -210,7 +212,7 @@ class MainActivity : Activity() {
             val old = sp.getLong(KEY_DM_ID, -1L)
             if (old != -1L) runCatching { dm.remove(old) }
             val req = DownloadManager.Request(Uri.parse(apkUrl ?: FALLBACK_APK)).apply {
-                setTitle(if (ar()) "تحديث Pool Aim Shettos" else "Pool Aim Shettos update")
+                setTitle(if (ar()) "تحديث ${AppConfig.APP_NAME}" else "${AppConfig.APP_NAME} update")
                 setDescription(if (ar()) "اضغط بعد اكتمال التنزيل للتثبيت" else "Tap when finished to install")
                 setMimeType(APK_MIME)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -345,9 +347,8 @@ class MainActivity : Activity() {
     private val RELEASE_API = "https://api.github.com/repos/EmadShettos/Pool_Aim_Easy/releases/tags/${BuildConfig.UPDATE_TAG}"
     private val FALLBACK_APK = "https://github.com/EmadShettos/Pool_Aim_Easy/releases/download/${BuildConfig.UPDATE_TAG}/EmadShettos-PoolAim.apk"
     private val APK_MIME = "application/vnd.android.package-archive"
-    private val MANUAL_APK_NAME = "PoolAimShettos-update.apk"
+    private val MANUAL_APK_NAME = "PoolAimEasy-update.apk"
     private val KEY_DM_ID = "update_dm_id"
-    private val PRIVACY_URL = "https://www.termsfeed.com/live/62a09e53-631e-42b3-b6dc-76bc545e19ba"
 
     private fun ar() = Lang.isAr(this)
 
@@ -556,17 +557,8 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, OverlayService::class.java))
     }
 
-    private fun openPrivacyPolicy() {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)))
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                if (ar()) "تعذر فتح سياسة الخصوصية" else "Could not open the privacy policy",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
+    private fun openPrivacyPolicy() =
+        openLink(AppConfig.privacyUrl(ar()), "تعذر فتح سياسة الخصوصية", "Could not open the privacy policy")
 
     /** يفتح رابطاً خارجياً (الموقع الرسمي أو قناة التليجرام) في المتصفح أو التطبيق المناسب. */
     private fun openLink(url: String, failAr: String, failEn: String) {
@@ -1147,6 +1139,10 @@ class MainActivity : Activity() {
                     stopService(Intent(this, OverlayService::class.java))
                     finishAndRemoveTask()
                 }, lp())
+                content.addView(TextView(this).apply {
+                    text = AppConfig.APP_NAME + " • " + (if (isAr) "الإصدار " else "Version ") + BuildConfig.VERSION_NAME
+                    textSize = 12f; setTextColor(HomeTheme.MUTED); gravity = Gravity.CENTER
+                }, lp(16))
             }
             else -> {
                 val notices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }

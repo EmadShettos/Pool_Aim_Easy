@@ -396,6 +396,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .policy h4{font-size:17px;margin:18px 0 6px;color:var(--ink)}
 .policy p,.policy li{margin:0 0 8px}
 .policy ul{padding-inline-start:20px;margin:0 0 8px}
+.policy .pol-upd{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);color:var(--mute);font-size:13px}
 .res a{display:block;padding:12px;border-radius:12px;border:1px solid var(--line);margin-top:8px;text-decoration:none;background:var(--card)}
 .res a:hover{border-color:var(--gold)}
 .res small{display:block;color:var(--mute)}
@@ -568,7 +569,7 @@ const I18N = {
     how_h: "كيف يتم الطلب", how1: "اختر الباقة", how1p: "واضغط «شراء الآن».", how2: "أدخل معرّف جهازك", how2p: "من شاشة الملف الشخصي في التطبيق، أو اختر استلام مفتاح.",
     how3: "ادفع المبلغ", how3p: "إلى الحساب الظاهر في نافذة الطلب حسب وسيلة الدفع التي تختارها.", how4: "أرسل الإثبات", how4p: "رقم العملية وصورة الإيصال على تليجرام أو واتساب، ونفعّل اشتراكك على جهازك أو نرسل لك مفتاحاً بعد التحقق.",
     dl_h: "التحميلات", dl_p: "نزّل أحدث إصدار رسمي. التطبيق يحدّث نفسه تلقائياً بعد التثبيت.",
-    dl_android: "نسخة أندرويد", dl_req: "يتطلب {v}", m_ver: "الإصدار", m_size: "الحجم", m_date: "آخر تحديث", m_host: "التحميل من",
+    dl_android: "نسخة أندرويد", dl_req: "يتطلب {v}", m_ver: "الإصدار", m_size: "الحجم", m_date: "آخر تحديث", m_host: "التحميل من", pol_updated: "آخر تحديث لهذه السياسة: {d}",
     st1: "اضغط «تحميل APK»، ثم زر Download في صفحة MediaFire.", st2: "اسمح بالتثبيت من هذا المصدر إن طُلب منك.", st3: "افتح التطبيق وفعّل اشتراكك.", dl_note: "صفحة التحميل قد تعرض إعلانات أو نوافذ منبثقة: تجاهلها، ولا تثبّت إلا ملف APK الخاص بالتطبيق.",
     dl_btn: "تحميل APK", dl_pc: "نسخة الكمبيوتر", soon: "قريباً", dl_pc_p: "نسخة ويندوز قيد التطوير. انضم لقناة التليجرام ليصلك موعد الإطلاق.",
     comm_h: "انضم لقناة التليجرام الرسمية", comm_p: "أخبار التحديثات أولاً بأول، وأكواد خصم تُنشر في القناة فقط.", comm_btn: "انضم الآن",
@@ -615,7 +616,7 @@ const I18N = {
     how_h: "How ordering works", how1: "Pick a plan", how1p: "and tap Buy now.", how2: "Enter your device ID", how2p: "from the profile screen in the app, or choose to get a key.",
     how3: "Pay the amount", how3p: "to the account shown in the order window for the method you pick.", how4: "Send the proof", how4p: "the transaction ID and a receipt screenshot on Telegram or WhatsApp. Once verified, we activate your device or send you a key.",
     dl_h: "Downloads", dl_p: "Get the latest official release. The app updates itself after install.",
-    dl_android: "Android", dl_req: "Requires {v}", m_ver: "Version", m_size: "Size", m_date: "Updated", m_host: "Hosted on",
+    dl_android: "Android", dl_req: "Requires {v}", m_ver: "Version", m_size: "Size", m_date: "Updated", m_host: "Hosted on", pol_updated: "This policy was last updated on {d}.",
     st1: "Tap Download APK, then the Download button on the MediaFire page.", st2: "Allow installs from this source if asked.", st3: "Open the app and activate your plan.", dl_note: "The download page may show ads or pop-ups: ignore them and install only the app's APK file.",
     dl_btn: "Download APK", dl_pc: "Windows / Desktop", soon: "Coming soon", dl_pc_p: "The Windows version is in development. Join the Telegram channel to hear when it launches.",
     comm_h: "Join the official Telegram channel", comm_p: "Update news first, plus discount codes posted only in the channel.", comm_btn: "Join now",
@@ -645,89 +646,45 @@ const I18N = {
 };
 
 /* ===================== نصوص السياسات ===================== */
+// نسخة احتياطية من السياسات. النص الفعلي يُحرَّر من لوحة التحكم ويُقرأ من /api/policies.
+// الصيغة: سطر عادي = فقرة، «## » = عنوان، «- » = نقطة، سطر فارغ = فاصل.
 const POLICIES = {
-  ar: {
-    refund: ["سياسة الاسترجاع", `
-<p>الاشتراك منتج رقمي يُفعَّل على جهازك فور تأكيد الدفع، لذلك نتعامل مع الاسترجاع بهذه القواعد:</p>
-<h4>متى يحق لك الاسترجاع الكامل</h4>
-<ul><li>إذا وصلنا المبلغ وتعذّر تفعيل اشتراكك لسبب من جهتنا ولم نحلّ المشكلة خلال 48 ساعة من تواصلك.</li><li>إذا دفعت مرتين للطلب نفسه بالخطأ، نعيد المبلغ المكرر.</li></ul>
-<h4>فرق المبلغ</h4>
-<ul><li>إذا وصلنا أقل من المطلوب، نطلب منك إكمال الفرق قبل التفعيل، أو نعيد ما وصلنا إن لم ترغب في الإكمال.</li><li>إذا وصلنا أكثر من المطلوب، نعيد الفرق أو نحوّله إلى مدة إضافية حسب اختيارك.</li><li>رسوم التحويل التي تفرضها وسيلة الدفع على المُرسِل يتحملها المُرسِل.</li></ul>
-<h4>متى لا يحق الاسترجاع</h4>
-<ul><li>بعد تفعيل الاشتراك واستخدامه، أو بعد إرسال مفتاح تفعيل لم يُستخدم بعد طلبك له.</li><li>تغيير الرأي، أو عدم توافق جهازك مع متطلبات التطبيق المذكورة في صفحة التحميل.</li><li>التحويل إلى حساب غير الحساب الظاهر في نافذة الطلب على هذا الموقع.</li><li>الحظر بسبب مخالفة شروط الاستخدام.</li></ul>
-<p>الأيام المجانية هدية مع الباقة، ولا تُحتسب لها قيمة عند الاسترجاع.</p>
-<h4>كيف تطلب الاسترجاع</h4>
-<p>راسلنا خلال 7 أيام من الدفع مع رقم الطلب ومعرّف الجهاز ورقم العملية وصورة الإيصال. نرد خلال 48 ساعة، ويُعاد المبلغ بنفس وسيلة الدفع خلال 3 إلى 10 أيام عمل حسب الوسيلة. المبالغ بالجنيه المصري تُعاد بنفس قيمتها بالجنيه التي دفعتها.</p>`],
-    privacy: ["سياسة الخصوصية", `
-<h4>ما الذي يجمعه التطبيق</h4>
-<ul><li>معرّف جهاز مجهول يُشتق داخل التطبيق، ورقم عرض من 6 أرقام.</li><li>الاسم الذي تكتبه بنفسك (اختياري).</li><li>إصدار التطبيق، ووقت آخر استخدام، وحالة اشتراكك.</li></ul>
-<h4>ما الذي لا نجمعه</h4>
-<p>لا نصل إلى جهات اتصالك أو صورك أو موقعك أو رسائلك، ولا نطلب بريدك أو رقم هاتفك داخل التطبيق.</p>
-<h4>لماذا نستخدم البيانات</h4>
-<p>لتفعيل اشتراكك والتحقق منه، ومنع إساءة الاستخدام، وإظهار إعلانات التحديث داخل التطبيق.</p>
-<h4>التخزين والمشاركة</h4>
-<p>تُحفظ البيانات لدى مزوّد قاعدة بيانات سحابي (Supabase) خلف قواعد حماية لا تسمح بقراءتها إلا للإدارة. لا نبيع بياناتك ولا نشاركها مع معلنين.</p>
-<h4>مدة الاحتفاظ وحذف البيانات</h4>
-<p>تُحذف تلقائياً الأجهزة المجانية غير النشطة منذ 90 يوماً. ويمكنك طلب حذف بيانات جهازك في أي وقت عبر وسائل التواصل.</p>
-<h4>بيانات الدفع</h4>
-<p>رقم العملية وصورة الإيصال اللذان ترسلهما يُستخدمان فقط للتحقق من الدفع ومعالجة الاسترجاع إن طلبته. لا نطلب منك أبداً كلمات مرور أو رموز تحقق أو بيانات بطاقتك.</p>
-<p>بيانات الطلب التي ترسلها عبر تليجرام أو واتساب أو البريد تخضع أيضاً لسياسات تلك الخدمات. هذا الموقع لا يحفظ أي بيانات على خوادمنا؛ سجل «طلباتك» محفوظ في متصفحك فقط.</p>`],
-    terms: ["شروط الاستخدام", `
-<h4>الترخيص</h4>
-<p>كل اشتراك يخص جهازاً واحداً ولمدة الباقة المختارة. لا يجوز بيع المفاتيح أو مشاركتها أو إعادة توزيعها.</p>
-<h4>الاستخدام</h4>
-<ul><li>التطبيق أداة مساعدة بصرية تُعرض على شاشتك. أنت المسؤول عن طريقة استخدامه.</li><li>التطبيق غير تابع لأي مطوّر ألعاب ولا معتمد منه. قد تمنع بعض الألعاب استخدام أدوات مساعدة؛ راجع شروط اللعبة قبل الاستخدام، فالاستخدام على مسؤوليتك.</li></ul>
-<h4>الدفع والتفعيل</h4>
-<ul><li>الأسعار محددة بالدولار الأمريكي، والمبالغ بالعملات الأخرى تحويل بسعر صرف يوم الطلب.</li><li>نقبل الدفع فقط عبر الوسائل والحسابات الظاهرة في نافذة الطلب على هذا الموقع، ولا نطلب الدفع لأي حساب آخر.</li><li>يُعالَج الطلب بعد وصول رقم العملية وصورة الإيصال والتحقق من وصول المبلغ. الطلب بلا إثبات لا يُفعَّل.</li><li>الأيام المجانية عرض ترويجي قد يتغير أو يتوقف، ولا يؤثر التغيير على الطلبات المدفوعة قبله.</li><li>كود الخصم واحد لكل طلب، ويُطبَّق على سعر الباقة فقط.</li></ul>
-<h4>الإيقاف</h4>
-<p>يحق لنا إيقاف الاشتراك دون استرجاع عند مشاركة المفاتيح، أو إلغاء الدفع بعد التفعيل، أو إرسال إيصال معدَّل أو مزوَّر، أو محاولة التلاعب بالتطبيق أو بخدماتنا.</p>
-<h4>إخلاء المسؤولية</h4>
-<p>يُقدَّم التطبيق «كما هو». نعمل على دقته واستقراره، لكن لا نضمن خلوّه التام من الأخطاء، ولا نتحمل أي خسارة غير مباشرة ناتجة عن استخدامه.</p>
-<h4>التعديلات</h4>
-<p>قد نحدّث هذه الشروط، ويسري التحديث من تاريخ نشره على هذه الصفحة.</p>`],
-    contact: ["معلومات التواصل", ""]
-  },
-  en: {
-    refund: ["Refund Policy", `
-<p>A subscription is a digital product activated on your device once payment is confirmed, so refunds follow these rules:</p>
-<h4>When you get a full refund</h4>
-<ul><li>If we received your payment, cannot activate your plan for a reason on our side, and don't resolve it within 48 hours of your message.</li><li>If you were charged twice for the same order, we refund the duplicate.</li></ul>
-<h4>Amount differences</h4>
-<ul><li>If we receive less than the order total, we ask you to send the difference before activation, or refund what arrived if you'd rather not.</li><li>If we receive more, we refund the difference or turn it into extra days, as you prefer.</li><li>Transfer fees your payment method charges the sender are paid by the sender.</li></ul>
-<h4>When refunds don't apply</h4>
-<ul><li>After the plan has been activated and used, or after an activation key you asked for has been sent.</li><li>Change of mind, or a device that doesn't meet the requirements listed on the download page.</li><li>Payment sent to any account other than the one shown in this website's order window.</li><li>Suspension for breaking the Terms of Service.</li></ul>
-<p>Bonus days are a free gift with the plan and carry no value in a refund.</p>
-<h4>How to ask</h4>
-<p>Message us within 7 days of payment with your order ref, device ID, transaction ID and receipt screenshot. We reply within 48 hours; refunds go back to the same payment method within 3–10 business days. Payments made in Egyptian pounds are refunded as the same amount in pounds.</p>`],
-    privacy: ["Privacy Policy", `
-<h4>What the app collects</h4>
-<ul><li>An anonymous device ID derived inside the app, and a 6-digit display number.</li><li>A name you type yourself (optional).</li><li>App version, last-active time and your subscription status.</li></ul>
-<h4>What we don't collect</h4>
-<p>No access to your contacts, photos, location or messages. The app does not ask for your email or phone number.</p>
-<h4>Why we use it</h4>
-<p>To activate and verify your subscription, prevent abuse, and show update announcements in the app.</p>
-<h4>Storage and sharing</h4>
-<p>Data is stored with a cloud database provider (Supabase) behind access rules that only admins can read. We don't sell your data or share it with advertisers.</p>
-<h4>Retention and deletion</h4>
-<p>Free devices inactive for 90 days are deleted automatically. You can ask us to delete your device's data at any time.</p>
-<h4>Payment details</h4>
-<p>The transaction ID and receipt screenshot you send are used only to verify your payment and to handle a refund if you ask for one. We never ask for passwords, verification codes or card details.</p>
-<p>Order details you send by Telegram, WhatsApp or email are also subject to those services' policies. This website stores nothing on our servers; your "orders" history lives only in your browser.</p>`],
-    terms: ["Terms of Service", `
-<h4>License</h4>
-<p>Each subscription covers one device for the chosen period. Keys may not be sold, shared or redistributed.</p>
-<h4>Use</h4>
-<ul><li>The app is a visual helper drawn on your screen. You are responsible for how you use it.</li><li>The app is not affiliated with or endorsed by any game developer. Some games forbid helper tools; check a game's terms before using it, at your own risk.</li></ul>
-<h4>Payment and activation</h4>
-<ul><li>Prices are set in US dollars; amounts in other currencies are converted at the day's rate when you order.</li><li>We accept payment only through the methods and accounts shown in this website's order window, and never ask for payment to any other account.</li><li>An order is processed once we have the transaction ID and receipt screenshot and have confirmed the payment arrived. Orders without proof are not activated.</li><li>Bonus days are a promotion that may change or end; changes don't affect orders paid before them.</li><li>One discount code per order, applied to the plan price only.</li></ul>
-<h4>Suspension</h4>
-<p>We may suspend a plan without refund for key sharing, payment reversal after activation, a modified or forged receipt, or attempts to tamper with the app or our services.</p>
-<h4>Disclaimer</h4>
-<p>The app is provided "as is". We work for accuracy and stability but don't guarantee it is error-free, and aren't liable for indirect losses from its use.</p>
-<h4>Changes</h4>
-<p>We may update these terms; changes apply from the date they're posted on this page.</p>`],
-    contact: ["Contact Information", ""]
-  }
+ "ar": {
+  "refund": [
+   "سياسة الاسترجاع",
+   "الاشتراك منتج رقمي يُفعَّل على جهازك فور تأكيد الدفع، لذلك نتعامل مع الاسترجاع بهذه القواعد:\n\n## متى يحق لك الاسترجاع الكامل\n\n- إذا وصلنا المبلغ وتعذّر تفعيل اشتراكك لسبب من جهتنا ولم نحلّ المشكلة خلال 48 ساعة من تواصلك.\n- إذا دفعت مرتين للطلب نفسه بالخطأ، نعيد المبلغ المكرر.\n\n## فرق المبلغ\n\n- إذا وصلنا أقل من المطلوب، نطلب منك إكمال الفرق قبل التفعيل، أو نعيد ما وصلنا إن لم ترغب في الإكمال.\n- إذا وصلنا أكثر من المطلوب، نعيد الفرق أو نحوّله إلى مدة إضافية حسب اختيارك.\n- رسوم التحويل التي تفرضها وسيلة الدفع على المُرسِل يتحملها المُرسِل.\n\n## متى لا يحق الاسترجاع\n\n- بعد تفعيل الاشتراك واستخدامه، أو بعد إرسال مفتاح تفعيل لم يُستخدم بعد طلبك له.\n- تغيير الرأي، أو عدم توافق جهازك مع متطلبات التطبيق المذكورة في صفحة التحميل.\n- التحويل إلى حساب غير الحساب الظاهر في نافذة الطلب على هذا الموقع.\n- الحظر بسبب مخالفة شروط الاستخدام.\n\nالأيام المجانية هدية مع الباقة، ولا تُحتسب لها قيمة عند الاسترجاع.\n\n## كيف تطلب الاسترجاع\n\nراسلنا خلال 7 أيام من الدفع مع رقم الطلب ومعرّف الجهاز ورقم العملية وصورة الإيصال. نرد خلال 48 ساعة، ويُعاد المبلغ بنفس وسيلة الدفع خلال 3 إلى 10 أيام عمل حسب الوسيلة. المبالغ بالجنيه المصري تُعاد بنفس قيمتها بالجنيه التي دفعتها."
+  ],
+  "privacy": [
+   "سياسة الخصوصية",
+   "## ما الذي يجمعه التطبيق\n\n- معرّف جهاز مجهول يُشتق داخل التطبيق، ورقم عرض من 6 أرقام.\n- الاسم الذي تكتبه بنفسك (اختياري).\n- إصدار التطبيق، ووقت آخر استخدام، وحالة اشتراكك.\n\n## ما الذي لا نجمعه\n\nلا نصل إلى جهات اتصالك أو صورك أو موقعك أو رسائلك، ولا نطلب بريدك أو رقم هاتفك داخل التطبيق.\n\n## لماذا نستخدم البيانات\n\nلتفعيل اشتراكك والتحقق منه، ومنع إساءة الاستخدام، وإظهار إعلانات التحديث داخل التطبيق.\n\n## التخزين والمشاركة\n\nتُحفظ البيانات لدى مزوّد قاعدة بيانات سحابي (Supabase) خلف قواعد حماية لا تسمح بقراءتها إلا للإدارة. لا نبيع بياناتك ولا نشاركها مع معلنين.\n\n## مدة الاحتفاظ وحذف البيانات\n\nتُحذف تلقائياً الأجهزة المجانية غير النشطة منذ 90 يوماً. ويمكنك طلب حذف بيانات جهازك في أي وقت عبر وسائل التواصل.\n\n## بيانات الدفع\n\nرقم العملية وصورة الإيصال اللذان ترسلهما يُستخدمان فقط للتحقق من الدفع ومعالجة الاسترجاع إن طلبته. لا نطلب منك أبداً كلمات مرور أو رموز تحقق أو بيانات بطاقتك.\n\nبيانات الطلب التي ترسلها عبر تليجرام أو واتساب أو البريد تخضع أيضاً لسياسات تلك الخدمات. هذا الموقع لا يحفظ أي بيانات على خوادمنا؛ سجل «طلباتك» محفوظ في متصفحك فقط."
+  ],
+  "terms": [
+   "شروط الاستخدام",
+   "## الترخيص\n\nكل اشتراك يخص جهازاً واحداً ولمدة الباقة المختارة. لا يجوز بيع المفاتيح أو مشاركتها أو إعادة توزيعها.\n\n## الاستخدام\n\n- التطبيق أداة مساعدة بصرية تُعرض على شاشتك. أنت المسؤول عن طريقة استخدامه.\n- التطبيق غير تابع لأي مطوّر ألعاب ولا معتمد منه. قد تمنع بعض الألعاب استخدام أدوات مساعدة؛ راجع شروط اللعبة قبل الاستخدام، فالاستخدام على مسؤوليتك.\n\n## الدفع والتفعيل\n\n- الأسعار محددة بالدولار الأمريكي، والمبالغ بالعملات الأخرى تحويل بسعر صرف يوم الطلب.\n- نقبل الدفع فقط عبر الوسائل والحسابات الظاهرة في نافذة الطلب على هذا الموقع، ولا نطلب الدفع لأي حساب آخر.\n- يُعالَج الطلب بعد وصول رقم العملية وصورة الإيصال والتحقق من وصول المبلغ. الطلب بلا إثبات لا يُفعَّل.\n- الأيام المجانية عرض ترويجي قد يتغير أو يتوقف، ولا يؤثر التغيير على الطلبات المدفوعة قبله.\n- كود الخصم واحد لكل طلب، ويُطبَّق على سعر الباقة فقط.\n\n## الإيقاف\n\nيحق لنا إيقاف الاشتراك دون استرجاع عند مشاركة المفاتيح، أو إلغاء الدفع بعد التفعيل، أو إرسال إيصال معدَّل أو مزوَّر، أو محاولة التلاعب بالتطبيق أو بخدماتنا.\n\n## إخلاء المسؤولية\n\nيُقدَّم التطبيق «كما هو». نعمل على دقته واستقراره، لكن لا نضمن خلوّه التام من الأخطاء، ولا نتحمل أي خسارة غير مباشرة ناتجة عن استخدامه.\n\n## التعديلات\n\nقد نحدّث هذه الشروط، ويسري التحديث من تاريخ نشره على هذه الصفحة."
+  ],
+  "contact": [
+   "معلومات التواصل",
+   ""
+  ]
+ },
+ "en": {
+  "refund": [
+   "Refund Policy",
+   "A subscription is a digital product activated on your device once payment is confirmed, so refunds follow these rules:\n\n## When you get a full refund\n\n- If we received your payment, cannot activate your plan for a reason on our side, and don't resolve it within 48 hours of your message.\n- If you were charged twice for the same order, we refund the duplicate.\n\n## Amount differences\n\n- If we receive less than the order total, we ask you to send the difference before activation, or refund what arrived if you'd rather not.\n- If we receive more, we refund the difference or turn it into extra days, as you prefer.\n- Transfer fees your payment method charges the sender are paid by the sender.\n\n## When refunds don't apply\n\n- After the plan has been activated and used, or after an activation key you asked for has been sent.\n- Change of mind, or a device that doesn't meet the requirements listed on the download page.\n- Payment sent to any account other than the one shown in this website's order window.\n- Suspension for breaking the Terms of Service.\n\nBonus days are a free gift with the plan and carry no value in a refund.\n\n## How to ask\n\nMessage us within 7 days of payment with your order ref, device ID, transaction ID and receipt screenshot. We reply within 48 hours; refunds go back to the same payment method within 3–10 business days. Payments made in Egyptian pounds are refunded as the same amount in pounds."
+  ],
+  "privacy": [
+   "Privacy Policy",
+   "## What the app collects\n\n- An anonymous device ID derived inside the app, and a 6-digit display number.\n- A name you type yourself (optional).\n- App version, last-active time and your subscription status.\n\n## What we don't collect\n\nNo access to your contacts, photos, location or messages. The app does not ask for your email or phone number.\n\n## Why we use it\n\nTo activate and verify your subscription, prevent abuse, and show update announcements in the app.\n\n## Storage and sharing\n\nData is stored with a cloud database provider (Supabase) behind access rules that only admins can read. We don't sell your data or share it with advertisers.\n\n## Retention and deletion\n\nFree devices inactive for 90 days are deleted automatically. You can ask us to delete your device's data at any time.\n\n## Payment details\n\nThe transaction ID and receipt screenshot you send are used only to verify your payment and to handle a refund if you ask for one. We never ask for passwords, verification codes or card details.\n\nOrder details you send by Telegram, WhatsApp or email are also subject to those services' policies. This website stores nothing on our servers; your \"orders\" history lives only in your browser."
+  ],
+  "terms": [
+   "Terms of Service",
+   "## License\n\nEach subscription covers one device for the chosen period. Keys may not be sold, shared or redistributed.\n\n## Use\n\n- The app is a visual helper drawn on your screen. You are responsible for how you use it.\n- The app is not affiliated with or endorsed by any game developer. Some games forbid helper tools; check a game's terms before using it, at your own risk.\n\n## Payment and activation\n\n- Prices are set in US dollars; amounts in other currencies are converted at the day's rate when you order.\n- We accept payment only through the methods and accounts shown in this website's order window, and never ask for payment to any other account.\n- An order is processed once we have the transaction ID and receipt screenshot and have confirmed the payment arrived. Orders without proof are not activated.\n- Bonus days are a promotion that may change or end; changes don't affect orders paid before them.\n- One discount code per order, applied to the plan price only.\n\n## Suspension\n\nWe may suspend a plan without refund for key sharing, payment reversal after activation, a modified or forged receipt, or attempts to tamper with the app or our services.\n\n## Disclaimer\n\nThe app is provided \"as is\". We work for accuracy and stability but don't guarantee it is error-free, and aren't liable for indirect losses from its use.\n\n## Changes\n\nWe may update these terms; changes apply from the date they're posted on this page."
+  ],
+  "contact": [
+   "Contact Information",
+   ""
+  ]
+ }
 };
 
 {
@@ -757,7 +714,12 @@ const POLICIES = {
   }
   const savedCur = store.get("cur", "");
   const state = {
-    lang: store.get("lang", "ar") === "en" ? "en" : "ar",
+    // ?lang=ar أو ?lang=en في الرابط (يستخدمه التطبيق) تتقدّم على اللغة المحفوظة
+    lang: (() => {
+      const q = new URLSearchParams(location.search).get("lang");
+      if (q === "ar" || q === "en") return q;
+      return store.get("lang", "ar") === "en" ? "en" : "ar";
+    })(),
     cur: currencies.includes(savedCur) ? savedCur : (C.currencyDefault === "auto" ? autoCurrency() : (currencies.includes(C.currencyDefault) ? C.currencyDefault : BASE)),
     order: null
   };
@@ -1080,12 +1042,89 @@ const POLICIES = {
       rows.map((r) => "<li><b>" + esc(r[0]) + ":</b> <a href=\"" + esc(r[2]) + "\" target=\"_blank\" rel=\"noopener\" dir=\"ltr\">" + esc(r[1]) + "</a></li>").join("") + "</ul>" +
       "<p>" + esc(L === "ar" ? "أرفق معرّف جهازك ورقم الطلب إن وُجد." : "Include your device ID and order ref if you have one.") + "</p>";
   }
-  function openPolicy(key) {
-    const [title, html] = POLICIES[state.lang][key];
-    $("pTitle").textContent = title;
-    $("pBody").innerHTML = key === "contact" ? contactHtml() : html;
-    openDlg($("policyDlg"));
+  // تحويل نص السياسة البسيط إلى HTML آمن (كل النص مُهرَّب، فلا يمكن حقن أي وسوم)
+  function renderPolicyText(text) {
+    let html = "", para = [], list = [];
+    const flushP = () => { if (para.length) { html += "<p>" + para.map(esc).join("<br>") + "</p>"; para = []; } };
+    const flushL = () => { if (list.length) { html += "<ul>" + list.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"; list = []; } };
+    for (const raw of String(text || "").replace(/\r\n?/g, "\n").split("\n")) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushP(); flushL(); }
+      else if ((m = line.match(/^#{1,3}\s+(.+)$/))) { flushP(); flushL(); html += "<h4>" + esc(m[1]) + "</h4>"; }
+      else if ((m = line.match(/^[-•*]\s+(.+)$/))) { flushP(); list.push(m[1]); }
+      else { flushL(); para.push(line); }
+    }
+    flushP(); flushL();
+    return html;
   }
+
+  // النسخة الحية من لوحة التحكم (مع نسخة محفوظة في المتصفح لفتح سريع حتى بدون إنترنت)
+  const POL_CACHE = "policies";
+  let remotePol = (() => { const c = store.get(POL_CACHE, null); return c && c.items && typeof c.items === "object" ? c.items : null; })();
+  let polFetchedAt = 0, polInflight = null;
+  function loadRemotePolicies() {
+    if (polInflight) return polInflight;
+    polInflight = (async () => {
+      try {
+        const r = await fetch("/api/policies", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6000) });
+        if (!r.ok) return false;
+        const j = await r.json();
+        if (!j || j.ok !== true || !Array.isArray(j.items)) return false;
+        const items = {};
+        for (const it of j.items) {
+          if (!it || !["privacy", "refund", "terms"].includes(it.key) || !["ar", "en"].includes(it.lang)) continue;
+          if (typeof it.title !== "string" || typeof it.body !== "string" || !it.title || !it.body) continue;
+          items[it.lang + "|" + it.key] = { title: it.title.slice(0, 80), body: it.body.slice(0, 20000), updated_at: typeof it.updated_at === "string" ? it.updated_at : null };
+        }
+        if (!Object.keys(items).length) return false;
+        const changed = JSON.stringify(items) !== JSON.stringify(remotePol);
+        remotePol = items; polFetchedAt = Date.now();
+        store.set(POL_CACHE, { at: polFetchedAt, items });
+        return changed;
+      } catch (_) { return false; }
+      finally { polInflight = null; }
+    })();
+    return polInflight;
+  }
+  function policyDoc(key) {
+    const r = remotePol && remotePol[state.lang + "|" + key];
+    if (r) return r;
+    const d = POLICIES[state.lang][key];
+    return { title: d[0], body: d[1], updated_at: null };
+  }
+  let curPolicy = "";
+  function renderPolicy(key) {
+    if (key === "contact") {
+      $("pTitle").textContent = POLICIES[state.lang].contact[0];
+      $("pBody").innerHTML = contactHtml();
+      return;
+    }
+    const doc = policyDoc(key);
+    const dt = doc.updated_at ? new Date(doc.updated_at) : null;
+    $("pTitle").textContent = doc.title;
+    $("pBody").innerHTML = renderPolicyText(doc.body) + (dt && !isNaN(dt)
+      ? '<p class="pol-upd">' + esc(t("pol_updated", { d: new Intl.DateTimeFormat(state.lang === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-GB", { day: "numeric", month: "long", year: "numeric" }).format(dt) })) + "</p>"
+      : "");
+  }
+  function openPolicy(key) {
+    curPolicy = key;
+    renderPolicy(key);
+    if (!$("policyDlg").open) openDlg($("policyDlg"));
+    if (key !== "contact" && Date.now() - polFetchedAt > 15000) {
+      loadRemotePolicies().then((changed) => {
+        if (changed && curPolicy === key && $("policyDlg").open) renderPolicy(key);
+      });
+    }
+  }
+  // روابط مباشرة للسياسات: ‎/#privacy ‎/#refund ‎/#terms ‎/#contact (يفتحها زر سياسة الخصوصية في التطبيق)
+  const POLICY_KEYS = ["refund", "privacy", "terms", "contact"];
+  function policyFromHash() {
+    let k = "";
+    try { k = decodeURIComponent(location.hash.slice(1)).toLowerCase(); } catch (_) { return; }
+    if (POLICY_KEYS.includes(k)) openPolicy(k);
+  }
+  window.addEventListener("hashchange", policyFromHash);
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-policy]"); if (b) openPolicy(b.dataset.policy); });
 
   /* ---------- نافذة الطلب ---------- */
@@ -1374,6 +1413,7 @@ const POLICIES = {
   /* ---------- تشغيل ---------- */
   renderOrdersBadge();
   applyLang();
+  policyFromHash();
   loadRates();
   loadApkInfo();
 }

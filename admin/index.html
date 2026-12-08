@@ -75,6 +75,13 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 #sAudit.selmode .audit-li .adchk{display:inline-block}
 .audit-li.sel{border-color:var(--felt)!important;background:color-mix(in srgb,var(--felt) 8%,transparent)}
 .audit-li.swipe-x{transition:transform .18s ease,opacity .18s ease}
+.pol-prev{border-color:var(--line);background:var(--card2);font-size:15px;line-height:1.7}
+.pol-prev h4{font-size:17px;font-weight:700;margin:14px 0 4px}.pol-prev h4:first-child{margin-top:0}
+.pol-prev p{margin:0 0 8px}.pol-prev ul{list-style:disc;padding-inline-start:22px;margin:0 0 8px}.pol-prev li{margin:0 0 4px}
+#polBody{min-height:340px;line-height:1.7;resize:vertical;font-family:inherit;white-space:pre-wrap}
+#polSummary,#polHist{list-style:none;margin:0;padding:0}
+#polOpenSite{text-decoration:none}
+.pol-dirty{color:var(--gold);font-weight:700}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:700px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
 </style>
@@ -146,7 +153,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
 </style>
 <div class="subnav"><div class="max-w-[1240px] mx-auto px-4 sm:px-6">
   <nav aria-label="أقسام اللوحة" id="subnav">
-    <a href="#sDaily">النشاط</a><a href="#sGlobal">التحكم العام</a><a href="#sGen">توليد مفاتيح</a><a href="#sDev">الأجهزة</a><a href="#sKeys">المفاتيح</a><a href="#sAnn">الإعلانات</a><a href="#sAudit">سجل العمليات</a>
+    <a href="#sDaily">النشاط</a><a href="#sGlobal">التحكم العام</a><a href="#sGen">توليد مفاتيح</a><a href="#sDev">الأجهزة</a><a href="#sKeys">المفاتيح</a><a href="#sAnn">الإعلانات</a><a href="#sAudit">سجل العمليات</a><a href="#sPol">السياسات</a>
   </nav>
 </div></div>
 
@@ -396,7 +403,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         <button type="button" class="chip" aria-pressed="false" data-g="subs">الاشتراكات</button>
         <button type="button" class="chip" aria-pressed="false" data-g="keys">المفاتيح</button>
         <button type="button" class="chip" aria-pressed="false" data-g="bans">الحظر والحذف</button>
-        <button type="button" class="chip" aria-pressed="false" data-g="ann">الإعلانات</button>
+        <button type="button" class="chip" aria-pressed="false" data-g="ann">الإعلانات والسياسات</button>
         <button type="button" class="fold-btn ms-auto" data-fold="audit" aria-controls="auditPanel" aria-expanded="true" aria-label="إظهار أو إخفاء سجل العمليات"><span class="fold-txt">إخفاء</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <p class="fold-note hidden" data-note="audit">السجل مخفي. اضغط السهم لعرضه، أو اختر تصنيفاً.</p>
@@ -432,6 +439,56 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       </div></div>
     </section>
   </div>
+
+  <!-- السياسات: الخصوصية والاسترجاع والشروط -->
+  <section id="sPol" class="card p-5 sm:p-6 jump" aria-labelledby="hPol">
+    <div class="flex flex-wrap items-center gap-2 mb-1">
+      <h2 id="hPol" class="text-[20px] font-bold me-auto">سياسة الخصوصية والسياسات</h2>
+      <button type="button" class="fold-btn" data-fold="pol" data-txt-open="إغلاق المحرر" data-txt-closed="تعديل" aria-controls="polPanel" aria-expanded="false" aria-label="فتح أو إغلاق محرر السياسات"><span class="fold-txt">تعديل</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <p class="text-[13px] text-[var(--mute)] mb-3">ما تحفظه هنا يظهر خلال ثوانٍ في الموقع، وفي زر «سياسة الخصوصية» داخل التطبيق، دون أي تحديث للتطبيق. كل حفظ يحتفظ بالنسخة السابقة، فتستطيع الاستعادة متى شئت.</p>
+    <ul id="polSummary" class="grid gap-2 text-[14px]"><li class="text-[var(--mute)]">جارٍ التحميل…</li></ul>
+    <div class="fold-panel closed" id="polPanel"><div class="fold-in"><div class="pt-4 mt-3 border-t" style="border-color:var(--line)">
+      <div class="flex flex-wrap items-center gap-2 mb-2" id="polKeys" role="group" aria-label="السياسة">
+        <button type="button" class="chip" aria-pressed="true" data-k="privacy">سياسة الخصوصية</button>
+        <button type="button" class="chip" aria-pressed="false" data-k="refund">سياسة الاسترجاع</button>
+        <button type="button" class="chip" aria-pressed="false" data-k="terms">شروط الاستخدام</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 mb-4" id="polLangs" role="group" aria-label="اللغة">
+        <button type="button" class="chip" aria-pressed="true" data-l="ar">النسخة العربية</button>
+        <button type="button" class="chip" aria-pressed="false" data-l="en">English version</button>
+      </div>
+      <div id="polDraftBar" class="hidden flex-wrap items-center gap-2 mb-3 rounded-xl p-3 border" style="border-color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,transparent)">
+        <span id="polDraftText" class="me-auto text-[14px] font-semibold"></span>
+        <button id="polDraftUse" type="button" class="btn btn-gold btn-sm">استعادة المسودة</button>
+        <button id="polDraftDrop" type="button" class="btn btn-soft btn-sm">حذفها</button>
+      </div>
+      <label class="lbl" for="polTitle">عنوان السياسة (حتى 80 حرفاً)</label>
+      <input id="polTitle" class="inp" type="text" maxlength="80" autocomplete="off">
+      <div class="flex flex-wrap items-center gap-2 mt-4 mb-1">
+        <label class="lbl" for="polBody" style="margin:0">النص <span id="polCount" class="mono"></span></label>
+        <span class="ms-auto flex gap-2">
+          <button type="button" class="btn btn-soft btn-sm" data-ins="## ">+ عنوان</button>
+          <button type="button" class="btn btn-soft btn-sm" data-ins="- ">+ نقطة</button>
+        </span>
+      </div>
+      <textarea id="polBody" class="inp" rows="16" maxlength="20000" spellcheck="true"></textarea>
+      <p class="text-[12px] text-[var(--mute)] mt-1">سطر عادي = فقرة • ابدأ السطر بـ <span class="mono">##</span> ليصبح عنواناً • وبـ <span class="mono">-</span> ليصبح نقطة • السطر الفارغ يفصل بين الفقرات.</p>
+      <p id="polMeta" class="text-[13px] mt-2" aria-live="polite"></p>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="polSave" class="btn btn-main" type="button">حفظ ونشر</button>
+        <button id="polPreviewBtn" class="btn btn-soft" type="button" aria-expanded="false">معاينة</button>
+        <button id="polDiscard" class="btn btn-soft" type="button">تجاهل التعديلات</button>
+        <a id="polOpenSite" class="btn btn-soft" target="_blank" rel="noopener">فتح في الموقع</a>
+      </div>
+      <p id="polPreviewTitle" class="hidden lbl mt-4"></p>
+      <div id="polPreview" class="hidden rounded-xl p-4 border pol-prev"></div>
+      <div class="flex items-center gap-2 mt-6 mb-2">
+        <h3 class="font-bold text-[16px]">النسخ السابقة <span id="polHistCount" class="text-[13px] font-medium text-[var(--mute)]"></span></h3>
+      </div>
+      <ul id="polHist" class="space-y-2 max-h-[420px] overflow-y-auto"><li class="text-[var(--mute)] text-[14px]">—</li></ul>
+    </div></div></div>
+  </section>
 </main>
 </div>
 
@@ -533,7 +590,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const code = String(e.code || ""), m = String(e.message || e);
     if (code === "42501" || /not allowed|permission denied/i.test(m)) return "غير مسموح: هذا الحساب ليس مديراً";
     if (code === "P0002" || /device not found/i.test(m)) return "الجهاز غير موجود";
-    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملفات SQL حتى phase6-features.sql";
+    if (code === "PGRST202" || /Could not find the function/i.test(m)) return "دالة غير موجودة في قاعدة البيانات: شغّل ملفات SQL حتى phase10-site-policies.sql";
+    if (code === "40001" || /changed elsewhere/i.test(m)) return "هذه السياسة عُدّلت من نافذة أخرى بعد أن فتحتها";
+    if (/version not found/i.test(m)) return "هذه النسخة لم تعد موجودة";
     if (/narrow the list first/i.test(m)) return "ضيّق القائمة أولاً بالبحث أو بتصنيف. للجميع استخدم «إضافة أيام للجميع».";
     if (/too many devices/i.test(m)) return "عدد الأجهزة أكبر من 1000. ضيّق البحث ثم أعد المحاولة.";
     if (code === "22023") return "قيمة غير صالحة: " + m;
@@ -665,7 +724,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   document.addEventListener("visibilitychange", () => { if (!document.hidden && tOnline) { loadOnline(); loadStats(); } });
 
   async function refreshAll() {
-    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit()]);
+    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit(), loadPolicies()]);
     $("lastSync").textContent = "آخر تحديث " + new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
@@ -1246,7 +1305,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     keys_generated: ["توليد مفاتيح", "var(--felt)"], key_deleted: ["حذف مفتاح", "var(--red)"],
     key_redeemed: ["تفعيل مفتاح", "var(--gold)"], pro_for_all_on: ["فتح «احترافي» للجميع", "var(--felt)"],
     pro_for_all_off: ["قصر «احترافي» على المشتركين", "var(--mute)"], announcement_sent: ["إرسال إعلان", "var(--blue)"],
-    announcement_ended: ["إنهاء إعلان", "var(--mute)"]
+    announcement_ended: ["إنهاء إعلان", "var(--mute)"],
+    policy_saved: ["تعديل سياسة", "var(--blue)"], policy_restored: ["استعادة نسخة سياسة", "var(--gold)"]
   };
   const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
   const audit = { rows: [], last: null, group: "all", selMode: false, sel: new Set(), lastBatch: null, undoTimer: null };
@@ -1265,6 +1325,9 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       case "key_deleted": return '<span class="mono">' + esc(r.target) + "</span>";
       case "announcement_sent": return "«" + esc(r.target) + "» إلى " + esc(AUD[d.audience] || d.audience || "");
       case "announcement_ended": return "«" + esc(r.target) + "»";
+      case "policy_saved": case "policy_restored":
+        return esc(POL_NAMES[d.key] || d.key || r.target) + " • " + (d.lang === "en" ? "English" : "العربية") +
+          (r.action === "policy_restored" && d.version_at ? " • نسخة " + esc(fmtDate(d.version_at)) : "");
       default: return esc(r.target);
     }
   }
@@ -1467,8 +1530,288 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   })();
 
 
+  // ---------- السياسات (الخصوصية والاسترجاع والشروط) ----------
+  // النص يُحفظ في قاعدة البيانات؛ الموقع يقرؤه عبر /api/policies، وزر الخصوصية في التطبيق يفتح الموقع.
+  const POL_NAMES = { privacy: "سياسة الخصوصية", refund: "سياسة الاسترجاع", terms: "شروط الاستخدام" };
+  const SITE_URL = "https://poolaimeasy.pages.dev";
+  const POL_MAX = 20000;
+  const pol = { docs: {}, key: "privacy", lang: "ar", hist: [], shown: null, previewing: false };
+  const polId = () => pol.key + "|" + pol.lang;
+  const polDraftKey = () => "poolaim.poldraft." + polId();
+  const curDoc = () => pol.docs[polId()] || null;
+
+  // نفس تحويل الموقع (كل النص مُهرَّب)
+  function renderPolicyText(text) {
+    let html = "", para = [], list = [];
+    const flushP = () => { if (para.length) { html += "<p>" + para.map(esc).join("<br>") + "</p>"; para = []; } };
+    const flushL = () => { if (list.length) { html += "<ul>" + list.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"; list = []; } };
+    for (const raw of String(text || "").replace(/\r\n?/g, "\n").split("\n")) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushP(); flushL(); }
+      else if ((m = line.match(/^#{1,3}\s+(.+)$/))) { flushP(); flushL(); html += "<h4>" + esc(m[1]) + "</h4>"; }
+      else if ((m = line.match(/^[-•*]\s+(.+)$/))) { flushP(); list.push(m[1]); }
+      else { flushL(); para.push(line); }
+    }
+    flushP(); flushL();
+    return html || '<p class="text-[var(--mute)]">لا يوجد نص.</p>';
+  }
+  // نفس تنظيف الخادم، لمقارنة دقيقة «هل تغيّر شيء؟»
+  function normBody(v) {
+    return String(v || "").replace(/\r\n?/g, "\n").replace(/\t/g, " ").replace(/[\x01-\x09\x0B-\x1F\x7F]/g, "")
+      .replace(/ +\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^[ \n]+|[ \n]+$/g, "");
+  }
+  const normTitle = (v) => String(v || "").replace(/[\x00-\x1F\x7F]/g, " ").trim();
+  function polDirty() {
+    const d = curDoc(); if (!d) return false;
+    return normTitle($("polTitle").value) !== d.title || normBody($("polBody").value) !== d.body;
+  }
+  // عدد السطور المضافة والمحذوفة (للتأكيد قبل النشر)
+  function lineDiff(a, b) {
+    const count = (t) => { const m = new Map(); for (const l of t.split("\n").map((x) => x.trim()).filter(Boolean)) m.set(l, (m.get(l) || 0) + 1); return m; };
+    const A = count(a), B = count(b); let add = 0, del = 0;
+    for (const [l, n] of B) add += Math.max(0, n - (A.get(l) || 0));
+    for (const [l, n] of A) del += Math.max(0, n - (B.get(l) || 0));
+    return { add, del };
+  }
+
+  function renderPolSummary() {
+    const rows = Object.keys(POL_NAMES).map((k) => {
+      const ar = pol.docs[k + "|ar"], en = pol.docs[k + "|en"];
+      const last = [ar, en].filter(Boolean).map((d) => Date.parse(d.updated_at)).filter((n) => !Number.isNaN(n));
+      const when = last.length ? fmtDate(new Date(Math.max(...last)).toISOString()) : "—";
+      return '<li class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl p-2 px-3 border" style="border-color:var(--line)">' +
+        '<b class="me-auto">' + esc(POL_NAMES[k]) + '</b><span class="text-[13px] text-[var(--mute)]">آخر تعديل: ' + esc(when) + "</span>" +
+        '<button type="button" class="btn btn-soft btn-sm" data-edit="' + k + '">تعديل</button></li>';
+    });
+    $("polSummary").innerHTML = rows.join("");
+  }
+  $("polSummary").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-edit]"); if (!b) return;
+    setFold("pol", true, true);
+    openPolDoc(b.dataset.edit, pol.lang).then(() => $("polBody").focus({ preventScroll: true }));
+    $("sPol").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  function polMeta() {
+    const d = curDoc(), dirty = polDirty();
+    const parts = [];
+    if (d) parts.push("منشورة " + esc(fmtDate(d.updated_at)) + (d.updated_by && d.updated_by !== "initial" ? " بواسطة " + esc(d.updated_by) : ""));
+    if (dirty) parts.push('<span class="pol-dirty">● تعديلات غير محفوظة</span>');
+    $("polMeta").innerHTML = parts.join(" • ");
+    $("polSave").disabled = !dirty;
+    $("polDiscard").disabled = !dirty;
+    const n = $("polBody").value.length;
+    $("polCount").textContent = fmtInt(n) + "/" + fmtInt(POL_MAX);
+    $("polCount").style.color = n > POL_MAX * 0.95 ? "var(--red)" : "";
+  }
+
+  function fillEditor(title, body) {
+    $("polTitle").value = title; $("polBody").value = body;
+    const rtl = pol.lang === "ar";
+    for (const id of ["polTitle", "polBody", "polPreview"]) $(id).dir = rtl ? "rtl" : "ltr";
+    if (pol.previewing && pol.shown === null) showPreview(null);
+    polMeta();
+  }
+
+  function checkDraft() {
+    const d = curDoc(); let dr = null;
+    try { dr = JSON.parse(safeStorage.getItem(polDraftKey()) || "null"); } catch (_) {}
+    const differs = dr && d && (normTitle(dr.title) !== d.title || normBody(dr.body) !== d.body) &&
+      (normTitle(dr.title) !== normTitle($("polTitle").value) || normBody(dr.body) !== normBody($("polBody").value));
+    $("polDraftBar").classList.toggle("hidden", !differs);
+    $("polDraftBar").classList.toggle("flex", !!differs);
+    if (differs) $("polDraftText").textContent = "لديك مسودة غير محفوظة لهذه السياسة من " + fmtAgo(new Date(dr.at).toISOString()) + ".";
+    return differs ? dr : null;
+  }
+  let draftTimer = null;
+  function saveDraftNow() {
+    clearTimeout(draftTimer);
+    if (polDirty()) safeStorage.setItem(polDraftKey(), JSON.stringify({ title: $("polTitle").value, body: $("polBody").value, at: Date.now() }));
+  }
+  function saveDraftSoon() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      if (polDirty()) safeStorage.setItem(polDraftKey(), JSON.stringify({ title: $("polTitle").value, body: $("polBody").value, at: Date.now() }));
+      else safeStorage.removeItem(polDraftKey());
+    }, 500);
+  }
+
+  async function openPolDoc(key, lang, force) {
+    if (!force && (key !== pol.key || lang !== pol.lang) && polDirty()) {
+      saveDraftNow();
+      const ok = await openModal({ title: "تعديلات غير محفوظة", body: "حفظتُ تعديلك كمسودة. هل تنتقل الآن؟ تستطيع استعادة المسودة لاحقاً من نفس السياسة.", ok: "انتقال" });
+      if (!ok) return;
+    }
+    clearTimeout(draftTimer);
+    pol.key = key; pol.lang = lang; pol.shown = null;
+    for (const c of $("polKeys").querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(c.dataset.k === key));
+    for (const c of $("polLangs").querySelectorAll(".chip")) c.setAttribute("aria-pressed", String(c.dataset.l === lang));
+    $("polOpenSite").href = SITE_URL + "/?lang=" + lang + "#" + key;
+    const d = curDoc();
+    fillEditor(d ? d.title : "", d ? d.body : "");
+    checkDraft();
+    loadPolHistory();
+  }
+  $("polKeys").addEventListener("click", (e) => { const c = e.target.closest("[data-k]"); if (c && c.dataset.k !== pol.key) openPolDoc(c.dataset.k, pol.lang); });
+  $("polLangs").addEventListener("click", (e) => { const c = e.target.closest("[data-l]"); if (c && c.dataset.l !== pol.lang) openPolDoc(pol.key, c.dataset.l); });
+
+  async function loadPolicies() {
+    try {
+      const rows = await rpc("get_site_policies");
+      const before = curDoc();
+      pol.docs = {};
+      for (const r of Array.isArray(rows) ? rows : []) pol.docs[r.key + "|" + r.lang] = r;
+      renderPolSummary();
+      const now = curDoc();
+      // أول تحميل، أو تغيّرت السياسة على الخادم ولا توجد تعديلات لم تُحفظ: نحدّث المحرر
+      if (!before || (now && before.updated_at !== now.updated_at && normTitle($("polTitle").value) === before.title && normBody($("polBody").value) === before.body)) {
+        openPolDoc(pol.key, pol.lang, true);
+      } else polMeta();
+    } catch (e) { $("polSummary").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+
+  async function loadPolHistory() {
+    const id = polId();
+    $("polHist").innerHTML = '<li class="text-[var(--mute)] text-[14px]">جارٍ التحميل…</li>';
+    try {
+      const rows = await rpc("admin_policy_history", { p_key: pol.key, p_lang: pol.lang });
+      if (id !== polId()) return;
+      pol.hist = Array.isArray(rows) ? rows : [];
+      $("polHistCount").textContent = pol.hist.length ? "(" + pol.hist.length + ")" : "";
+      $("polHist").innerHTML = pol.hist.length ? pol.hist.map((h) =>
+        '<li class="flex flex-wrap items-center gap-2 rounded-xl p-3 border" style="border-color:var(--line)">' +
+        '<div class="me-auto min-w-0"><b class="text-[14px]">نسخة ' + esc(fmtDate(h.version_at)) + '</b>' +
+        '<div class="text-[12px] text-[var(--mute)]">استُبدلت ' + esc(fmtDate(h.saved_at)) + (h.saved_by && h.saved_by !== "initial" ? " • نشرها " + esc(h.saved_by) : " • النص الأصلي") + " • " + fmtInt(h.body.length) + " حرف</div></div>" +
+        '<button type="button" class="btn btn-soft btn-sm" data-hview="' + h.id + '">عرض</button>' +
+        '<button type="button" class="btn btn-gold btn-sm" data-hrestore="' + h.id + '">استعادة</button></li>').join("")
+        : '<li class="text-[var(--mute)] text-[14px]">لا توجد نسخ سابقة بعد. كل حفظ يضيف النسخة القديمة هنا.</li>';
+    } catch (e) { if (id === polId()) $("polHist").innerHTML = '<li class="text-[14px]" style="color:var(--red)">' + esc(errMsg(e)) + "</li>"; }
+  }
+
+  function showPreview(h) {
+    pol.previewing = true; pol.shown = h ? h.id : null;
+    $("polPreviewTitle").textContent = h ? "معاينة النسخة المنشورة " + fmtDate(h.version_at) + " (للقراءة فقط)" : "معاينة كما ستظهر في الموقع والتطبيق";
+    $("polPreview").innerHTML = (h ? "<h4>" + esc(h.title) + "</h4>" : "<h4>" + esc(normTitle($("polTitle").value)) + "</h4>") + renderPolicyText(h ? h.body : $("polBody").value);
+    $("polPreview").classList.remove("hidden"); $("polPreviewTitle").classList.remove("hidden");
+    $("polPreviewBtn").textContent = "إخفاء المعاينة"; $("polPreviewBtn").setAttribute("aria-expanded", "true");
+  }
+  function hidePreview() {
+    pol.previewing = false; pol.shown = null;
+    $("polPreview").classList.add("hidden"); $("polPreviewTitle").classList.add("hidden");
+    $("polPreviewBtn").textContent = "معاينة"; $("polPreviewBtn").setAttribute("aria-expanded", "false");
+  }
+  $("polPreviewBtn").addEventListener("click", () => { if (pol.previewing && pol.shown === null) hidePreview(); else showPreview(null); });
+
+  let previewTimer = null;
+  for (const id of ["polTitle", "polBody"]) $(id).addEventListener("input", () => {
+    polMeta(); saveDraftSoon();
+    if (pol.previewing && pol.shown === null) { clearTimeout(previewTimer); previewTimer = setTimeout(() => showPreview(null), 200); }
+  });
+
+  // أزرار «+ عنوان» و«+ نقطة»: تضيف البادئة في بداية سطر جديد عند المؤشر
+  document.querySelectorAll("[data-ins]").forEach((b) => b.addEventListener("click", () => {
+    const ta = $("polBody"), pre = b.dataset.ins;
+    const v = ta.value, at = ta.selectionStart ?? v.length;
+    const lineStart = v.lastIndexOf("\n", at - 1) + 1;
+    const nl = v.indexOf("\n", at), lineEnd = nl === -1 ? v.length : nl;
+    let caret;
+    if (v.slice(lineStart, lineEnd).trim() === "") {          // سطر فارغ: نكتب البادئة فيه
+      ta.value = v.slice(0, lineStart) + pre + v.slice(lineEnd);
+      caret = lineStart + pre.length;
+    } else {                                                   // سطر فيه نص: سطر جديد بعده
+      const ins = "\n" + (pre === "## " ? "\n" : "") + pre;
+      ta.value = v.slice(0, lineEnd) + ins + v.slice(lineEnd);
+      caret = lineEnd + ins.length;
+    }
+    ta.focus(); ta.setSelectionRange(caret, caret);
+    ta.dispatchEvent(new Event("input"));
+  }));
+
+  $("polDiscard").addEventListener("click", async () => {
+    if (!polDirty()) return;
+    const ok = await openModal({ title: "تجاهل التعديلات؟", body: "سيعود النص إلى آخر نسخة منشورة، وتُحذف المسودة.", ok: "تجاهل", danger: true });
+    if (!ok) return;
+    safeStorage.removeItem(polDraftKey());
+    const d = curDoc(); fillEditor(d ? d.title : "", d ? d.body : ""); checkDraft();
+  });
+  $("polDraftUse").addEventListener("click", () => {
+    let dr = null; try { dr = JSON.parse(safeStorage.getItem(polDraftKey()) || "null"); } catch (_) {}
+    if (!dr) return;
+    fillEditor(dr.title, dr.body); checkDraft(); toast("استُعيدت المسودة. راجعها ثم اضغط «حفظ ونشر».");
+  });
+  $("polDraftDrop").addEventListener("click", () => { safeStorage.removeItem(polDraftKey()); checkDraft(); });
+
+  async function afterPolicyChange(msg) {
+    safeStorage.removeItem(polDraftKey());
+    const rows = await rpc("get_site_policies");
+    pol.docs = {}; for (const r of Array.isArray(rows) ? rows : []) pol.docs[r.key + "|" + r.lang] = r;
+    renderPolSummary();
+    const d = curDoc(); fillEditor(d ? d.title : "", d ? d.body : ""); checkDraft();
+    loadPolHistory(); loadAudit();
+    toast(msg);
+  }
+  async function onPolConflict() {
+    saveDraftNow();
+    const ok = await openModal({ title: "نسخة أحدث موجودة", body: "عُدّلت هذه السياسة من نافذة أخرى بعد أن فتحتها. حفظتُ تعديلك كمسودة. هل تحمّل النسخة الأحدث؟ تستطيع بعدها استعادة مسودتك ومقارنتها.", ok: "تحميل الأحدث" });
+    if (ok) { await loadPolicies(); openPolDoc(pol.key, pol.lang, true); }
+  }
+
+  $("polSave").addEventListener("click", () => busy($("polSave"), async () => {
+    const d = curDoc();
+    const title = normTitle($("polTitle").value), body = normBody($("polBody").value);
+    if (!title || title.length > 80) { toast("اكتب عنواناً من 1 إلى 80 حرفاً", "err"); $("polTitle").focus(); return; }
+    if (!body) { toast("النص لا يمكن أن يكون فارغاً", "err"); $("polBody").focus(); return; }
+    if (body.length > POL_MAX) { toast("النص أطول من " + fmtInt(POL_MAX) + " حرف", "err"); return; }
+    if (!polDirty()) { toast("لا توجد تعديلات للحفظ", "warn"); return; }
+    const df = lineDiff(d ? d.body : "", body);
+    const ok = await openModal({
+      title: "نشر التعديل؟",
+      body: POL_NAMES[pol.key] + " (" + (pol.lang === "ar" ? "العربية" : "English") + ") — سطور مضافة: " + df.add + " • محذوفة: " + df.del +
+        (d && title !== d.title ? " • العنوان تغيّر" : "") + ". سيظهر فوراً في الموقع وفي التطبيق، والنسخة الحالية تُحفظ في «النسخ السابقة».",
+      ok: "حفظ ونشر"
+    });
+    if (!ok) return;
+    try {
+      await rpc("admin_save_policy", { p_key: pol.key, p_lang: pol.lang, p_title: title, p_body: body, p_expected: d ? d.updated_at : null });
+      await afterPolicyChange("تم الحفظ والنشر ✓ يظهر الآن في الموقع والتطبيق");
+    } catch (e) {
+      if (String(e.code) === "40001" || /changed elsewhere/i.test(String(e.message))) { await onPolConflict(); return; }
+      toast(errMsg(e), "err");
+    }
+  }));
+
+  $("polHist").addEventListener("click", async (e) => {
+    const v = e.target.closest("[data-hview]"), r = e.target.closest("[data-hrestore]");
+    if (v) { const h = pol.hist.find((x) => String(x.id) === v.dataset.hview); if (h) { showPreview(h); $("polPreview").scrollIntoView({ behavior: "smooth", block: "nearest" }); } return; }
+    if (!r) return;
+    const h = pol.hist.find((x) => String(x.id) === r.dataset.hrestore); if (!h) return;
+    const ok = await openModal({
+      title: "استعادة هذه النسخة؟",
+      body: "نسخة " + fmtDate(h.version_at) + " ستصبح المنشورة فوراً في الموقع والتطبيق. النسخة الحالية تُحفظ في السجل، فتستطيع التراجع." + (polDirty() ? " تعديلاتك غير المحفوظة ستبقى كمسودة." : ""),
+      ok: "استعادة"
+    });
+    if (!ok) return;
+    saveDraftNow();
+    await busy(r, async () => {
+      try {
+        const d = curDoc();
+        await rpc("admin_restore_policy", { p_id: h.id, p_expected: d ? d.updated_at : null });
+        hidePreview();
+        await afterPolicyChange("تمت استعادة النسخة ونشرها ✓");
+      } catch (err) {
+        if (String(err.code) === "40001" || /changed elsewhere/i.test(String(err.message))) { await onPolConflict(); return; }
+        toast(errMsg(err), "err");
+      }
+    });
+  });
+
+  // تحذير قبل إغلاق الصفحة إن وُجدت تعديلات غير محفوظة
+  window.addEventListener("beforeunload", (e) => { if (!$("dashView").classList.contains("hidden") && polDirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+
   // ---------- طيّ القوائم الطويلة (يُحفظ اختيارك في هذا المتصفح) ----------
-  const FOLD_DEFAULT = { dev: false, keys: false, audit: false, ann: true };
+  const FOLD_DEFAULT = { dev: false, keys: false, audit: false, ann: true, pol: false };
   function foldOpen(name) {
     const v = safeStorage.getItem("poolaim.fold." + name);
     return v === null ? FOLD_DEFAULT[name] !== false : v === "1";
@@ -1477,7 +1820,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const b = document.querySelector('.fold-btn[data-fold="' + name + '"]'); if (!b) return;
     const panel = $(b.getAttribute("aria-controls"));
     b.setAttribute("aria-expanded", String(open));
-    b.querySelector(".fold-txt").textContent = open ? "إخفاء" : "إظهار";
+    b.querySelector(".fold-txt").textContent = open ? (b.dataset.txtOpen || "إخفاء") : (b.dataset.txtClosed || "إظهار");
     panel.classList.toggle("closed", !open);
     if (open) panel.removeAttribute("inert"); else panel.setAttribute("inert", "");
     const note = document.querySelector('[data-note="' + name + '"]');
@@ -1503,7 +1846,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     const a = e.target.closest("a[href^='#']"); if (!a) return;
     e.preventDefault();
     const sec = document.querySelector(a.getAttribute("href")); if (!sec) return;
-    const name = { sDev: "dev", sKeys: "keys", sAudit: "audit" }[sec.id];
+    const name = { sDev: "dev", sKeys: "keys", sAudit: "audit", sPol: "pol" }[sec.id];
     if (name) setFold(name, true, true);
     sec.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   });

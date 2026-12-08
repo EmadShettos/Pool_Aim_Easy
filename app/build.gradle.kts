@@ -21,13 +21,14 @@ android {
         applicationId = "com.example.poolaim"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // رقم البناء من GitHub Actions: يظهر في إعدادات الجوال (مثل 1.0.230) ويزيد مع كل إصدار
+        versionCode = maxOf(1, buildNumber)
+        versionName = "1.0.$buildNumber"
 
         // نسخة التجربة: اسم حزمة مختلف لتُثبَّت بجانب النسخة الرسمية دون أن تمسّها
         applicationIdSuffix = if (updateChannel == "test") ".test" else ""
         manifestPlaceholders["appLabel"] =
-            if (updateChannel == "test") "Pool Aim Shettos TEST" else "Pool Aim Shettos"
+            if (updateChannel == "test") "Pool Aim Easy TEST" else "Pool Aim Easy"
         buildConfigField("String", "UPDATE_TAG", "\"$updateChannel\"")
         buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
     }
