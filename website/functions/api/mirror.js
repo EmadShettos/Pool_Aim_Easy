@@ -59,7 +59,7 @@ export async function onRequestPost({ request, env }, deps = {}) {
     ...(deps.client || {})
   });
 
-  if (mode === "probe") return json({ ok: true, mode, configured, ...(await client.probe()) });
+  if (mode === "probe") return json({ ok: true, mode, configured, ...(await client.probe({ configured })) });
   if (!configured) return json({ ok: false, error: "not_configured" }, 503);
   if (mode === "diag") return json({ ok: true, mode, ...(await client.diag()) });
 
