@@ -8,7 +8,7 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 6; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 7; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
@@ -114,6 +114,7 @@ export async function main(env = process.env, deps = {}) {
       const reach = p.systemInfo.answered && p.loginEndpoint.answered;
       log(`Cloudflare → MediaFire: ${reach ? "reachable" : "NOT reachable"} (info ${p.systemInfo.ms}ms, login ${p.loginEndpoint.ms}ms)`);
       if (!reach) throw new CallError(`MediaFire does not answer Cloudflare either: ${JSON.stringify(p)}`, { fatal: true });
+      if (p.listingDateFields) log(`listing date fields: ${p.listingDateFields.join(", ") || "-"}`);
       if (p.folder && p.folder.ok) log(`folder OK: the website download button opens "${p.folder.sitePicks}" (${p.folder.sizeMB} MB, ${p.folder.date})`);
       else warn("تعذّر قراءة مجلد MediaFire العام: تأكد أن المجلد ما زال موجوداً وأنه عام (Public).");
       if (!p.configured) {
@@ -135,13 +136,13 @@ export async function main(env = process.env, deps = {}) {
         throw new CallError(`MediaFire ${bad.step} failed: ${bad.error}`, { fatal: true });
       }
       const c = await withRetry(() => call({ mode: "check", build, keep }), "check");
-      log(`check OK: folder "${c.folder.name}" (${c.folder.privacy}); ${c.name} ${c.exists ? "already there" : "would be uploaded"}`);
+      log(`check OK: folder "${c.folder.name}" (${c.folder.privacy}); ${c.name} ${c.exists ? "exists and would be replaced" : "would be uploaded"}`);
       log(`would move ${c.wouldDelete.length} old APK file(s) to the MediaFire trash: ${c.wouldDelete.join(", ") || "-"}`);
       await summary([
         "### MediaFire (فحص فقط، لم يتغير شيء)",
         "- Cloudflare يصل إلى MediaFire وتسجيل الدخول ناجح ✅",
         `- المجلد: ${c.folder.name} (${c.folder.privacy === "public" ? "عام" : c.folder.privacy})`,
-        `- ${c.name}: ${c.exists ? "موجود مسبقاً" : "سيُرفع"}`,
+        `- ${c.name}: ${c.exists ? "موجود وسيُستبدل محتواه بالنسخة الجديدة" : "سيُرفع"}`,
         `- عند الرفع تُنقل إلى السلة ملفات APK القديمة (${c.wouldDelete.length})${c.wouldDelete.length ? ": " + c.wouldDelete.join("، ") : ""}`
       ]);
       return { reachable: true, configured: true, ...c };
@@ -174,8 +175,9 @@ export async function main(env = process.env, deps = {}) {
     lines.push(`- زر الموقع: ${sitePicksIt ? "يفتح هذا الملف ✅" : "لا يفتحه حالياً ⚠️"}`);
     if (keep > 0) lines.push(deleted.length ? `- نُقلت إلى سلة MediaFire (${deleted.length}): ${deleted.join("، ")}` : "- لا توجد نسخ قديمة للحذف");
     if (failed.length) {
-      warn(`تعذّر حذف ${failed.length} ملف(ات) قديمة: ${failed.join(" | ")}`);
-      lines.push(`- تعذّر حذف: ${failed.join("، ")}`);
+      const names = failed.map((f) => f.split(":")[0]);
+      warn(`MediaFire لا يسمح بحذف الملفات آلياً. احذف هذه الملفات يدوياً مرة واحدة من مجلدك: ${names.join("، ")}`);
+      lines.push(`- احذف يدوياً مرة واحدة (MediaFire يمنع الحذف الآلي): ${names.join("، ")}`);
     }
     await summary(lines);
     return { ...u, deleted, failed, sitePicksIt };

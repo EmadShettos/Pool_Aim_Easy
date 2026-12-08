@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 6;
+export const MIRROR_API_VERSION = 7;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -94,7 +94,10 @@ export function planCleanup(apks, keepKey, keep) {
   return { kept: others.slice(0, extra), remove: keep > 0 ? others.slice(extra) : [] };
 }
 
-export const apkName = (build) => `PoolAimEasy-1.0.${build}.apk`;
+// اسم ثابت: كل نسخة تحل محل السابقة داخل نفس الملف (action_on_duplicate=replace)،
+// فيبقى في المجلد ملف واحد دائماً برابط لا يتغير. (MediaFire يحجب طلبات حذف الملفات من الأتمتة.)
+export const APK_FILE_NAME = "PoolAimEasy.apk";
+export const apkName = () => APK_FILE_NAME;
 
 export function createClient({
   email,
@@ -414,7 +417,16 @@ export function createClient({
       }
       // نفس قراءة زر التحميل: يتأكد أن المجلد ما زال يعمل (حتى بعد تغيير اسمه) وما الملف الذي يفتحه الزر
       const picked = await sitePick();
+      let fields = [];
+      try {
+        const j = await http(`${API}/api/${VER}/folder/get_content.php?response_format=json&content_type=files&folder_key=${FOLDER_KEY}`);
+        const f0 = (((j || {}).response || {}).folder_content || {}).files || [];
+        if (f0[0]) fields = Object.keys(f0[0]).filter((k) => /date|time|created|updated|revision|modified/i.test(k)).map((k) => `${k}=${String(f0[0][k]).slice(0, 25)}`);
+      } catch {
+        fields = [];
+      }
       return {
+        listingDateFields: fields,
         systemInfo: info,
         loginEndpoint: auth,
         folder: picked ? { ok: true, sitePicks: picked.name, sizeMB: picked.sizeMB, date: picked.date } : { ok: false }
@@ -494,15 +506,16 @@ export function createClient({
         throw new MirrorError("the release file is too small to be an APK", { fatal: true });
       }
       let quickkey, how;
-      if (existing && size && existing.size === size) {
-        await res.body.cancel().catch(() => {});
-        quickkey = existing.quickkey;
-        how = "already-there";
-      } else {
-        const buf = await readApk(res);
-        const key = await uploadSimple(buf, name, existing ? "replace" : "keep");
+      const buf = await readApk(res);
+      const key = await uploadSimple(buf, name, existing ? "replace" : "keep");
+      try {
         quickkey = await pollUpload(key);
         how = existing ? "replaced" : "uploaded";
+      } catch (e) {
+        // نفس المحتوى موجود أصلاً بنفس الاسم: لا شيء يتغير
+        if (!(existing && e instanceof MirrorError && e.code === 13)) throw e;
+        quickkey = existing.quickkey;
+        how = "already-there";
       }
       await ensurePublic(quickkey);
       const picked = await sitePick();
