@@ -93,8 +93,10 @@ jobs:
   mediafire:
     needs: build
     if: github.ref_name == 'main' || github.ref_name == 'Test'
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/mediafire.yml
     with:
       tag: ${{ github.ref_name == 'main' && 'latest' || 'test' }}
       mode: ${{ github.ref_name == 'main' && 'upload' || 'check' }}
-    secrets: inherit

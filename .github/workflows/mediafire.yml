@@ -1,25 +1,30 @@
 name: Mirror APK to MediaFire
-# يرفع نسخة التطبيق المنشورة على GitHub إلى مجلد MediaFire الذي يفتحه زر التحميل في الموقع.
-# - يُستدعى تلقائياً من بناء التطبيق: فرع main = رفع النسخة الرسمية، فرع Test = فحص الاتصال فقط.
-# - ويمكن تشغيله يدوياً من تبويب Actions لرفع آخر نسخة رسمية أو لفحص الاتصال، بلا بناء جديد.
-# يحتاج سرّين في إعدادات المستودع: MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. بدونهما يتخطّى الرفع بهدوء.
+# يرفع نسخة التطبيق الرسمية إلى مجلد MediaFire الذي يفتحه زر التحميل في الموقع.
+# MediaFire لا يجيب خوادم GitHub إطلاقاً، لذلك يتم الرفع من Cloudflare عبر /api/mirror،
+# ويثبت GitHub هويته بشهادة OIDC يوقّعها بنفسه (لا كلمات سر مشتركة).
+# - من بناء التطبيق: main = رفع النسخة الرسمية، Test = فحص فقط.
+# - أي تعديل على كود الرفع في Test يُفحص تلقائياً.
+# - يدوياً من تبويب Actions: check (فحص) أو upload (رفع آخر نسخة رسمية بلا بناء جديد).
+# بيانات حساب MediaFire تُحفظ في Cloudflare: MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD.
 on:
   workflow_call:
     inputs:
       tag:
-        description: GitHub release tag to mirror (latest or test)
+        description: GitHub release tag (latest or test)
         type: string
         required: true
       mode:
         description: upload or check
         type: string
         required: true
-  # أي تعديل على كود الرفع في فرع Test يُفحص تلقائياً (فحص فقط، بلا رفع أو حذف)
   push:
     branches: [Test]
     paths:
       - .github/workflows/mediafire.yml
-      - .github/scripts/mediafire-upload.mjs
+      - .github/scripts/mediafire-mirror.mjs
+      - website/functions/api/mirror.js
+      - website/lib/mediafire-mirror.js
+      - website/lib/github-oidc.js
   workflow_dispatch:
     inputs:
       mode:
@@ -29,61 +34,40 @@ on:
         default: check
 permissions:
   contents: read
+  id-token: write
 jobs:
   mirror:
     name: MediaFire (${{ inputs.mode || 'check' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     concurrency:
       group: mediafire-mirror
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: |
-            .github/scripts
-            website/lib
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/scripts
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Download the APK from the GitHub release
+      - name: Read the build number of the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || 'latest' }}
         run: |
           set -euo pipefail
           case "$TAG" in latest|test) ;; *) echo "::error::unexpected tag $TAG"; exit 1;; esac
-          mkdir -p "$RUNNER_TEMP/apk"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern EmadShettos-PoolAim.apk --dir "$RUNNER_TEMP/apk" --clobber
           BUILD=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body' | sed -n 's/.*build=\([0-9][0-9]*\).*/\1/p' | head -n1)
           if [ -z "$BUILD" ]; then echo "::error::build number not found in release $TAG"; exit 1; fi
           echo "release $TAG = build $BUILD"
-          echo "MF_FILE=$RUNNER_TEMP/apk/EmadShettos-PoolAim.apk" >> "$GITHUB_ENV"
-          echo "MF_NAME=PoolAimEasy-1.0.$BUILD.apk" >> "$GITHUB_ENV"
-      - name: Send to MediaFire
+          echo "MF_BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "MF_TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Send to MediaFire through Cloudflare
         env:
-          MF_EMAIL: ${{ secrets.MEDIAFIRE_EMAIL }}
-          MF_PASSWORD: ${{ secrets.MEDIAFIRE_PASSWORD }}
-          MF_APP_ID: ${{ secrets.MEDIAFIRE_APP_ID }}
-          MF_API_KEY: ${{ secrets.MEDIAFIRE_API_KEY }}
-          MF_FOLDER_KEY: 5rysz7yk3nrnd
+          # main يستخدم الموقع الرسمي، وأي فرع آخر يستخدم نسخة التجربة على Cloudflare
+          MF_ENDPOINT: ${{ github.ref_name == 'main' && 'https://poolaimeasy.pages.dev/api/mirror' || 'https://test.poolaimeasy.pages.dev/api/mirror' }}
           MF_MODE: ${{ inputs.mode || 'check' }}
-          # بعد كل رفع ناجح يبقى في المجلد آخر نسخة فقط، وتُنقل بقية ملفات APK إلى سلة MediaFire
-          # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). غيّر الرقم لإبقاء أكثر، أو 0 لإيقاف الحذف.
+          # يبقى في المجلد آخر نسخة فقط، وتُنقل بقية ملفات APK إلى سلة MediaFire
+          # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). 0 = إيقاف الحذف.
           MF_KEEP: 1
-        run: node .github/scripts/mediafire-upload.mjs
-      - name: Network diagnostics (only when the step above failed)
-        if: failure()
-        run: |
-          set +e
-          echo "--- DNS"; getent ahosts www.mediafire.com | awk '{print $1}' | sort -u
-          probe() { curl "$@" -sS -o /tmp/body -w 'http=%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s first-byte=%{time_starttransfer}s total=%{time_total}s\n' --connect-timeout 8 --max-time 25; echo "exit=$?"; head -c 300 /tmp/body 2>/dev/null; echo; }
-          for v in 4 6; do
-            echo "--- IPv$v GET system/get_info"; probe -$v 'https://www.mediafire.com/api/1.5/system/get_info.php?response_format=json'
-          done
-          echo "--- GET public folder listing"; probe -4 'https://www.mediafire.com/api/1.5/folder/get_content.php?response_format=json&content_type=files&folder_key=5rysz7yk3nrnd'
-          echo "--- POST login with fake credentials"; probe -4 -d 'email=nobody%40example.com&password=x&application_id=42511&signature=0&token_version=2&response_format=json' 'https://www.mediafire.com/api/1.5/user/get_session_token.php'
-          echo "--- GET login with fake credentials"; probe -4 'https://www.mediafire.com/api/1.5/user/get_session_token.php?email=nobody%40example.com&password=x&application_id=42511&signature=0&token_version=2&response_format=json'
-          echo "--- node fetch GET system/get_info"
-          node -e 'const t=Date.now();fetch("https://www.mediafire.com/api/1.5/system/get_info.php?response_format=json",{signal:AbortSignal.timeout(20000)}).then(async r=>console.log("node http",r.status,(Date.now()-t)+"ms",(await r.text()).slice(0,120))).catch(e=>console.log("node error",e.name,e.cause&&e.cause.code,(Date.now()-t)+"ms"))'
+        run: node .github/scripts/mediafire-mirror.mjs
