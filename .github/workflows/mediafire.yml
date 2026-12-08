@@ -1,0 +1,94 @@
+name: Mirror APK to MediaFire
+# يرفع نسخة التطبيق الرسمية إلى مجلد MediaFire الذي يفتحه زر التحميل في الموقع.
+# MediaFire لا يجيب خوادم GitHub إطلاقاً، لذلك يتم الرفع من Cloudflare عبر /api/mirror،
+# ويثبت GitHub هويته بشهادة OIDC يوقّعها بنفسه (لا كلمات سر مشتركة).
+# - من بناء التطبيق: main = رفع النسخة الرسمية، Test = فحص فقط (لا يغيّر شيئاً).
+# - أي تعديل على كود الرفع في Test يُفحص تلقائياً.
+# - يدوياً من تبويب Actions: check (فحص) أو upload (رفع آخر نسخة رسمية بلا بناء جديد).
+# بيانات حساب MediaFire تُحفظ في Cloudflare (Settings > Variables and secrets، بيئة Production):
+# MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. أي تعديل عليها يعمل من النشر التالي للموقع الرسمي.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: GitHub release tag (latest or test)
+        type: string
+        required: true
+      mode:
+        description: upload or check
+        type: string
+        required: true
+  push:
+    branches: [Test]
+    paths:
+      - .github/workflows/mediafire.yml
+      - .github/scripts/mediafire-mirror.mjs
+      - website/functions/api/mirror.js
+      - website/lib/mediafire-mirror.js
+      - website/lib/github-oidc.js
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "upload = ارفع آخر نسخة رسمية الآن | check = افحص الاتصال فقط بلا تغيير"
+        type: choice
+        options: [upload, check]
+        default: check
+permissions:
+  contents: read
+  checks: read
+  id-token: write
+jobs:
+  mirror:
+    name: MediaFire (${{ inputs.mode || 'check' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: mediafire-mirror
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read the build number of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in latest|test) ;; *) echo "::error::unexpected tag $TAG"; exit 1;; esac
+          BUILD=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body' | sed -n 's/.*build=\([0-9][0-9]*\).*/\1/p' | head -n1)
+          if [ -z "$BUILD" ]; then echo "::error::build number not found in release $TAG"; exit 1; fi
+          echo "release $TAG = build $BUILD"
+          echo "MF_BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "MF_TAG=$TAG" >> "$GITHUB_ENV"
+      # الموقع الرسمي ينشر من main فقط، لذلك ننتظر نشر نفس الإصدار عند التشغيل من main
+      - name: Wait until Cloudflare has deployed this commit
+        if: github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 40); do
+            S=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '[.check_runs[]|select(.name=="Cloudflare Pages")][0]|(.status // "") + " " + (.conclusion // "")' 2>/dev/null || echo "")
+            case "$S" in
+              "completed success"*) echo "Cloudflare deployed $GITHUB_SHA"; exit 0;;
+              completed*) echo "::warning::Cloudflare deployment of this commit ended with: $S"; exit 0;;
+            esac
+            echo "waiting for Cloudflare (${S:-not started})…"; sleep 15
+          done
+          echo "::warning::Cloudflare did not report a deployment for this commit in 10 minutes; continuing"
+      - name: Send to MediaFire through Cloudflare
+        env:
+          # كل الطلبات تذهب إلى الموقع الرسمي، حيث بيانات MediaFire محفوظة (بيئة Production).
+          # نسخة التجربة على Cloudflare محمية بتسجيل دخول (Preview access) ولا تحمل البيانات.
+          MF_ENDPOINT: https://poolaimeasy.pages.dev/api/mirror
+          # من main يجب أن تكون الدالة منشورة؛ من غير main يكفي تنبيه إن لم تُنشر بعد (تُنشر عند الدمج)
+          MF_REQUIRE_DEPLOYED: ${{ github.ref_name == 'main' && '1' || '0' }}
+          MF_MODE: ${{ inputs.mode || 'check' }}
+          # يبقى في المجلد آخر نسخة فقط، وتُنقل بقية ملفات APK إلى سلة MediaFire
+          # (النسخ الأقدم متاحة 90 يوماً في صفحة كل تشغيل في تبويب Actions). 0 = إيقاف الحذف.
+          MF_KEEP: 1
+        run: node .github/scripts/mediafire-mirror.mjs
