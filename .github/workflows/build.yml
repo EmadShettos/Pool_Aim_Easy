@@ -99,5 +99,6 @@ jobs:
       id-token: write
     uses: ./.github/workflows/mediafire.yml
     with:
-      tag: ${{ github.ref_name == 'main' && 'latest' || 'test' }}
+      # الرفع دائماً للنسخة الرسمية؛ وفحص Test يصف حالة النسخة الرسمية أيضاً
+      tag: latest
       mode: ${{ github.ref_name == 'main' && 'upload' || 'check' }}

@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 2;
+export const MIRROR_API_VERSION = 3;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -13,7 +13,7 @@ const KEY_RE = /^[a-z0-9]{6,32}$/i;
 const API_TIMEOUT_MS = 25_000;
 const TRANSFER_TIMEOUT_MS = 180_000;
 const MAX_POLLS = 20;
-const MAX_DELETE_PER_CALL = 40; // حد طلبات Cloudflare المجاني 50 طلباً فرعياً لكل تشغيلة
+const MAX_DELETE_PER_CALL = 35; // حد Cloudflare المجاني 50 طلباً فرعياً: دخول + شهادة + 5 صفحات قائمة + 35 حذفاً + فحص = 43
 const MAX_LIST_CHUNKS = 5;
 
 export class MirrorError extends Error {
@@ -103,7 +103,8 @@ export function createClient({
     try {
       return JSON.parse(text);
     } catch {
-      throw new MirrorError(`MediaFire returned non-JSON (HTTP ${res.status})`);
+      // رد 4xx غير JSON (مثل مسار غير موجود) يعني أن الطلب لم يُنفَّذ، فيمكن تجربة بديل
+      throw new MirrorError(`MediaFire returned non-JSON (HTTP ${res.status})`, { code: res.status < 500 ? `http${res.status}` : null });
     }
   }
 
@@ -147,15 +148,23 @@ export function createClient({
     sess = { token: String(ok.session_token), secret: BigInt(String(ok.secret_key)), time: String(ok.time) };
   }
 
-  async function call(action, params = {}) {
-    if (!sess) await login();
-    const uri = `/api/${VER}/${action}.php`;
+  // توقيع جلسة النوع 2: MD5(secret mod 256 + time + URI) ثم تدوير المفتاح عند new_key=yes
+  function signedQuery(uri, params) {
     const query = new URLSearchParams({ session_token: sess.token, ...params, response_format: "json" }).toString();
-    const sig = md5(String(sess.secret % 256n) + sess.time + uri + "?" + query);
-    const json = await http(`${API}${uri}?${query}&signature=${sig}`);
+    return `${query}&signature=${md5(String(sess.secret % 256n) + sess.time + uri + "?" + query)}`;
+  }
+
+  function afterSigned(json) {
     if (json && json.response && json.response.new_key === "yes") {
       sess.secret = (sess.secret * 16807n) % 2147483647n;
     }
+  }
+
+  async function call(action, params = {}) {
+    if (!sess) await login();
+    const uri = `/api/${VER}/${action}.php`;
+    const json = await http(`${API}${uri}?${signedQuery(uri, params)}`);
+    afterSigned(json);
     return unwrap(json, action);
   }
 
@@ -194,9 +203,19 @@ export function createClient({
   }
 
   async function pollUpload(key) {
+    let signed = false;
     for (let i = 0; i < MAX_POLLS; i++) {
-      const json = await http(`${API}/api/${VER}/upload/poll_upload.php?key=${encodeURIComponent(key)}&response_format=json`);
-      const d = unwrap(json, "upload/poll_upload").doupload || {};
+      let d;
+      if (!signed) {
+        try {
+          const json = await http(`${API}/api/${VER}/upload/poll_upload.php?key=${encodeURIComponent(key)}&response_format=json`);
+          d = unwrap(json, "upload/poll_upload").doupload || {};
+        } catch (e) {
+          if (!e.code || e.fatal) throw e;
+          signed = true; // MediaFire يطلب جلسة لهذا الطلب
+        }
+      }
+      if (signed) d = (await call("upload/poll_upload", { key })).doupload || {};
       if (d.result !== undefined && String(d.result) !== "0") throw new MirrorError(`upload/poll_upload: result ${d.result}`);
       const fe = Number(d.fileerror || 0);
       if (fe) throw new MirrorError(`MediaFire refused the file (fileerror ${fe})`, { fatal: fe !== 16, code: fe });
@@ -241,18 +260,62 @@ export function createClient({
     return { res, size };
   }
 
-  async function uploadBody(res, size) {
-    // بث مباشر من GitHub إلى MediaFire بلا تخزين في الذاكرة (FixedLengthStream متاح في Cloudflare)
-    if (size > 0 && typeof FixedLengthStream === "function") {
-      const { readable, writable } = new FixedLengthStream(size);
-      res.body.pipeTo(writable).catch(() => {});
-      return readable;
-    }
+  // الملف (~2MB) يُقرأ في الذاكرة: نتحقق أنه APK فعلاً، ويمكن إعادة إرساله إن احتجنا طريقة بديلة
+  async function readApk(res) {
     const buf = new Uint8Array(await res.arrayBuffer());
     if (buf.length < 100 * 1024 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
       throw new MirrorError("the release file does not look like an APK", { fatal: true });
     }
     return buf;
+  }
+
+  // upload/simple بالطريقة الموثّقة (رمز رفع)، ثم بدائل آمنة إن رفضها MediaFire صراحةً.
+  // أعطال الشبكة/الخادم لا تُجرَّب لها بدائل (قد يكون الرفع تم)، بل يعيد GitHub العملية كاملة ويكتشف الملف بالاسم.
+  async function uploadSimple(buf, name, onDuplicate) {
+    const tries = [
+      { label: "upload token, API 1.5", ver: VER, auth: "action" },
+      { label: "signed session, API 1.5", ver: VER, auth: "signed" },
+      { label: "upload token, API 1.4", ver: "1.4", auth: "action" }
+    ];
+    const errors = [];
+    let actionToken = null;
+    for (const t of tries) {
+      try {
+        const uri = `/api/${t.ver}/upload/simple.php`;
+        const base = { folder_key: FOLDER_KEY, action_on_duplicate: onDuplicate };
+        let query;
+        if (t.auth === "action") {
+          if (!actionToken) {
+            const tok = await call("user/get_action_token", { type: "upload", lifespan: "60" });
+            actionToken = String(tok.action_token || "");
+            if (!actionToken) throw new MirrorError("no upload token", { code: "token" });
+          }
+          query = new URLSearchParams({ session_token: actionToken, ...base, response_format: "json" }).toString();
+        } else {
+          if (!sess) await login();
+          query = signedQuery(uri, base);
+        }
+        const json = await http(
+          `${API}${uri}?${query}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream", "x-filename": name, "x-filesize": String(buf.length) },
+            body: buf
+          },
+          TRANSFER_TIMEOUT_MS
+        );
+        if (t.auth === "signed") afterSigned(json);
+        const d = unwrap(json, "upload/simple").doupload || {};
+        if (String(d.result) !== "0" || !d.key) {
+          throw new MirrorError(`rejected (doupload result ${d.result ?? "?"})`, { code: `doupload${d.result}` });
+        }
+        return String(d.key);
+      } catch (e) {
+        if (e.fatal || !e.code) throw e;
+        errors.push(`${t.label}: ${e.message}`);
+      }
+    }
+    throw new MirrorError(`MediaFire refused every upload method: ${errors.join(" | ")}`);
   }
 
   return {
@@ -322,33 +385,9 @@ export function createClient({
         quickkey = existing.quickkey;
         how = "already-there";
       } else {
-        const at = await call("user/get_action_token", { type: "upload", lifespan: "60" });
-        const actionToken = String(at.action_token || "");
-        if (!actionToken) throw new MirrorError("no upload token");
-        const body = await uploadBody(res, size);
-        const length = size || body.length;
-        const q = new URLSearchParams({
-          session_token: actionToken,
-          folder_key: FOLDER_KEY,
-          action_on_duplicate: existing ? "replace" : "keep",
-          response_format: "json"
-        });
-        const json = await http(
-          `${API}/api/${VER}/upload/simple.php?${q}`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "x-filename": name,
-              "x-filesize": String(length)
-            },
-            body
-          },
-          TRANSFER_TIMEOUT_MS
-        );
-        const d = unwrap(json, "upload/simple").doupload || {};
-        if (String(d.result) !== "0" || !d.key) throw new MirrorError(`upload rejected (doupload result ${d.result ?? "?"})`);
-        quickkey = await pollUpload(String(d.key));
+        const buf = await readApk(res);
+        const key = await uploadSimple(buf, name, existing ? "replace" : "keep");
+        quickkey = await pollUpload(key);
         how = existing ? "replaced" : "uploaded";
       }
       await ensurePublic(quickkey);
