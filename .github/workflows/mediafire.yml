@@ -5,7 +5,8 @@ name: Mirror APK to MediaFire
 # - من بناء التطبيق: main = رفع النسخة الرسمية، Test = فحص فقط.
 # - أي تعديل على كود الرفع في Test يُفحص تلقائياً.
 # - يدوياً من تبويب Actions: check (فحص) أو upload (رفع آخر نسخة رسمية بلا بناء جديد).
-# بيانات حساب MediaFire تُحفظ في Cloudflare: MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD.
+# بيانات حساب MediaFire تُحفظ في Cloudflare (Settings > Variables and secrets) لبيئتي Production و Preview:
+# MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD. أي تعديل عليها يعمل من النشر التالي.
 on:
   workflow_call:
     inputs:
