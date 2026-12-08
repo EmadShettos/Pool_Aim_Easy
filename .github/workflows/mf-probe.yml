@@ -1,0 +1,25 @@
+name: MediaFire network probe (temporary)
+on:
+  push:
+    branches: [Test]
+    paths: [.github/workflows/mf-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e
+          echo "public IP: $(curl -s --max-time 10 https://api.ipify.org)"
+          for u in 'https://www.mediafire.com/api/1.5/system/get_info.php?response_format=json' \
+                   'https://www.mediafire.com/api/1.5/folder/get_content.php?response_format=json&content_type=files&folder_key=5rysz7yk3nrnd'; do
+            curl -4 -sS -o body.txt -w 'http=%{http_code} first-byte=%{time_starttransfer}s total=%{time_total}s\n' --connect-timeout 8 --max-time 20 "$u"
+            head -c 150 body.txt; echo
+          done
