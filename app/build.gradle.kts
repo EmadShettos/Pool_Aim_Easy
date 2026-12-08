@@ -27,7 +27,7 @@ android {
         // نسخة التجربة: اسم حزمة مختلف لتُثبَّت بجانب النسخة الرسمية دون أن تمسّها
         applicationIdSuffix = if (updateChannel == "test") ".test" else ""
         manifestPlaceholders["appLabel"] =
-            if (updateChannel == "test") "Pool Aim Shettos TEST" else "Pool Aim Shettos"
+            if (updateChannel == "test") "Pool Aim Easy TEST" else "Pool Aim Easy"
         buildConfigField("String", "UPDATE_TAG", "\"$updateChannel\"")
         buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
     }

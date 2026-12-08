@@ -94,18 +94,20 @@ class BannerView(ctx: Context) : View(ctx) {
         p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         p.textAlign = Paint.Align.LEFT
         p.textSize = 100f
-        val full = p.measureText("Pool Aim Shettos")
+        // اسم التطبيق على صورة اللوحة: «Pool Aim » بالأبيض و«Easy» بالذهبي
+        val partA = "Pool Aim "
+        val partB = "Easy"
+        val full = p.measureText(partA + partB)
         val size = min(100f * (w * 0.86f) / full, w * 0.11f)
         p.textSize = size
-        val partA = "Pool Aim "
         val wA = p.measureText(partA)
-        val wB = p.measureText("Shettos")
+        val wB = p.measureText(partB)
         val x0 = (w - (wA + wB)) / 2f
         val base = size * 1.25f + 6 * d
         p.color = Color.WHITE
         c.drawText(partA, x0, base, p)
         p.color = gold
-        c.drawText("Shettos", x0 + wA, base, p)
+        c.drawText(partB, x0 + wA, base, p)
     }
 }
 
@@ -210,7 +212,7 @@ class MainActivity : Activity() {
             val old = sp.getLong(KEY_DM_ID, -1L)
             if (old != -1L) runCatching { dm.remove(old) }
             val req = DownloadManager.Request(Uri.parse(apkUrl ?: FALLBACK_APK)).apply {
-                setTitle(if (ar()) "تحديث Pool Aim Shettos" else "Pool Aim Shettos update")
+                setTitle(if (ar()) "تحديث ${AppConfig.APP_NAME}" else "${AppConfig.APP_NAME} update")
                 setDescription(if (ar()) "اضغط بعد اكتمال التنزيل للتثبيت" else "Tap when finished to install")
                 setMimeType(APK_MIME)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -345,7 +347,7 @@ class MainActivity : Activity() {
     private val RELEASE_API = "https://api.github.com/repos/EmadShettos/Pool_Aim_Easy/releases/tags/${BuildConfig.UPDATE_TAG}"
     private val FALLBACK_APK = "https://github.com/EmadShettos/Pool_Aim_Easy/releases/download/${BuildConfig.UPDATE_TAG}/EmadShettos-PoolAim.apk"
     private val APK_MIME = "application/vnd.android.package-archive"
-    private val MANUAL_APK_NAME = "PoolAimShettos-update.apk"
+    private val MANUAL_APK_NAME = "PoolAimEasy-update.apk"
     private val KEY_DM_ID = "update_dm_id"
     private val PRIVACY_URL = "https://www.termsfeed.com/live/62a09e53-631e-42b3-b6dc-76bc545e19ba"
 

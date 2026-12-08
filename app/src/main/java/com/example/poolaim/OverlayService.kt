@@ -536,9 +536,9 @@ class OverlayService : Service() {
     private fun startAsForeground() {
         val ch = "pool_aim"
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(ch, "Pool Aim Shettos", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(ch, AppConfig.APP_NAME, NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, ch)
-            .setContentTitle("Pool Aim Shettos is running")
+            .setContentTitle(if (Lang.isAr(this)) "${AppConfig.APP_NAME} يعمل الآن" else "${AppConfig.APP_NAME} is running")
             .setSmallIcon(android.R.drawable.sym_def_app_icon)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
