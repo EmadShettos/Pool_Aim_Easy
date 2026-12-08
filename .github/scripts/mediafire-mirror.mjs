@@ -8,7 +8,7 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 4; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 5; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
@@ -125,6 +125,14 @@ export async function main(env = process.env, deps = {}) {
           "- بيانات الحساب في Cloudflare: لم تُضف بعد"
         ]);
         return { reachable: true, configured: false };
+      }
+      // تشخيص بتسجيل دخول واحد (بلا إعادة محاولة): يبيّن أي خطوة تفشل ولماذا
+      const dg = await call({ mode: "diag" });
+      for (const st of dg.steps) log(`diag ${st.ok ? "OK  " : "FAIL"} ${st.step} (${st.ms}ms)${st.ok ? " " + JSON.stringify(Object.fromEntries(Object.entries(st).filter(([k]) => !["step", "ok", "ms"].includes(k)))) : ": " + st.error}`);
+      const bad = dg.steps.find((st) => !st.ok);
+      if (bad) {
+        await summary(["### MediaFire (فحص)", `- فشلت خطوة ${bad.step}: ${bad.error}`]);
+        throw new CallError(`MediaFire ${bad.step} failed: ${bad.error}`, { fatal: true });
       }
       const c = await withRetry(() => call({ mode: "check", build, keep }), "check");
       log(`check OK: folder "${c.folder.name}" (${c.folder.privacy}); ${c.name} ${c.exists ? "already there" : "would be uploaded"}`);
