@@ -1,6 +1,6 @@
 // POST /api/mirror — يستدعيه GitHub Actions فقط (بشهادة OIDC) لرفع النسخة الرسمية إلى MediaFire.
 // أسرار Cloudflare المطلوبة: MEDIAFIRE_EMAIL و MEDIAFIRE_PASSWORD (واختيارياً MEDIAFIRE_APP_ID و MEDIAFIRE_API_KEY).
-// الأوضاع: probe (تشخيص بلا بيانات دخول) | check (فحص بلا تغيير) | upload | cleanup
+// الأوضاع: probe (تشخيص بلا بيانات دخول) | diag (تشخيص بتسجيل دخول واحد) | check (فحص بلا تغيير) | upload | cleanup
 
 import { verifyGithubOidc } from "../../lib/github-oidc.js";
 import { createClient, REPO, MIRROR_API_VERSION, MirrorError } from "../../lib/mediafire-mirror.js";
@@ -47,7 +47,7 @@ export async function onRequestPost({ request, env }, deps = {}) {
     return json({ ok: false, error: "invalid JSON" }, 400);
   }
   const mode = String((body && body.mode) || "");
-  if (!["probe", "check", "upload", "cleanup"].includes(mode)) return json({ ok: false, error: "invalid mode" }, 400);
+  if (!["probe", "diag", "check", "upload", "cleanup"].includes(mode)) return json({ ok: false, error: "invalid mode" }, 400);
 
   const configured = Boolean(env.MEDIAFIRE_EMAIL && env.MEDIAFIRE_PASSWORD);
   const client = createClient({
@@ -61,6 +61,7 @@ export async function onRequestPost({ request, env }, deps = {}) {
 
   if (mode === "probe") return json({ ok: true, mode, configured, ...(await client.probe()) });
   if (!configured) return json({ ok: false, error: "not_configured" }, 503);
+  if (mode === "diag") return json({ ok: true, mode, ...(await client.diag()) });
 
   const keep = intIn(body.keep ?? 1, 0, 10);
   if (keep === null) return json({ ok: false, error: "invalid keep" }, 400);

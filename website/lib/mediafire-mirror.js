@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 4;
+export const MIRROR_API_VERSION = 5;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -15,6 +15,26 @@ const TRANSFER_TIMEOUT_MS = 180_000;
 const MAX_POLLS = 20;
 const MAX_DELETE_PER_CALL = 35; // حد Cloudflare المجاني 50 طلباً فرعياً: دخول + شهادة + 5 صفحات قائمة + 35 حذفاً + فحص = 43
 const MAX_LIST_CHUNKS = 5;
+
+// وصف آمن لرد غير متوقع: الحالة ورقم مرجع Cloudflare وعنوان/مقتطف الصفحة، بلا أي رموز أو بيانات دخول
+export function describeReply(res, text) {
+  const title = (String(text).match(/<title[^>]*>([^<]{0,120})<\/title>/i) || [])[1] || "";
+  const plain = String(text)
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[a-f0-9]{24,}/gi, "…")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+  return {
+    status: res.status,
+    type: String(res.headers.get("content-type") || "").split(";")[0],
+    ray: String(res.headers.get("cf-ray") || ""),
+    server: String(res.headers.get("server") || ""),
+    title: title.trim(),
+    snippet: plain
+  };
+}
 
 export class MirrorError extends Error {
   constructor(message, { fatal = false, code = null } = {}) {
@@ -111,9 +131,16 @@ export function createClient({
       json = null;
     }
     if (json && typeof json === "object") return { json, text, status: res.status };
-    if (res.status >= 500 && res.status < 600) throw new MirrorError(`MediaFire HTTP ${res.status}`);
+    const d = describeReply(res, text);
+    const where = `${new URL(url).pathname}`;
+    const detail = `${where} → HTTP ${d.status}${d.ray ? `, ray ${d.ray}` : ""}${d.title ? `, "${d.title}"` : d.snippet ? `, "${d.snippet}"` : ""}`;
+    if (res.status === 403 || res.status === 429) {
+      // حماية MediaFire رفضت الطلب: لا نعيد المحاولة أبداً (التكرار قد يقفل الحساب أو يطيل الحظر)
+      throw new MirrorError(`MediaFire blocked the request (${detail})`, { fatal: true, code: `http${res.status}` });
+    }
+    if (res.status >= 500 && res.status < 600) throw new MirrorError(`MediaFire server error (${detail})`);
     // رد غير JSON (مثل مسار غير موجود) يعني أن الطلب لم يُنفَّذ، فيمكن تجربة بديل
-    throw new MirrorError(`MediaFire returned non-JSON (HTTP ${res.status})`, { code: `http${res.status}` });
+    throw new MirrorError(`MediaFire returned non-JSON (${detail})`, { code: `http${res.status}` });
   }
 
   function unwrap(json, action) {
@@ -368,6 +395,38 @@ export function createClient({
         loginEndpoint: auth,
         folder: picked ? { ok: true, sitePicks: picked.name, sizeMB: picked.sizeMB, date: picked.date } : { ok: false }
       };
+    },
+
+    // تشخيص بتسجيل دخول واحد فقط: يبيّن أي خطوة فشلت ولماذا، بلا رموز أو بيانات دخول في النتيجة
+    async diag() {
+      const steps = [];
+      const step = async (name, fn) => {
+        const t0 = Date.now();
+        try {
+          const info = await fn();
+          steps.push({ step: name, ok: true, ms: Date.now() - t0, ...(info || {}) });
+          return true;
+        } catch (e) {
+          steps.push({ step: name, ok: false, ms: Date.now() - t0, error: String((e && e.message) || e) });
+          return false;
+        }
+      };
+      const loggedIn = await step("login", async () => {
+        await login();
+        return {};
+      });
+      if (loggedIn) {
+        await step("folder/get_info", async () => {
+          const f = await folderInfo();
+          return { folder: f.name, privacy: f.privacy };
+        });
+        await step("folder/get_content", async () => ({ apkFiles: (await listApks()).length }));
+        await step("user/get_action_token", async () => {
+          const tok = await call("user/get_action_token", { type: "upload", lifespan: "5" });
+          return { tokenIssued: Boolean(tok.action_token) };
+        });
+      }
+      return { steps };
     },
 
     async check({ build, keep }) {
