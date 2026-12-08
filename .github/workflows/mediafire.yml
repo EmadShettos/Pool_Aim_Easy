@@ -14,6 +14,12 @@ on:
         description: upload or check
         type: string
         required: true
+  # أي تعديل على كود الرفع في فرع Test يُفحص تلقائياً (فحص فقط، بلا رفع أو حذف)
+  push:
+    branches: [Test]
+    paths:
+      - .github/workflows/mediafire.yml
+      - .github/scripts/mediafire-upload.mjs
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +31,7 @@ permissions:
   contents: read
 jobs:
   mirror:
-    name: MediaFire (${{ inputs.mode }})
+    name: MediaFire (${{ inputs.mode || 'check' }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
