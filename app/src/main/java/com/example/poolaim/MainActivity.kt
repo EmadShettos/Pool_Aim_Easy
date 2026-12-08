@@ -1156,9 +1156,7 @@ class MainActivity : Activity() {
                     tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
                     tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
                     tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
-                    tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) },
-                    tile("web", if (isAr) "الموقع الرسمي" else "Official website", false) { openWebsite() },
-                    tile("telegram", if (isAr) "قناة التليجرام" else "Telegram channel", false) { openTelegramChannel() }
+                    tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
                 )
                 content.addView(sectionHeader(if (isAr) "أدوات التطبيق" else "App tools", tools.size), lp())
                 content.addView(tileGrid(tools), lp())
