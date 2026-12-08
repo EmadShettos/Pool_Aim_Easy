@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 7;
+export const MIRROR_API_VERSION = 8;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -389,7 +389,8 @@ export function createClient({
 
   return {
     // تشخيص بلا بيانات دخول: هل يجيب MediaFire على Cloudflare؟
-    async probe() {
+    // configured=true: لا داعي لتجربة تسجيل دخول وهمي (diag يسجّل الدخول الحقيقي مرة واحدة)
+    async probe({ configured = false } = {}) {
       const t0 = Date.now();
       let info;
       try {
@@ -400,7 +401,9 @@ export function createClient({
       }
       const t1 = Date.now();
       let auth;
-      try {
+      if (configured) {
+        auth = { answered: true, skipped: true, ms: 0 };
+      } else try {
         const j = await http(
           `${API}/api/${VER}/user/get_session_token.php`,
           {
@@ -460,22 +463,6 @@ export function createClient({
         await step("user/get_action_token", async () => {
           const tok = await call("user/get_action_token", { type: "upload", lifespan: "5" });
           return { tokenIssued: Boolean(tok.action_token) };
-        });
-        await step("file paths (fake key, changes nothing)", async () => {
-          const fake = "zzzzzzzzzzzzzzz";
-          const out = {};
-          for (const action of ["file/get_info", "file/update", "file/delete"]) {
-            for (const ver of FILE_API_PATHS) {
-              const label = `${action}@${ver || "unversioned"}`;
-              try {
-                await call(action, action === "file/update" ? { quick_key: fake, description: "" } : { quick_key: fake }, ver);
-                out[label] = "accepted";
-              } catch (e) {
-                out[label] = isBlocked(e) ? "BLOCKED" : e.code ? `answered (error ${e.code})` : `failed: ${e.message}`;
-              }
-            }
-          }
-          return out;
         });
       }
       return { steps };

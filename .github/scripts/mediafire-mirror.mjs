@@ -8,7 +8,7 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 7; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 8; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
