@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 5;
+export const MIRROR_API_VERSION = 6;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -202,9 +202,9 @@ export function createClient({
     }
   }
 
-  async function call(action, params = {}) {
+  async function call(action, params = {}, ver = VER) {
     if (!sess) await login();
-    const uri = `/api/${VER}/${action}.php`;
+    const uri = ver ? `/api/${ver}/${action}.php` : `/api/${action}.php`;
     const json = await http(`${API}${uri}?${signedQuery(uri, params)}`);
     afterSigned(json);
     return unwrap(json, action);
@@ -270,11 +270,35 @@ export function createClient({
     throw new MirrorError("MediaFire is still processing the upload");
   }
 
-  async function ensurePublic(quickkey) {
-    const info = await call("file/get_info", { quick_key: quickkey });
-    if (String((info.file_info && info.file_info.privacy) || "") !== "public") {
-      await call("file/update", { quick_key: quickkey, privacy: "public" });
+  // طلبات file/* قد يعترضها جدار حماية MediaFire بصفحة تحقق للمتصفحات على مسار معيّن،
+  // فنجرّب نفس الطلب عبر إصدارات الـ API الأخرى قبل الاستسلام (كلها طلبات رسمية موثّقة)
+  const FILE_API_PATHS = [VER, "1.4", ""];
+  const isBlocked = (e) => e instanceof MirrorError && (e.code === "http403" || e.code === "http429");
+  let fileStart = 0; // يتذكر أول مسار نجح حتى لا نكرر المسار المحجوب
+  async function callFile(action, params) {
+    let last;
+    for (let k = 0; k < FILE_API_PATHS.length; k++) {
+      const idx = (fileStart + k) % FILE_API_PATHS.length;
+      try {
+        const r = await call(action, params, FILE_API_PATHS[idx]);
+        fileStart = idx;
+        return r;
+      } catch (e) {
+        if (!isBlocked(e)) {
+          fileStart = idx; // المسار أجاب (ولو بخطأ عادي)، فهو غير محجوب
+          throw e;
+        }
+        last = e;
+      }
     }
+    throw last;
+  }
+
+  // حالة الملف تُقرأ من قائمة المجلد (تعمل دائماً)، ولا نلمس file/update إلا إن لم يكن عاماً
+  async function ensurePublic(quickkey) {
+    const mine = (await listApks()).find((f) => f.quickkey === quickkey);
+    if (mine && mine.privacy === "public") return;
+    await callFile("file/update", { quick_key: quickkey, privacy: "public" });
   }
 
   // نفس الطلب العام الذي يستخدمه زر التحميل في الموقع
@@ -425,6 +449,22 @@ export function createClient({
           const tok = await call("user/get_action_token", { type: "upload", lifespan: "5" });
           return { tokenIssued: Boolean(tok.action_token) };
         });
+        await step("file paths (fake key, changes nothing)", async () => {
+          const fake = "zzzzzzzzzzzzzzz";
+          const out = {};
+          for (const action of ["file/get_info", "file/update", "file/delete"]) {
+            for (const ver of FILE_API_PATHS) {
+              const label = `${action}@${ver || "unversioned"}`;
+              try {
+                await call(action, action === "file/update" ? { quick_key: fake, description: "" } : { quick_key: fake }, ver);
+                out[label] = "accepted";
+              } catch (e) {
+                out[label] = isBlocked(e) ? "BLOCKED" : e.code ? `answered (error ${e.code})` : `failed: ${e.message}`;
+              }
+            }
+          }
+          return out;
+        });
       }
       return { steps };
     },
@@ -488,14 +528,20 @@ export function createClient({
       const targets = plan.remove.slice(0, MAX_DELETE_PER_CALL);
       const deleted = [];
       const failed = [];
-      for (const f of targets) {
+      for (let i = 0; i < targets.length; i++) {
+        const f = targets[i];
         try {
-          await call("file/delete", { quick_key: f.quickkey });
+          await callFile("file/delete", { quick_key: f.quickkey });
           deleted.push(f.filename);
         } catch (e) {
           if (e.code === 110) continue;
           if (!e.code) throw e;
           failed.push(`${f.filename}: ${e.message}`);
+          if (isBlocked(e)) {
+            // كل المسارات محجوبة: بقية الملفات ستُحجب أيضاً، فلا نستهلك الطلبات بلا فائدة
+            for (const rest of targets.slice(i + 1)) failed.push(`${rest.filename}: not attempted (deletion blocked)`);
+            break;
+          }
         }
       }
       const picked = await sitePick();
