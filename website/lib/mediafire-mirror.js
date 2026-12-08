@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 3;
+export const MIRROR_API_VERSION = 4;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -91,7 +91,12 @@ export function createClient({
   const KEY = String(apiKey || "").trim();
   let sess = null;
 
+  // MediaFire يرسل أخطاء الـ API برمز HTTP غير معتاد (مثل 900) مع JSON يشرح الخطأ، لذلك نقرأ JSON أولاً دائماً
   async function http(url, init = {}, timeoutMs = API_TIMEOUT_MS) {
+    return (await httpText(url, init, timeoutMs)).json;
+  }
+
+  async function httpText(url, init = {}, timeoutMs = API_TIMEOUT_MS) {
     let res;
     try {
       res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -99,13 +104,16 @@ export function createClient({
       throw new MirrorError(`network error: ${e && e.name === "TimeoutError" ? "timeout" : (e && e.message) || e}`);
     }
     const text = await res.text();
-    if (res.status >= 500) throw new MirrorError(`MediaFire HTTP ${res.status}`);
+    let json = null;
     try {
-      return JSON.parse(text);
+      json = JSON.parse(text);
     } catch {
-      // رد 4xx غير JSON (مثل مسار غير موجود) يعني أن الطلب لم يُنفَّذ، فيمكن تجربة بديل
-      throw new MirrorError(`MediaFire returned non-JSON (HTTP ${res.status})`, { code: res.status < 500 ? `http${res.status}` : null });
+      json = null;
     }
+    if (json && typeof json === "object") return { json, text, status: res.status };
+    if (res.status >= 500 && res.status < 600) throw new MirrorError(`MediaFire HTTP ${res.status}`);
+    // رد غير JSON (مثل مسار غير موجود) يعني أن الطلب لم يُنفَّذ، فيمكن تجربة بديل
+    throw new MirrorError(`MediaFire returned non-JSON (HTTP ${res.status})`, { code: `http${res.status}` });
   }
 
   function unwrap(json, action) {
@@ -131,7 +139,7 @@ export function createClient({
       token_version: "2",
       response_format: "json"
     });
-    const json = await http(`${API}/api/${VER}/user/get_session_token.php`, {
+    const { json, text } = await httpText(`${API}/api/${VER}/user/get_session_token.php`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString()
@@ -145,7 +153,14 @@ export function createClient({
     }
     const ok = unwrap(json, "login");
     if (!ok.session_token || ok.secret_key === undefined || !ok.time) throw new MirrorError("login: no session token");
-    sess = { token: String(ok.session_token), secret: BigInt(String(ok.secret_key)), time: String(ok.time) };
+    // "time" يدخل في التوقيع حرفياً: نأخذه من النص الخام حتى لا يضيع صفر في نهايته عند تحويله لرقم
+    const rawTime = (text.match(/"time"\s*:\s*"?([0-9]+(?:\.[0-9]+)?)"?/) || [])[1];
+    const rawSecret = (text.match(/"secret_key"\s*:\s*"?([0-9]+)"?/) || [])[1];
+    sess = {
+      token: String(ok.session_token),
+      secret: BigInt(rawSecret || String(ok.secret_key)),
+      time: rawTime || String(ok.time)
+    };
   }
 
   // توقيع جلسة النوع 2: MD5(secret mod 256 + time + URI) ثم تدوير المفتاح عند new_key=yes
