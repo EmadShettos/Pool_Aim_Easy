@@ -35,6 +35,7 @@ on:
         default: check
 permissions:
   contents: read
+  checks: read
   id-token: write
 jobs:
   mirror:
@@ -63,6 +64,20 @@ jobs:
           echo "release $TAG = build $BUILD"
           echo "MF_BUILD=$BUILD" >> "$GITHUB_ENV"
           echo "MF_TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Wait until Cloudflare has deployed this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 40); do
+            S=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '[.check_runs[]|select(.name=="Cloudflare Pages")][0]|(.status // "") + " " + (.conclusion // "")' 2>/dev/null || echo "")
+            case "$S" in
+              "completed success"*) echo "Cloudflare deployed $GITHUB_SHA"; exit 0;;
+              completed*) echo "::warning::Cloudflare deployment of this commit ended with: $S"; exit 0;;
+            esac
+            echo "waiting for Cloudflare (${S:-not started})…"; sleep 15
+          done
+          echo "::warning::Cloudflare did not report a deployment for this commit in 10 minutes; continuing"
       - name: Send to MediaFire through Cloudflare
         env:
           # main يستخدم الموقع الرسمي، وأي فرع آخر يستخدم نسخة التجربة على Cloudflare
