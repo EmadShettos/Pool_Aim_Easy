@@ -140,8 +140,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .copy{grid-area:copy;position:relative;z-index:1}
 .ver{display:inline-block;background:rgba(0,0,0,.28);border:1px solid rgba(242,193,78,.4);color:var(--gold2);border-radius:999px;padding:4px 14px;font-weight:700;font-size:14px}
 .copy h1{font-size:clamp(38px,6vw,66px);margin-top:14px;color:#fff}
-.copy h1 .v{color:var(--gold2);white-space:nowrap;font-size:.62em;vertical-align:.08em}
-.copy h1 sup{font-size:.35em;color:var(--gold2);vertical-align:super}
 .avail{font-family:Cairo,sans-serif;font-weight:800;font-size:clamp(22px,3vw,30px);color:var(--gold2);margin-top:8px}
 .more{grid-area:more;position:relative;z-index:1}
 .more p{color:#d9e9e0;max-width:46ch;margin:14px 0 0;font-size:17px}
@@ -168,7 +166,7 @@ button,input,select,textarea{font:inherit;color:inherit}
         </svg>
         <div class="copy">
           <span class="ver" data-i="pill"></span>
-          <h1><span id="heroName"></span><sup>™</sup> <span id="heroV" class="v"></span></h1>
+          <h1><span id="heroName"></span></h1>
           <div class="avail" data-i="avail"></div>
         </div>
         <div class="more">
@@ -478,7 +476,7 @@ button,input,select,textarea{font:inherit;color:inherit}
    ===================================================================== */
 const SITE_CONFIG = {
   appName: "Pool Aim Easy",
-  version: "v1.0",            // احتياطي فقط: الموقع يعرض تلقائياً رقم آخر إصدار رسمي (مثل v1.0.238) من /download/info
+  version: "v1.0",            // احتياطي لبطاقة التحميل فقط، وهي تعرض تلقائياً رقم آخر إصدار (مثل v1.0.238)
   logo: "assets/logo-160.webp",           // الشعار (مربّع، 160×160 أو أكبر)
   heroImage: "assets/icon-512.webp",       // صورة الواجهة (مربّعة، 1024×1024 مثالية)
 
@@ -983,7 +981,6 @@ const POLICIES = {
   /* ---------- ثوابت الصفحة ---------- */
   $("brandName").textContent = C.appName;
   $("heroName").textContent = C.appName;
-  $("heroV").textContent = C.version;
   document.querySelector(".brand img").src = C.logo;
   $("heroImg").src = C.heroImage;
   $("annCode").textContent = C.announceCode;
@@ -1391,7 +1388,6 @@ const POLICIES = {
   function renderApkMeta() {
     const shown = apkMeta.version ? "v" + apkMeta.version : C.version + (apkMeta.build ? " (" + apkMeta.build + ")" : "");
     $("apkVer").textContent = shown;
-    $("heroV").textContent = apkMeta.version ? "v" + apkMeta.version : C.version;
     $("apkSize").textContent = apkMeta.sizeMB ? apkMeta.sizeMB + " MB" : "—";
     const dt = apkMeta.date ? new Date(String(apkMeta.date).slice(0, 10) + "T12:00:00") : null;
     if (dt && !isNaN(dt)) {
