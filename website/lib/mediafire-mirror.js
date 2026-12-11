@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 8;
+export const MIRROR_API_VERSION = 9;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";

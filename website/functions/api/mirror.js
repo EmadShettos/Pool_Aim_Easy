@@ -4,6 +4,7 @@
 
 import { verifyGithubOidc } from "../../lib/github-oidc.js";
 import { createClient, REPO, MIRROR_API_VERSION, MirrorError } from "../../lib/mediafire-mirror.js";
+import { latestAppVersion } from "../../lib/app-version.js";
 
 export const AUDIENCE = "poolaimeasy-mirror";
 const WORKFLOW = ".github/workflows/mediafire.yml";
@@ -59,7 +60,10 @@ export async function onRequestPost({ request, env }, deps = {}) {
     ...(deps.client || {})
   });
 
-  if (mode === "probe") return json({ ok: true, mode, configured, ...(await client.probe({ configured })) });
+  if (mode === "probe") {
+    const [p, rel] = await Promise.all([client.probe({ configured }), latestAppVersion(deps.version || {})]);
+    return json({ ok: true, mode, configured, siteVersion: rel ? rel.version + (rel.stale ? " (stale)" : "") + " via " + rel.source : null, ...p });
+  }
   if (!configured) return json({ ok: false, error: "not_configured" }, 503);
   if (mode === "diag") return json({ ok: true, mode, ...(await client.diag()) });
 
