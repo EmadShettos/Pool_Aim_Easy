@@ -140,7 +140,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .copy{grid-area:copy;position:relative;z-index:1}
 .ver{display:inline-block;background:rgba(0,0,0,.28);border:1px solid rgba(242,193,78,.4);color:var(--gold2);border-radius:999px;padding:4px 14px;font-weight:700;font-size:14px}
 .copy h1{font-size:clamp(38px,6vw,66px);margin-top:14px;color:#fff}
-.copy h1 .v{color:var(--gold2);white-space:nowrap}
+.copy h1 .v{color:var(--gold2);white-space:nowrap;font-size:.62em;vertical-align:.08em}
 .copy h1 sup{font-size:.35em;color:var(--gold2);vertical-align:super}
 .avail{font-family:Cairo,sans-serif;font-weight:800;font-size:clamp(22px,3vw,30px);color:var(--gold2);margin-top:8px}
 .more{grid-area:more;position:relative;z-index:1}
@@ -478,7 +478,7 @@ button,input,select,textarea{font:inherit;color:inherit}
    ===================================================================== */
 const SITE_CONFIG = {
   appName: "Pool Aim Easy",
-  version: "v1.0",
+  version: "v1.0",            // احتياطي فقط: الموقع يعرض تلقائياً رقم آخر إصدار رسمي (مثل v1.0.238) من /download/info
   logo: "assets/logo-160.webp",           // الشعار (مربّع، 160×160 أو أكبر)
   heroImage: "assets/icon-512.webp",       // صورة الواجهة (مربّعة، 1024×1024 مثالية)
 
@@ -1383,9 +1383,15 @@ const POLICIES = {
   });
 
   /* ---------- معلومات ملف APK ---------- */
-  const apkMeta = Object.assign({ build: "", sizeMB: "", date: "" }, C.apkMeta || {});
+  const apkMeta = Object.assign({ build: "", sizeMB: "", date: "", version: "" }, C.apkMeta || {});
+  // رقم آخر إصدار رسمي يأتي من دالة الموقع (/download/info) ويُحفظ ليظهر فوراً في الزيارة التالية
+  const VERSION_RE = /^\d{1,3}\.\d{1,3}\.\d{1,7}$/;
+  const cachedVer = String(store.get("appVersion", "") || "");
+  if (VERSION_RE.test(cachedVer)) apkMeta.version = cachedVer;
   function renderApkMeta() {
-    $("apkVer").textContent = C.version + (apkMeta.build ? " (" + apkMeta.build + ")" : "");
+    const shown = apkMeta.version ? "v" + apkMeta.version : C.version + (apkMeta.build ? " (" + apkMeta.build + ")" : "");
+    $("apkVer").textContent = shown;
+    $("heroV").textContent = apkMeta.version ? "v" + apkMeta.version : C.version;
     $("apkSize").textContent = apkMeta.sizeMB ? apkMeta.sizeMB + " MB" : "—";
     const dt = apkMeta.date ? new Date(String(apkMeta.date).slice(0, 10) + "T12:00:00") : null;
     if (dt && !isNaN(dt)) {
@@ -1403,9 +1409,15 @@ const POLICIES = {
       const r = await fetch(C.apkResolver.replace(/\/$/, "") + "/info", { signal: AbortSignal.timeout(6000) });
       if (!r.ok) return;
       const j = await r.json();
-      if (!j || j.ok !== true) return;
-      if (/^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || ""))) apkMeta.sizeMB = String(j.sizeMB);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) apkMeta.date = j.date;
+      if (!j || typeof j !== "object") return;
+      if (VERSION_RE.test(String(j.version || ""))) {
+        apkMeta.version = String(j.version);
+        store.set("appVersion", apkMeta.version);
+      }
+      if (j.ok === true) {
+        if (/^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || ""))) apkMeta.sizeMB = String(j.sizeMB);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) apkMeta.date = j.date;
+      }
       renderApkMeta();
     } catch (_) { /* تبقى القيم الثابتة */ }
   }

@@ -8,7 +8,7 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 8; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 9; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
@@ -115,6 +115,7 @@ export async function main(env = process.env, deps = {}) {
       log(`Cloudflare → MediaFire: ${reach ? "reachable" : "NOT reachable"} (info ${p.systemInfo.ms}ms, login ${p.loginEndpoint.ms}ms)`);
       if (!reach) throw new CallError(`MediaFire does not answer Cloudflare either: ${JSON.stringify(p)}`, { fatal: true });
       if (p.listingDateFields) log(`listing date fields: ${p.listingDateFields.join(", ") || "-"}`);
+      if ("siteVersion" in p) log(`website shows version: ${p.siteVersion || "unknown (falls back to v1.0)"}`);
       if (p.folder && p.folder.ok) log(`folder OK: the website download button opens "${p.folder.sitePicks}" (${p.folder.sizeMB} MB, ${p.folder.date})`);
       else warn("تعذّر قراءة مجلد MediaFire العام: تأكد أن المجلد ما زال موجوداً وأنه عام (Public).");
       if (!p.configured) {
