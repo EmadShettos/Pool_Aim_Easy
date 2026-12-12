@@ -472,7 +472,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 <script>
 /* =====================================================================
-   SITE_CONFIG — كل ما تحتاج تعديله موجود هنا فقط.
+   SITE_CONFIG — إعدادات الصفحة.
+   الأسعار والباقات وأكواد الخصم ووسائل الدفع وروابط تليجرام تُعدَّل من لوحة بوت تليجرام
+   (لوحة المدير ← ⚙️ الإعدادات) وتُقرأ تلقائياً من /api/shop، فيتطابق الموقع والبوت دائماً.
+   القيم المكتوبة هنا لهذه الأقسام احتياطية فقط (عند تعذّر الاتصال).
    ===================================================================== */
 const SITE_CONFIG = {
   appName: "Pool Aim Easy",
@@ -685,7 +688,74 @@ const POLICIES = {
  }
 };
 
-{
+/* ---------- إعدادات المتجر الموحّدة (نفس مصدر البوت) ----------
+   تُطبَّق على SITE_CONFIG قبل رسم الصفحة. أي قسم غير صالح يُتجاهل وتبقى قيمته الاحتياطية. */
+async function loadShopConfig(C) {
+  const KEY = "pae.shop", FRESH = 60 * 1000;
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { cached = null; }
+  const isFresh = cached && cached.config && Date.now() - Number(cached.at || 0) < FRESH;
+  let cfg = isFresh ? cached.config : null;
+  if (!cfg) {
+    try {
+      const r = await fetch("/api/shop", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(2500) });
+      const j = r.ok ? await r.json() : null;
+      if (j && j.ok && j.config && typeof j.config === "object") {
+        cfg = j.config;
+        try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), config: cfg })); } catch (_) {}
+      }
+    } catch (_) { cfg = null; }
+    if (!cfg && cached && cached.config) cfg = cached.config;
+  }
+  if (cfg) applyShopConfig(C, cfg);
+}
+
+function applyShopConfig(C, cfg) {
+  const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  const isMoney = (v) => typeof v === "number" && isFinite(v) && v >= 0 && v <= 1000;
+  try {
+    if (Array.isArray(cfg.plans)) {
+      const byId = {};
+      for (const p of cfg.plans) if (p && isInt(p.days, 1, 3650) && isInt(p.bonus, 0, 365) && isMoney(p.usd)) byId[p.id] = p;
+      const fixed = C.plans.filter((p) => p.id !== "custom");
+      if (fixed.some((p) => byId[p.id] && !byId[p.id].hidden && byId[p.id].usd > 0)) {
+        for (const p of fixed) {
+          const n = byId[p.id];
+          if (n) { p.days = n.days; p.bonus = n.bonus; p.USD = n.hidden ? 0 : n.usd; } else { p.USD = 0; }
+        }
+      }
+    }
+    const cu = cfg.custom, cp = C.plans.find((p) => p.id === "custom");
+    if (cp && cu && isMoney(cu.perMonthUsd) && isInt(cu.bonus, 0, 365) && isInt(cu.min, 1, 24) && isInt(cu.max, 1, 24) && cu.max >= cu.min) {
+      cp.perUnitUSD = cu.hidden ? 0 : cu.perMonthUsd; cp.unit = "month"; cp.bonus = cu.bonus;
+      cp.min = cu.min; cp.max = cu.max; cp.def = Math.min(cu.max, Math.max(cu.min, Number(cp.def) || cu.min));
+    }
+    if (cfg.discounts && typeof cfg.discounts === "object" && !Array.isArray(cfg.discounts)) {
+      const d = {};
+      for (const k of Object.keys(cfg.discounts)) if (/^[A-Z0-9]{3,20}$/.test(k) && isInt(cfg.discounts[k], 1, 90)) d[k] = cfg.discounts[k];
+      C.discounts = d;
+    }
+    if (Array.isArray(cfg.methods) && cfg.methods.length) {
+      const byId = {};
+      for (const m of cfg.methods) if (m && typeof m.payTo === "string" && m.payTo.trim()) byId[m.id] = m;
+      const list = C.paymentMethods.filter((m) => byId[m.id]).map((m) => {
+        const n = byId[m.id];
+        return Object.assign({}, m, {
+          payTo: n.payTo.trim(),
+          payLink: /^https:\/\/[^\s"'<>]+$/.test(String(n.payLink || "")) ? n.payLink : "",
+          payName: typeof n.payName === "string" ? n.payName : ""
+        });
+      });
+      if (list.length) C.paymentMethods = list;
+    }
+    const l = cfg.links;
+    if (l && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(l.telegramUser || ""))) C.telegramUser = l.telegramUser;
+    if (l && /^https:\/\/t\.me\/[A-Za-z0-9_+\/]{3,64}$/.test(String(l.channel || ""))) C.telegramChannel = l.channel;
+  } catch (_) { /* تبقى القيم الاحتياطية */ }
+}
+
+(async () => {
+  await loadShopConfig(SITE_CONFIG);
   const C = SITE_CONFIG;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1012,7 +1082,7 @@ const POLICIES = {
 
   /* ---------- شريط الإعلان ---------- */
   $("annCopy").addEventListener("click", async () => { store.set("annCodeUse", C.announceCode); if (await copyText(C.announceCode)) toast(t("copied") + ": " + C.announceCode); });
-  if (store.get("annClosed", "") === C.announceCode) $("annBar").classList.add("hidden");
+  if (!C.announceCode || !Object.prototype.hasOwnProperty.call(C.discounts || {}, C.announceCode) || store.get("annClosed", "") === C.announceCode) $("annBar").classList.add("hidden");
   $("annClose").addEventListener("click", () => { $("annBar").classList.add("hidden"); store.set("annClosed", C.announceCode); });
 
   /* ---------- القائمة السريعة + الجوال ---------- */
@@ -1424,7 +1494,7 @@ const POLICIES = {
   policyFromHash();
   loadRates();
   loadApkInfo();
-}
+})();
 </script>
 </body>
 </html>

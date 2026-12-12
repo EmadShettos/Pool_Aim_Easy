@@ -1306,8 +1306,13 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     key_redeemed: ["تفعيل مفتاح", "var(--gold)"], pro_for_all_on: ["فتح «احترافي» للجميع", "var(--felt)"],
     pro_for_all_off: ["قصر «احترافي» على المشتركين", "var(--mute)"], announcement_sent: ["إرسال إعلان", "var(--blue)"],
     announcement_ended: ["إنهاء إعلان", "var(--mute)"],
-    policy_saved: ["تعديل سياسة", "var(--blue)"], policy_restored: ["استعادة نسخة سياسة", "var(--gold)"]
+    policy_saved: ["تعديل سياسة", "var(--blue)"], policy_restored: ["استعادة نسخة سياسة", "var(--gold)"],
+    bot_order_delivered: ["بيع عبر البوت", "var(--felt)"], bot_order_rejected: ["رفض طلب في البوت", "var(--red)"],
+    bot_user_banned: ["حظر عميل في البوت", "var(--red)"], bot_user_unbanned: ["رفع حظر عميل في البوت", "var(--felt)"],
+    bot_setting: ["إعداد في البوت", "var(--blue)"], shop_config: ["تعديل الأسعار/الإعدادات", "var(--gold)"]
   };
+  const BOT_METHODS = { binance: "Binance Pay", paypal: "PayPal", redotpay: "RedotPay", vodafone: "فودافون كاش" };
+  const SHOP_KEYS = { plans: "الباقات والأسعار", custom: "المدة المخصصة", discounts: "أكواد الخصم", methods: "وسائل الدفع", links: "روابط التواصل", texts: "نصوص البوت" };
   const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
   const audit = { rows: [], last: null, group: "all", selMode: false, sel: new Set(), lastBatch: null, undoTimer: null };
   function auditDetail(r) {
@@ -1328,6 +1333,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       case "policy_saved": case "policy_restored":
         return esc(POL_NAMES[d.key] || d.key || r.target) + " • " + (d.lang === "en" ? "English" : "العربية") +
           (r.action === "policy_restored" && d.version_at ? " • نسخة " + esc(fmtDate(d.version_at)) : "");
+      case "bot_order_delivered":
+        return esc(r.target) + " • " + esc(BOT_METHODS[d.method] || d.method || "") + " • " + esc(d.usd) + "$ • " + esc(d.days) + " يوم • " +
+          (d.delivery === "device" ? "تفعيل ID " + esc(d.public_id) : "مفتاح") + " • " + (d.by === "auto" ? "تلقائي" : "يدوي");
+      case "bot_order_rejected": return esc(r.target) + " • " + esc(BOT_METHODS[d.method] || d.method || "") + " • " + esc(d.usd) + "$";
+      case "shop_config": return esc(SHOP_KEYS[d.key] || d.key || r.target);
       default: return esc(r.target);
     }
   }
