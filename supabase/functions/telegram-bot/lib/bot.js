@@ -2,7 +2,7 @@
 // الدعم من داخل البوت، حالة الاشتراك، وأدوات المدير.
 // كل قرار حساس (من هو المدير، التسليم، منع التكرار) يُتحقق منه في قاعدة البيانات أيضاً، لا في البوت وحده.
 
-import { CONFIG, METHOD_META, TEXT_KEYS, buildShop, validFor, priceFor, payAmount, payLinkFor } from "./config.js";
+import { CONFIG, METHOD_META, TEXT_KEYS, STARS_MAX, buildShop, validFor, priceFor, payAmount, payLinkFor } from "./config.js";
 import { tr, esc, ADMIN_TEXT as A } from "./i18n.js";
 import { DbError } from "./clients.js";
 
@@ -13,6 +13,11 @@ const INPUT_TTL = 15 * 60e3; // أوضاع الإدخال الحساسة (رد �
 const TIMED_STEPS = new Set(["sup", "a_rp", "a_find", "a_msg", "a_dev", "a_keyd", "a_bc", "a_bc_ok", "s_val", "s_confirm", "s_dadd"]);
 const SHOP_TTL = 30e3; // إعدادات المتجر تُعاد قراءتها من قاعدة البيانات كل 30 ثانية على الأكثر
 const START_PAYLOADS = new Set(["buy", "prices", "faq", "support", "status", "download", "guide", "orders"]);
+const FX_FRESH = 6 * 3600e3;   // سعر الصرف حديث لمدة 6 ساعات
+const FX_STALE = 72 * 3600e3;  // وحتى 3 أيام يُستخدم فوراً ويُحدَّث في الخلفية
+const ADMIN_DECISION_RE = /^a:(ok|no):\d{1,12}$/; // أزرار القبول/الرفض تحتاج رداً منبثقاً بالنتيجة
+const STARS_PAYLOAD_RE = /^o:(\d{1,12})$/;
+export const WEBHOOK_UPDATES = ["message", "callback_query", "pre_checkout_query"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // سرّ الـ webhook مشتق من توكن البوت: لا يُخزَّن في أي مكان ولا يعرفه إلا تليجرام والدالة
@@ -77,11 +82,39 @@ function kindOf(msg) {
   return "other";
 }
 
-export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date.now(), log = console }) {
+export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date.now(), log = console, background = null }) {
   let fx = { at: 0, egp: CONFIG.fallbackEgp };
+  let fxJob = null;
   let site = { at: 0, info: null };
+  let siteJob = null;
   let shop = buildShop(null);
   let shopAt = 0;
+
+  // عمل في الخلفية بعد الرد (لا يؤخر العميل ولا يُسقط الخطأ)
+  const bg = (p) => {
+    const q = Promise.resolve(p).catch((e) => log.error("background task failed:", e && e.message ? e.message : e));
+    if (background) background(q);
+    return q;
+  };
+
+  // ---------- السرعة: الرد على الزر فوراً، وحفظ الحالة بالتوازي مع إرسال الشاشة ----------
+  // ack: يوقف مؤشر التحميل على الزر (مرة واحدة لكل ضغطة)
+  function ack(ctx, text = "", alert = false) {
+    if (!ctx || !ctx.cbId || ctx.acked) return Promise.resolve(null);
+    ctx.acked = true;
+    return tg.answer(ctx.cbId, text, alert);
+  }
+  // كتابة في قاعدة البيانات تخص هذا التحديث: تبدأ فوراً، بالترتيب، ويُنتظر انتهاؤها قبل نهاية التحديث
+  function queue(ctx, fn) {
+    const prev = ctx.writes;
+    const p = prev ? prev.then(fn, fn) : Promise.resolve().then(fn);
+    p.catch(() => {});
+    ctx.writes = p;
+    return p;
+  }
+  const flush = async (ctx) => {
+    if (ctx && ctx.writes) await ctx.writes;
+  };
 
   // إعدادات المتجر الحالية من قاعدة البيانات (عند أي خطأ تبقى آخر نسخة ناجحة أو القيم الاحتياطية)
   async function loadShop(force = false) {
@@ -96,38 +129,77 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     return shop;
   }
 
-  // ---------- بيانات خارجية مع ذاكرة مؤقتة ----------
-  async function egpRate() {
-    if (now() - fx.at < 6 * 3600e3) return fx.egp;
-    for (const u of CONFIG.ratesSources) {
-      try {
-        const r = await fetchImpl(u, { signal: AbortSignal.timeout(5000) });
-        if (!r.ok) continue;
-        const j = await r.json();
-        const v = Number((j && j.usd && j.usd.egp) || (j && j.rates && j.rates.EGP));
-        if (v > 10 && v < 1000) {
-          fx = { at: now(), egp: v };
-          return v;
+  // ---------- بيانات خارجية: تُعرض فوراً من الذاكرة/قاعدة البيانات وتُحدَّث في الخلفية ----------
+  // جلب سعر الصرف من المصادر (مرة واحدة في نفس الوقت)، ثم حفظه في قاعدة البيانات لكل نسخ البوت
+  function refreshFx(budgetMs = 6000) {
+    if (fxJob) return fxJob;
+    fxJob = (async () => {
+      const deadline = now() + budgetMs;
+      for (const u of CONFIG.ratesSources) {
+        const left = deadline - now();
+        if (left < 300) break;
+        try {
+          const r = await fetchImpl(u, { signal: AbortSignal.timeout(Math.min(left, 4000)) });
+          if (!r.ok) continue;
+          const j = await r.json();
+          const v = Number((j && j.usd && j.usd.egp) || (j && j.rates && j.rates.EGP));
+          if (v > 10 && v < 1000) {
+            fx = { at: now(), egp: v };
+            bg(db.rpc("bot_fx_save", { p_egp: v }));
+            return v;
+          }
+        } catch (_) {
+          // المصدر التالي
         }
-      } catch (_) {
-        // المصدر التالي
       }
+      if (now() - fx.at > FX_FRESH) fx = { at: now() - FX_FRESH + 3600e3, egp: fx.egp }; // أعد المحاولة بعد ساعة
+      return fx.egp;
+    })().finally(() => {
+      fxJob = null;
+    });
+    return fxJob;
+  }
+
+  async function egpRate() {
+    const saved = shop.fx;
+    if (saved && saved.at > fx.at) fx = { at: saved.at, egp: saved.egp };
+    const age = now() - fx.at;
+    if (age < FX_FRESH) return fx.egp;
+    if (age < FX_STALE) {
+      bg(refreshFx());
+      return fx.egp;
     }
-    fx = { at: now() - 5 * 3600e3, egp: fx.egp }; // أعد المحاولة بعد ساعة
-    return fx.egp;
+    // لا يوجد سعر حديث إطلاقاً (أول تشغيل): ننتظر قليلاً فقط ثم نستخدم الاحتياطي
+    const job = bg(refreshFx());
+    return Promise.race([job.then(() => fx.egp), sleep(2500).then(() => fx.egp)]);
+  }
+
+  function refreshInfo() {
+    if (siteJob) return siteJob;
+    siteJob = (async () => {
+      try {
+        const r = await fetchImpl(CONFIG.downloadInfo, { signal: AbortSignal.timeout(4000) });
+        const j = await r.json();
+        const v = /^\d{1,3}\.\d{1,3}\.\d{1,7}$/.test(String(j && j.version)) ? String(j.version) : "";
+        site = { at: now(), info: v ? { version: v, sizeMB: /^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || "")) ? String(j.sizeMB) : "" } : site.info };
+      } catch (_) {
+        site = { at: now() - 8 * 60e3, info: site.info };
+      }
+      return site.info;
+    })().finally(() => {
+      siteJob = null;
+    });
+    return siteJob;
   }
 
   async function appInfo() {
     if (now() - site.at < 10 * 60e3) return site.info;
-    try {
-      const r = await fetchImpl(CONFIG.downloadInfo, { signal: AbortSignal.timeout(5000) });
-      const j = await r.json();
-      const v = /^\d{1,3}\.\d{1,3}\.\d{1,7}$/.test(String(j && j.version)) ? String(j.version) : "";
-      site = { at: now(), info: v ? { version: v, sizeMB: /^\d{1,4}(\.\d)?$/.test(String(j.sizeMB || "")) ? String(j.sizeMB) : "" } : site.info };
-    } catch (_) {
-      site = { at: now() - 8 * 60e3, info: site.info };
+    if (site.info) {
+      bg(refreshInfo());
+      return site.info;
     }
-    return site.info;
+    const job = bg(refreshInfo());
+    return Promise.race([job.then(() => site.info), sleep(2000).then(() => site.info)]);
   }
 
   // ---------- أدوات العرض ----------
@@ -174,6 +246,8 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     const m = shop.methodById(id) || METHOD_META[id];
     return m ? m[lang] || m.en : String(id || "-");
   };
+  // تفعيل فوري تلقائي: النجوم دائماً، وBinance إن كان مفتاح القراءة مضبوطاً
+  const isAuto = (m) => Boolean(m && (m.stars || (m.auto && binance.configured)));
   const userLabel = (u) => `${esc(u.first_name || "?")}${u.username ? ` @${esc(u.username)}` : ""} (<code>${esc(u.tg_id)}</code>)`;
   const freshInput = (st) => Number(st && st.at) > now() - INPUT_TTL;
 
@@ -193,16 +267,18 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
   // يعدّل رسالة الأزرار إن أمكن (قائمة نظيفة)، وإلا يرسل رسالة جديدة
   async function show(ctx, text, rows) {
     const extra = rows ? markup(rows) : {};
-    if (ctx.cbMsg) {
+    if (ctx.cbMsg && !ctx.cbInvoice) {
       const r = await tg.edit(ctx.chatId, ctx.cbMsg, text, extra);
       if (r && (r.ok || /not modified/i.test(String(r.description)))) return r;
     }
     return tg.send(ctx.chatId, text, extra);
   }
 
-  async function setState(ctx, state) {
+  // لا ينتظر: الحفظ يجري بالتوازي مع إرسال الشاشة التالية، وبالترتيب، ويُنتظر قبل نهاية التحديث
+  function setState(ctx, state) {
     ctx.state = state;
-    await db.rpc("bot_set_state", { p_tg: ctx.userId, p_state: state });
+    queue(ctx, () => db.rpc("bot_set_state", { p_tg: ctx.userId, p_state: state }));
+    return null;
   }
 
   async function home(ctx, greet = false) {
@@ -223,13 +299,15 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
   async function showPrices(ctx) {
     const L = ctx.L, rate = await egpRate(), c = shop.custom;
     const lines = shop.plans.map((p) => L.price_line(L.plan_label[p.id], p.usd, p.days, p.bonus, Math.ceil(p.usd * rate)));
-    const text = L.prices_text(lines, c ? L.custom_line(c.perMonthUsd, c.bonus, c.min, c.max) : "", L.egp_note);
+    const stars = shop.activeMethods.find((m) => m.stars);
+    const note = L.egp_note + (stars ? "\n" + L.stars_note(stars.rate) : "");
+    const text = L.prices_text(lines, c ? L.custom_line(c.perMonthUsd, c.bonus, c.min, c.max) : "", note);
     return show(ctx, text, [[btn(L.btn_buy, "buy")], [btn(L.btn_methods, "methods"), btn(L.btn_faq, "faq")], [btn(L.btn_back, "home")]]);
   }
 
   async function showMethodsInfo(ctx) {
     const L = ctx.L;
-    const lines = shop.activeMethods.map((m) => L.method_line(m[ctx.lang] || m.en, m.cur, m.auto && binance.configured));
+    const lines = shop.activeMethods.map((m) => L.method_line(m[ctx.lang] || m.en, m.stars ? "⭐" : m.cur, isAuto(m)));
     return show(ctx, L.methods_text(lines), [[btn(L.btn_buy, "buy")], [btn(L.btn_prices, "prices"), btn(L.btn_faq, "faq")], [btn(L.btn_back, "home")]]);
   }
 
@@ -272,6 +350,21 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       [btn(L.btn_sup_write, "sup")],
       [urlBtn(L.btn_sup_direct, shop.links.support)],
       [btn(L.btn_faq, "faq"), btn(L.btn_back, "home")]
+    ]);
+  }
+
+  async function showTerms(ctx) {
+    const L = ctx.L;
+    return show(ctx, L.terms_text, [[urlBtn(L.btn_site, CONFIG.site)], [btn(L.btn_buy, "buy"), btn(L.btn_back, "home")]]);
+  }
+
+  async function showPaySupport(ctx) {
+    const L = ctx.L;
+    if (ctx.state && ctx.state.step) setState(ctx, {});
+    return show(ctx, L.paysupport_text, [
+      [btn(L.btn_sup_write, "sup")],
+      [urlBtn(L.btn_sup_direct, shop.links.support)],
+      [btn(L.btn_orders, "orders"), btn(L.btn_back, "home")]
     ]);
   }
 
@@ -318,7 +411,10 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     const usd = priceFor(plan, draft.dp);
     const egp = await egpRate();
     await setState(ctx, { step: "buy", draft });
-    const rows = shop.activeMethods.map((m) => [btn(L.method_btn(m[ctx.lang] || m.en, payAmount(m, usd, egp).text, m.auto && binance.configured), `m:${m.id}`)]);
+    const rows = shop.activeMethods
+      .map((m) => ({ m, amt: payAmount(m, usd, egp) }))
+      .filter((x) => !x.m.stars || x.amt.amount <= STARS_MAX)
+      .map(({ m, amt }) => [btn(L.method_btn(m[ctx.lang] || m.en, amt.text, isAuto(m)), `m:${m.id}`)]);
     rows.push([btn(L.btn_back, "buy")]);
     return show(ctx, L.methods_title(planText(L, plan), usd), rows);
   }
@@ -356,7 +452,8 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
   async function showPayment(ctx, o) {
     const L = ctx.L;
     const method = shop.methodById(o.method) || { id: o.method, ...METHOD_META[o.method], payTo: "-", payLink: "" };
-    const auto = method.auto && binance.configured;
+    if (o.method === "stars") return sendStarsInvoice(ctx, o);
+    const auto = isAuto(method);
     await setState(ctx, { step: "pay", order: o.id, me: method.id });
     const n = Number(o.pay_amount);
     const num = Number.isInteger(n) ? String(n) : n.toFixed(2);
@@ -374,6 +471,39 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     return show(ctx, text, rows);
   }
 
+  // فاتورة نجوم تليجرام: زر «ادفع» داخل تليجرام، والتسليم تلقائي عند وصول الدفع الناجح
+  async function sendStarsInvoice(ctx, o) {
+    const L = ctx.L;
+    setState(ctx, { step: "pay", order: o.id, me: "stars" });
+    const stars = Math.round(Number(o.pay_amount));
+    const label = o.plan_id === "custom" ? L.months(Math.round(o.paid_days / 30)) : L.plan_label[o.plan_id] || o.plan_id;
+    const delivery = o.delivery === "device" ? L.inv_device(o.public_id) : L.inv_key;
+    const invoice = tg.call("sendInvoice", {
+      chat_id: ctx.chatId,
+      title: L.inv_title(label).slice(0, 32),
+      description: L.inv_desc(o.id, planTextFromOrder(L, o), delivery).slice(0, 255),
+      payload: `o:${o.id}`,
+      provider_token: "",
+      currency: "XTR",
+      prices: [{ label: L.inv_label.slice(0, 32), amount: stars }],
+      reply_markup: { inline_keyboard: [
+        [{ text: L.btn_pay_stars(stars), pay: true }],
+        [btn(L.btn_cancel_order, `cancel:${o.id}`)],
+        [btn(L.btn_terms, "terms"), btn(L.btn_support, "support")]
+      ] }
+    });
+    // القائمة السابقة تُحذف لتبقى الفاتورة وحدها أمام العميل (بالتوازي مع إرسالها)
+    const removeMenu = ctx.cbMsg ? tg.call("deleteMessage", { chat_id: ctx.chatId, message_id: ctx.cbMsg }) : null;
+    const [r] = await Promise.all([invoice, removeMenu]);
+    if (!r || !r.ok) {
+      log.error("sendInvoice failed:", r && r.description);
+      setState(ctx, {});
+      await db.rpc("bot_cancel_order", { p_tg: ctx.userId, p_order_id: o.id }).catch(() => {});
+      return tg.send(ctx.chatId, L.stars_failed, markup([[btn(L.btn_buy, "buy")], [btn(L.btn_support, "support")]]));
+    }
+    return r;
+  }
+
   async function latestOpenOrder(ctx) {
     const list = await db.rpc("bot_user_orders", { p_tg: ctx.userId, p_limit: 5 });
     return Array.isArray(list) ? list.find((o) => o.status === "awaiting_payment") || null : null;
@@ -384,8 +514,105 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     const L = tr(o.lang);
     const text = o.delivery === "device" ? L.delivered_device(o, fmtDate(o.premium_until, o.lang)) : L.delivered_key(o);
     const rows = [[btn(L.btn_download, "download"), btn(L.btn_guide, "guide")], [btn(L.btn_home, "home")]];
-    await db.rpc("bot_set_state", { p_tg: o.tg_id, p_state: {} }).catch(() => {});
-    return tg.send(o.tg_id, text, markup(rows));
+    const [, sent] = await Promise.all([
+      db.rpc("bot_set_state", { p_tg: o.tg_id, p_state: {} }).catch(() => {}),
+      sendRetry(o.tg_id, text, markup(rows))
+    ]);
+    return sent;
+  }
+
+  // رسالة مهمة (تسليم/استرجاع): تُعاد المحاولة عند خطأ مؤقت في الشبكة أو ضغط تليجرام
+  async function sendRetry(chatId, text, extra) {
+    let r = null;
+    for (let i = 0; i < 3; i++) {
+      r = await tg.send(chatId, text, extra);
+      if (r && r.ok) return r;
+      if (r && r.error_code === 403) return r; // العميل أوقف البوت
+      const wait = r && r.error_code === 429 ? Math.min(Number(r.parameters && r.parameters.retry_after) || 1, 5) * 1000 : 600 * (i + 1);
+      await sleep(wait);
+    }
+    return r;
+  }
+
+  // ---------- نجوم تليجرام: فحص ما قبل الدفع ----------
+  // تليجرام يسأل البوت قبل خصم النجوم؛ نوافق فقط إن كان الطلب مفتوحاً لنفس العميل وبنفس المبلغ
+  async function onPreCheckout(q) {
+    const from = q.from || {};
+    const m = STARS_PAYLOAD_RE.exec(String(q.invoice_payload || ""));
+    let res = { ok: false, reason: "order" };
+    if (m && Number(from.id) > 0 && !from.is_bot) {
+      try {
+        res = await db.rpc("bot_stars_precheck", {
+          p_tg: Number(from.id), p_order_id: Number(m[1]), p_amount: Number(q.total_amount) || 0, p_currency: String(q.currency || "")
+        });
+      } catch (e) {
+        log.error("precheck failed:", e && e.message ? e.message : e);
+        res = { ok: false, reason: "error" };
+      }
+    }
+    if (res && res.ok) return tg.call("answerPreCheckoutQuery", { pre_checkout_query_id: q.id, ok: true });
+    const lang = (res && res.lang) || (String(from.language_code || "").startsWith("ar") || !from.language_code ? "ar" : "en");
+    const L = tr(lang);
+    return tg.call("answerPreCheckoutQuery", {
+      pre_checkout_query_id: q.id, ok: false, error_message: L.pcq[(res && res.reason) || "order"] || L.pcq.order
+    });
+  }
+
+  // ---------- نجوم تليجرام: الدفع الناجح ----------
+  // يُستدعى مباشرة (وليس في الخلفية): إن فشل الحفظ في قاعدة البيانات يرجع خطأ فيعيد تليجرام الإرسال لاحقاً.
+  // لا يُكرَّر التسليم أبداً: نفس رقم الدفعة يعطي نفس النتيجة في قاعدة البيانات.
+  async function onPaid(msg) {
+    const sp = msg.successful_payment || {};
+    const from = msg.from || {};
+    const userId = Number(from.id);
+    if (!(userId > 0) || from.is_bot || !msg.chat || msg.chat.type !== "private") return null;
+    const m = STARS_PAYLOAD_RE.exec(String(sp.invoice_payload || ""));
+    const chargeId = String(sp.telegram_payment_charge_id || "");
+    if (!chargeId) {
+      log.error("successful_payment without charge id");
+      return null;
+    }
+    const r = await db.rpc("bot_stars_paid", {
+      p_tg: userId, p_order_id: m ? Number(m[1]) : 0, p_charge_id: chargeId,
+      p_amount: Number(sp.total_amount) || 0, p_currency: String(sp.currency || "")
+    });
+    if (r.result === "delivered") {
+      await deliverToCustomer(r.order);
+      bg(notifyAdminsAutoSale(r.order));
+      return r;
+    }
+    if (r.result === "refund") return refundStars(r, `${esc(from.first_name || "?")}${from.username ? ` @${esc(from.username)}` : ""} (<code>${userId}</code>)`);
+    return r; // already: عولجت من قبل
+  }
+
+  // إعادة النجوم للعميل (تلقائياً)، مع إبلاغ العميل والمدير
+  async function refundStars(r, userText) {
+    const res = await tg.call("refundStarPayment", { user_id: Number(r.tg_id), telegram_payment_charge_id: String(r.charge_id) });
+    const ok = Boolean(res && (res.ok || /CHARGE_ALREADY_REFUNDED/i.test(String(res.description || ""))));
+    await db.rpc("bot_stars_refund_result", {
+      p_payment_id: r.payment_id, p_ok: ok, p_note: ok ? "" : String((res && res.description) || "refund failed").slice(0, 200), p_by: "auto"
+    }).catch((e) => log.error("refund result save failed:", e && e.message ? e.message : e));
+    const L = tr(r.lang);
+    await sendRetry(Number(r.tg_id), ok ? L.stars_refunded(r.amount) : L.stars_refund_wait(r.amount),
+      markup([[btn(L.btn_buy, "buy"), btn(L.btn_support, "support")]]));
+    const rows = ok ? markup([[btn(A.profile, `a:u:${r.tg_id}`)]]) : markup([[btn(A.rf_btn, `a:rf:${r.payment_id}`)], [btn(A.profile, `a:u:${r.tg_id}`)]]);
+    for (const id of await adminIds()) await tg.send(id, A.stars_refund_alert(userText, r.amount, r.reason, ok, null), rows);
+    return r;
+  }
+
+  // المدير يعيد النجوم يدوياً بعد فشل الإعادة التلقائية
+  async function adminRefund(ctx, paymentId) {
+    const p = await db.rpc("bot_admin_star_payment", { p_admin: ctx.userId, p_payment_id: paymentId });
+    if (!p || !p.found || p.status !== "refund_needed") return tg.send(ctx.chatId, A.rf_already, adminBack());
+    const res = await tg.call("refundStarPayment", { user_id: Number(p.tg_id), telegram_payment_charge_id: String(p.charge_id) });
+    const ok = Boolean(res && (res.ok || /CHARGE_ALREADY_REFUNDED/i.test(String(res.description || ""))));
+    await db.rpc("bot_stars_refund_result", {
+      p_payment_id: p.id, p_ok: ok, p_note: ok ? "" : String((res && res.description) || "refund failed").slice(0, 200), p_by: `admin:${ctx.userId}`
+    });
+    if (!ok) return tg.send(ctx.chatId, A.rf_failed(res && res.description), markup([[btn(A.rf_btn, `a:rf:${p.id}`)], [btn(A.back, "admin")]]));
+    const L = tr(p.lang);
+    await tg.send(Number(p.tg_id), L.stars_refunded(p.amount), markup([[btn(L.btn_buy, "buy"), btn(L.btn_support, "support")]]));
+    return tg.send(ctx.chatId, A.rf_done(p.amount), adminBack());
   }
 
   async function notifyAdminsAutoSale(o) {
@@ -491,6 +718,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
         throw e;
       }
       if (done.already) return null; // رسالة متزامنة سلّمت الطلب بالفعل
+      await flush(ctx); // لا تسبق كتابة حالة قديمة رسالة التسليم
       await deliverToCustomer(done);
       ctx.state = {};
       await notifyAdminsAutoSale(done);
@@ -689,22 +917,22 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       } catch (e) {
         if (e instanceof DbError && (e.is("order closed") || e.is("not found"))) {
           const cur = await db.rpc("bot_get_order", { p_tg: ctx.userId, p_order_id: orderId });
-          return tg.answer(cb.id, cur ? A.already(cur) : "-", true);
+          return ack(ctx, cur ? A.already(cur) : "-", true);
         }
-        if (e instanceof DbError && e.is("device not found")) return tg.answer(cb.id, A.device_not_found, true);
+        if (e instanceof DbError && e.is("device not found")) return ack(ctx, A.device_not_found, true);
         throw e;
       }
-      if (o.already) return tg.answer(cb.id, A.already(o), true);
+      if (o.already) return ack(ctx, A.already(o), true);
       const sent = await deliverToCustomer(o);
-      await tg.answer(cb.id, "✅");
+      await ack(ctx, "✅");
       const text = `${orderCardText(o)}\n\n${A.done_approved(o, ctx.firstName)}${sent && sent.ok ? "" : `\n${A.notify_failed}`}`;
       return editCard(ctx, text, orderCardRows(o));
     }
     const o = await db.rpc("bot_reject", { p_order_id: orderId, p_admin: ctx.userId });
-    if (!o.changed) return tg.answer(cb.id, A.already(o), true);
+    if (!o.changed) return ack(ctx, A.already(o), true);
     const L = tr(o.lang);
     await tg.send(o.tg_id, L.rejected(o.id), markup([[btn(L.btn_support, "support")]]));
-    await tg.answer(cb.id, "❌");
+    await ack(ctx, "❌");
     return editCard(ctx, `${orderCardText(o)}\n\n${A.done_rejected(o.id)}`, orderCardRows(o));
   }
 
@@ -720,7 +948,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     }
     // القرارات تجيب على الضغطة بنفسها (تنبيه منبثق عند الحاجة)
     if ((m = data.match(/^a:(ok|no):(\d{1,12})$/))) return adminDecision(ctx, cb, m[1], Number(m[2]));
-    await tg.answer(cb.id);
+    await ack(ctx);
     if (data.startsWith("s:")) return onSettingsCallback(ctx, data, keep ? st : {});
 
     if (data === "admin") return adminMenu(ctx);
@@ -744,6 +972,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       return tg.send(ctx.chatId, A.msg_ask_who, markup([[btn(A.cancel, "admin")]]));
     }
     if ((m = data.match(/^a:u:(\d{1,15})$/))) return adminUser(ctx, m[1]);
+    if ((m = data.match(/^a:rf:(\d{1,12})$/))) return adminRefund(ctx, Number(m[1]));
     if ((m = data.match(/^a:rp:(\d{1,15})$/))) return startReply(ctx, m[1]);
     if (data === "a:k") {
       return show(ctx, A.key_title, [
@@ -831,6 +1060,11 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       const kind = m[2] === "payTo" ? "account" : m[2] === "payLink" ? "link" : "name";
       return { k: "methods", id: m[1], f: m[2], kind, cur: me[m[2]], label: `${methodName(m[1])} — ${A.cfg_field[m[2]]}`, sensitive: m[2] !== "payName" };
     }
+    if (target === "m.stars.rate") {
+      const me = shop.raw.methods.find((x) => x.id === "stars");
+      if (!me) return null;
+      return { k: "methods", id: "stars", f: "rate", kind: "stars_rate", cur: me.rate, label: `${methodName("stars")} — ${A.cfg_field.rate}` };
+    }
     if ((m = target.match(/^l\.(telegramUser|channel)$/))) {
       return { k: "links", f: m[1], kind: m[1] === "telegramUser" ? "tguser" : "tgchannel", cur: shop.raw.links[m[1]], label: A.cfg_field[m[1]], sensitive: true };
     }
@@ -854,6 +1088,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       case "days": { const n = Number(num); return /^\d{1,4}$/.test(num) && n >= 1 && n <= 3650 ? { v: n } : { err: A.cfg_bad.days }; }
       case "bonus": { const n = Number(num); return /^\d{1,3}$/.test(num) && n >= 0 && n <= 365 ? { v: n } : { err: A.cfg_bad.bonus }; }
       case "months": { const n = Number(num); return /^\d{1,2}$/.test(num) && n >= 1 && n <= 24 ? { v: n } : { err: A.cfg_bad.months }; }
+      case "stars_rate": { const n = Number(num.replace(/⭐/g, "")); return /^\d{2,4}$/.test(num.replace(/⭐/g, "")) && n >= 10 && n <= 1000 ? { v: n } : { err: A.cfg_bad.stars_rate }; }
       case "account":
         return s.length >= 3 && s.length <= 120 && !/[<>\x00-\x1f\x7f]/.test(s) ? { v: s } : { err: A.cfg_bad.account };
       case "name":
@@ -924,6 +1159,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     if (f.kind === "money") return `${v}$`;
     if (f.kind === "days" || f.kind === "bonus") return `${v} يوم`;
     if (f.kind === "months") return `${v} شهر`;
+    if (f.kind === "stars_rate") return `1$ = ${v} ⭐`;
     if (f.kind === "text") return v ? esc(v) : "<i>(النص الافتراضي)</i>";
     return v ? `<code>${esc(v)}</code>` : "<i>(فارغ)</i>";
   };
@@ -989,6 +1225,13 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
   async function settingsMethod(ctx, id) {
     const m = shop.raw.methods.find((x) => x.id === id);
     if (!m) return settingsMethods(ctx);
+    if (id === "stars") {
+      return show(ctx, A.cfg_stars_detail(methodName(id), m), [
+        [btn(A.cfg_edit_rate, "s:e:m.stars.rate")],
+        [btn(m.enabled ? A.cfg_disable : A.cfg_enable, "s:t:m.stars")],
+        [btn(A.cfg_back, "s:me")]
+      ]);
+    }
     return show(ctx, A.cfg_method_detail(methodName(id), m, METHOD_META[id]), [
       [btn(A.cfg_edit_account, `s:e:m.${id}.payTo`)],
       [btn(A.cfg_edit_link, `s:e:m.${id}.payLink`), btn(A.cfg_edit_name, `s:e:m.${id}.payName`)],
@@ -1130,7 +1373,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     if (data === "s:cu") return settingsCustom(ctx);
     if (data === "s:dc") return settingsDiscounts(ctx);
     if (data === "s:me") return settingsMethods(ctx);
-    if ((m = data.match(/^s:mm:(binance|paypal|redotpay|vodafone)$/))) return settingsMethod(ctx, m[1]);
+    if ((m = data.match(/^s:mm:(binance|stars|paypal|redotpay|vodafone)$/))) return settingsMethod(ctx, m[1]);
     if (data === "s:ln") return settingsLinks(ctx);
     if (data === "s:tx") return settingsTexts(ctx);
     if ((m = data.match(/^s:x:([a-z_]{3,20})$/))) return settingsText(ctx, m[1]);
@@ -1147,7 +1390,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       const c = shop.raw.custom;
       return askConfirm(ctx, { t: "custom", f: "hidden", v: !c.hidden }, c.hidden ? A.cfg_hidden : A.cfg_visible, c.hidden ? A.cfg_visible : A.cfg_hidden, A.cfg_custom, "s:cu");
     }
-    if ((m = data.match(/^s:t:m\.(binance|paypal|redotpay|vodafone)$/))) {
+    if ((m = data.match(/^s:t:m\.(binance|stars|paypal|redotpay|vodafone)$/))) {
       const me = shop.raw.methods.find((x) => x.id === m[1]);
       if (!me) return settingsMethods(ctx);
       return askConfirm(ctx, { t: "methods", id: m[1], f: "enabled", v: !me.enabled }, me.enabled ? A.cfg_enabled : A.cfg_disabled, me.enabled ? A.cfg_disabled : A.cfg_enabled, methodName(m[1]), `s:mm:${m[1]}`);
@@ -1213,6 +1456,8 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       case "guide": case "activate": return showGuide(ctx);
       case "orders": return showOrders(ctx);
       case "paid": return showFaqItem(ctx, "problem");
+      case "terms": return showTerms(ctx);
+      case "paysupport": return showPaySupport(ctx);
       default: return home(ctx, where === "greet");
     }
   }
@@ -1224,11 +1469,11 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     let m;
 
     if ((m = data.match(/^lang:(ar|en)$/))) {
-      await db.rpc("bot_set_lang", { p_tg: ctx.userId, p_lang: m[1] });
+      queue(ctx, () => db.rpc("bot_set_lang", { p_tg: ctx.userId, p_lang: m[1] }));
       ctx.lang = m[1];
       ctx.L = tr(m[1]);
       ctx.langSet = true;
-      await tg.answer(cb.id);
+      await ack(ctx);
       if (!st.step && START_PAYLOADS.has(st.after)) {
         await setState(ctx, {});
         await tg.send(ctx.chatId, welcomeText(ctx), markup(homeRows(ctx.L, ctx.isAdmin)));
@@ -1238,18 +1483,18 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       return home(ctx, true);
     }
     if (!ctx.langSet) {
-      await tg.answer(cb.id);
+      await ack(ctx);
       return tg.send(ctx.chatId, L.choose_lang, markup(langRows()));
     }
 
     // أزرار المدير: الصلاحية تُتحقق هنا وفي قاعدة البيانات
     if (data === "admin" || data.startsWith("a:") || data.startsWith("s:")) {
-      if (!ctx.isAdmin) return tg.answer(cb.id);
+      if (!ctx.isAdmin) return ack(ctx);
       return onAdminCallback(ctx, cb, data);
     }
 
-    await tg.answer(cb.id);
-    if (["home", "buy", "prices", "methods", "faq", "support", "status", "download", "guide", "orders"].includes(data)) return routeTo(ctx, data);
+    await ack(ctx);
+    if (["home", "buy", "prices", "methods", "faq", "support", "status", "download", "guide", "orders", "terms", "paysupport"].includes(data)) return routeTo(ctx, data);
     if ((m = data.match(/^f:([a-z]{1,12})$/))) return showFaqItem(ctx, m[1]);
     if (data === "sup") return startSupport(ctx);
     if (data === "custom") {
@@ -1287,6 +1532,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     if ((m = data.match(/^manual:(\d{1,12})$/))) {
       const o = await db.rpc("bot_get_order", { p_tg: ctx.userId, p_order_id: Number(m[1]) });
       if (!o || o.status !== "awaiting_payment" || o.tg_id !== ctx.userId) return tg.send(ctx.chatId, L.expired_order);
+      if (o.method === "stars") return tg.send(ctx.chatId, L.stars_use_button, markup([[btn(L.btn_resend_invoice, `resume:${o.id}`)]]));
       await setState(ctx, { step: "rcpt", order: o.id, tx: st.order === o.id ? st.tx || null : null });
       return tg.send(ctx.chatId, L.ask_receipt);
     }
@@ -1297,8 +1543,9 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       return showPayment(ctx, o);
     }
     if ((m = data.match(/^cancel:(\d{1,12})$/))) {
-      await db.rpc("bot_cancel_order", { p_tg: ctx.userId, p_order_id: Number(m[1]) });
-      await setState(ctx, {});
+      const removeInvoice = ctx.cbInvoice ? tg.call("deleteMessage", { chat_id: ctx.chatId, message_id: ctx.cbMsg }) : null;
+      await Promise.all([db.rpc("bot_cancel_order", { p_tg: ctx.userId, p_order_id: Number(m[1]) }), removeInvoice]);
+      setState(ctx, {});
       return show(ctx, L.order_cancelled, homeRows(L, ctx.isAdmin));
     }
     return home(ctx);
@@ -1343,6 +1590,10 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       await setState(ctx, {});
       return routeTo(ctx, m[1] === "help" ? "guide" : m[1]);
     }
+    if (/^\/(terms|paysupport)\b/.test(text)) {
+      setState(ctx, {});
+      return routeTo(ctx, text.startsWith("/terms") ? "terms" : "paysupport");
+    }
     if (/^\/admin\b/.test(text)) return ctx.isAdmin ? adminMenu(ctx) : home(ctx);
     if (/^\//.test(text)) return home(ctx);
 
@@ -1380,6 +1631,11 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       case "status":
         return deviceStatus(ctx, text);
       case "pay": {
+        if (st.me === "stars") {
+          const intent = text ? intentOf(text) : null;
+          if (["prices", "support", "download", "status"].includes(intent)) return routeTo(ctx, intent);
+          return tg.send(ctx.chatId, L.stars_use_button, markup([[btn(L.btn_resend_invoice, `resume:${st.order}`)], [btn(L.btn_cancel_order, `cancel:${st.order}`)]]));
+        }
         if (receipt) {
           const tx = cleanTx(caption);
           if (TXID_RE.test(tx)) return submitReview(ctx, st.order, tx, receipt);
@@ -1477,7 +1733,14 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
   }
 
   // ---------- نقطة الدخول لكل تحديث ----------
+  // نوع التحديث: الدفع يُعالَج مباشرة (وليس في الخلفية) حتى يعيد تليجرام الإرسال إن فشل
+  const isPaymentUpdate = (u) => Boolean(u && (u.pre_checkout_query || (u.message && u.message.successful_payment)));
+
   async function handleUpdate(update) {
+    if (update && update.pre_checkout_query) return onPreCheckout(update.pre_checkout_query);
+    if (update && update.message && update.message.successful_payment) return onPaid(update.message);
+
+    const started = now();
     const cb = update && update.callback_query;
     const msg = update && (update.message || null);
     const from = (cb && cb.from) || (msg && msg.from);
@@ -1489,46 +1752,106 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     }
     const userId = Number(from.id);
     if (Number(chat.id) !== userId) return; // في المحادثة الخاصة رقم المحادثة = رقم المستخدم
-    let ctx;
+
+    // السرعة: إيقاف مؤشر التحميل على الزر فوراً، بالتوازي مع قراءة المستخدم والإعدادات
+    const ctx = { cbId: cb ? cb.id : null, acked: false, writes: null, userId, chatId: userId };
+    const early = cb && !ADMIN_DECISION_RE.test(String(cb.data || "")) ? ack(ctx) : null;
     try {
-      const t = await db.rpc("bot_touch", {
-        p_tg: userId, p_first: String(from.first_name || "").slice(0, 64),
-        p_username: String(from.username || "").slice(0, 64), p_update_id: Number(update.update_id) || null
-      });
+      const [t] = await Promise.all([
+        db.rpc("bot_touch", {
+          p_tg: userId, p_first: String(from.first_name || "").slice(0, 64),
+          p_username: String(from.username || "").slice(0, 64), p_update_id: Number(update.update_id) || null
+        }),
+        loadShop()
+      ]);
       if (!t || t.duplicate) return;
       const code = String(from.language_code || "");
       const lang = t.lang || (code && !code.startsWith("ar") ? "en" : "ar");
-      ctx = {
-        userId, chatId: userId, firstName: from.first_name || "", username: from.username || "", lang, L: tr(lang),
+      Object.assign(ctx, {
+        firstName: from.first_name || "", username: from.username || "", lang, L: tr(lang),
         langSet: Boolean(t.lang), state: t.state || {}, isAdmin: Boolean(t.is_admin), salesPaused: Boolean(t.sales_paused),
-        cbMsg: cb && cb.message ? cb.message.message_id : null
-      };
+        cbMsg: cb && cb.message ? cb.message.message_id : null,
+        cbInvoice: Boolean(cb && cb.message && cb.message.invoice)
+      });
       if (t.is_banned) {
-        if (cb) await tg.answer(cb.id);
+        if (cb) await ack(ctx);
         return;
       }
       if (t.rate_limited) {
-        if (cb) await tg.answer(cb.id, ctx.L.rate_limited);
+        if (cb) await ack(ctx, ctx.L.rate_limited);
         return;
       }
-      await loadShop();
-      if (cb) return await onCallback(ctx, cb);
-      if (msg) return await onMessage(ctx, msg);
+      if (cb) await onCallback(ctx, cb);
+      else if (msg) await onMessage(ctx, msg);
+      await flush(ctx); // انتظار حفظ الحالة قبل انتهاء التحديث
     } catch (e) {
       log.error("update failed:", e && e.message ? e.message : e);
       try {
-        if (cb) await tg.answer(cb.id);
-        await tg.send(userId, (ctx ? ctx.L : tr("ar")).error);
+        if (cb) await ack(ctx);
+        await tg.send(userId, (ctx.L || tr("ar")).error);
       } catch (_) {
         // لا شيء
       }
+    } finally {
+      if (ctx.writes) await ctx.writes.catch(() => {});
+      if (early) await early;
+      if (log.info) log.info(`update ${cb ? "button" : "message"} ${now() - started}ms`);
     }
   }
 
-  return { handleUpdate, _internals: { cleanTx, egpRate, appInfo } };
+  return { handleUpdate, isPaymentUpdate, _internals: { cleanTx, egpRate, appInfo } };
 }
 
 // ---------- طلبات HTTP (webhook + إعداد) ----------
+const hookUrl = (supabaseUrl) => `${supabaseUrl}${FUNCTION_PATH}?forceFunctionRegion=${REGION}`;
+
+// تسجيل الـ webhook والأوامر والوصف في تليجرام
+async function applySetup(tg, token, hook) {
+  const set = await tg.call("setWebhook", {
+    url: hook, secret_token: await webhookSecret(token), allowed_updates: WEBHOOK_UPDATES, max_connections: 20
+  });
+  const cmds = (lang) => {
+    const ar = [["start", "القائمة الرئيسية"], ["buy", "شراء اشتراك"], ["prices", "الأسعار"], ["status", "حالة اشتراكي"],
+      ["orders", "طلباتي"], ["faq", "الأسئلة الشائعة"], ["support", "الدعم الفني"], ["paysupport", "مشكلة في الدفع"],
+      ["terms", "شروط الشراء"], ["lang", "اللغة / Language"]];
+    const en = [["start", "Main menu"], ["buy", "Buy a subscription"], ["prices", "Prices"], ["status", "My subscription"],
+      ["orders", "My orders"], ["faq", "FAQ"], ["support", "Support"], ["paysupport", "Payment problem"],
+      ["terms", "Purchase terms"], ["lang", "Language / اللغة"]];
+    return (lang === "en" ? en : ar).map(([command, description]) => ({ command, description }));
+  };
+  await Promise.all([
+    tg.call("setMyCommands", { commands: cmds("ar") }),
+    tg.call("setMyCommands", { commands: cmds("ar"), language_code: "ar" }),
+    tg.call("setMyCommands", { commands: cmds("en"), language_code: "en" }),
+    tg.call("setMyDescription", { description: "البوت الرسمي لتطبيق Pool Aim Easy: اشتراك فوري (نجوم تليجرام، Binance وغيرها)، الأسعار، تحميل التطبيق، حالة اشتراكك، والدعم.\nOfficial Pool Aim Easy bot: instant subscriptions (Telegram Stars, Binance and more), prices, app download, subscription status and support." }),
+    tg.call("setMyShortDescription", { short_description: "Pool Aim Easy — اشتراك فوري ودعم | Instant subscriptions & support" })
+  ]);
+  return set;
+}
+
+const missingUpdates = (info) => {
+  const au = info && info.result && info.result.allowed_updates;
+  return Array.isArray(au) && au.length > 0 && WEBHOOK_UPDATES.some((x) => !au.includes(x));
+};
+
+// ترقية تلقائية مرة لكل تشغيل: إن كان الـ webhook مسجلاً لهذه الدالة بأنواع تحديثات قديمة
+// (بدون دفع النجوم) يُعاد تسجيله بنفس العنوان والسر. لا يغيّر أي عنوان آخر.
+let hookCheck = null;
+async function ensureHook(tg, token, supabaseUrl) {
+  const hook = hookUrl(supabaseUrl);
+  const info = await tg.call("getWebhookInfo", {});
+  if (!info || !info.ok) {
+    hookCheck = null; // أعد المحاولة في التحديث التالي
+    return false;
+  }
+  if (info.result.url !== hook || !missingUpdates(info)) return false;
+  const set = await applySetup(tg, token, hook);
+  return Boolean(set && set.ok);
+}
+export const _resetHookCheck = () => {
+  hookCheck = null;
+};
+
 export async function handleRequest(req, { token, supabaseUrl, bot, tg, db, binanceConfigured, waitUntil, region = "" }) {
   const url = new URL(req.url);
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -1540,33 +1863,19 @@ export async function handleRequest(req, { token, supabaseUrl, bot, tg, db, bina
     } catch (_) {
       admins = -1;
     }
-    return json({ ok: true, token: Boolean(token), binance: Boolean(binanceConfigured), admins, region });
+    return json({ ok: true, token: Boolean(token), binance: Boolean(binanceConfigured), stars: true, admins, region });
   }
   if (req.method === "GET" && url.searchParams.has("setup")) {
     if (!token) return json({ ok: false, error: "TELEGRAM_BOT_TOKEN is not set" }, 503);
-    const hook = `${supabaseUrl}${FUNCTION_PATH}?forceFunctionRegion=${REGION}`;
+    const hook = hookUrl(supabaseUrl);
     const me = await tg.call("getMe", {});
     if (!me || !me.ok) return json({ ok: false, error: "Telegram rejected the token" }, 502);
     const botName = "@" + me.result.username;
     const info = await tg.call("getWebhookInfo", {});
-    if (info && info.ok && info.result && info.result.url === hook && url.searchParams.get("setup") !== "force") {
+    if (info && info.ok && info.result && info.result.url === hook && !missingUpdates(info) && url.searchParams.get("setup") !== "force") {
       return json({ ok: true, already: true, bot: botName });
     }
-    const set = await tg.call("setWebhook", {
-      url: hook, secret_token: await webhookSecret(token), allowed_updates: ["message", "callback_query"], max_connections: 20
-    });
-    const cmds = (lang) => {
-      const ar = [["start", "القائمة الرئيسية"], ["buy", "شراء اشتراك"], ["prices", "الأسعار"], ["status", "حالة اشتراكي"],
-        ["orders", "طلباتي"], ["faq", "الأسئلة الشائعة"], ["support", "الدعم الفني"], ["lang", "اللغة / Language"]];
-      const en = [["start", "Main menu"], ["buy", "Buy a subscription"], ["prices", "Prices"], ["status", "My subscription"],
-        ["orders", "My orders"], ["faq", "FAQ"], ["support", "Support"], ["lang", "Language / اللغة"]];
-      return (lang === "en" ? en : ar).map(([command, description]) => ({ command, description }));
-    };
-    await tg.call("setMyCommands", { commands: cmds("ar") });
-    await tg.call("setMyCommands", { commands: cmds("ar"), language_code: "ar" });
-    await tg.call("setMyCommands", { commands: cmds("en"), language_code: "en" });
-    await tg.call("setMyDescription", { description: "البوت الرسمي لتطبيق Pool Aim Easy: اشتراك فوري، الأسعار، تحميل التطبيق، حالة اشتراكك، والدعم.\nOfficial Pool Aim Easy bot: instant subscriptions, prices, app download, subscription status and support." });
-    await tg.call("setMyShortDescription", { short_description: "Pool Aim Easy — اشتراك فوري ودعم | Instant subscriptions & support" });
+    const set = await applySetup(tg, token, hook);
     return json({ ok: Boolean(set && set.ok), already: false, bot: botName, webhook: set && (set.ok ? "set" : set.description) });
   }
   if (req.method !== "POST") return json({ ok: false }, 404);
@@ -1580,7 +1889,24 @@ export async function handleRequest(req, { token, supabaseUrl, bot, tg, db, bina
   } catch {
     return json({ ok: false }, 400);
   }
-  // نرد على تليجرام فوراً ونكمل المعالجة في الخلفية
+  if (!hookCheck) {
+    hookCheck = ensureHook(tg, token, supabaseUrl).catch(() => {
+      hookCheck = null;
+      return false;
+    });
+    if (waitUntil) waitUntil(hookCheck);
+  }
+  // الدفع: يُعالَج قبل الرد؛ إن فشل الحفظ نرد بخطأ فيعيد تليجرام إرسال نفس الدفعة لاحقاً (بلا تكرار للتسليم)
+  if (bot.isPaymentUpdate(update)) {
+    try {
+      await bot.handleUpdate(update);
+      return json({ ok: true });
+    } catch (e) {
+      console.error("payment update failed:", e && e.message ? e.message : e);
+      return json({ ok: false }, 500);
+    }
+  }
+  // غير ذلك: نرد على تليجرام فوراً ونكمل المعالجة في الخلفية
   const work = bot.handleUpdate(update);
   if (waitUntil) waitUntil(work);
   else await work;

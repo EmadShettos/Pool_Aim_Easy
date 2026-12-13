@@ -30,8 +30,11 @@ export const METHOD_META = {
   binance:  { cur: "USDT", auto: true,  ar: "Binance Pay", en: "Binance Pay", toAr: "Binance Pay ID", toEn: "Binance Pay ID" },
   paypal:   { cur: "USD",  auto: false, ar: "PayPal", en: "PayPal", toAr: "حساب PayPal", toEn: "PayPal account" },
   redotpay: { cur: "USDT", auto: false, ar: "RedotPay", en: "RedotPay", toAr: "RedotPay ID", toEn: "RedotPay ID" },
-  vodafone: { cur: "EGP",  auto: false, ar: "فودافون كاش (مصر)", en: "Vodafone Cash (Egypt)", toAr: "رقم محفظة فودافون كاش", toEn: "Vodafone Cash wallet" }
+  vodafone: { cur: "EGP",  auto: false, ar: "فودافون كاش (مصر)", en: "Vodafone Cash (Egypt)", toAr: "رقم محفظة فودافون كاش", toEn: "Vodafone Cash wallet" },
+  // نجوم تليجرام: الدفع والتأكيد داخل تليجرام نفسه، والتسليم تلقائي فوراً
+  stars:    { cur: "XTR",  auto: true,  stars: true, ar: "نجوم تليجرام", en: "Telegram Stars", toAr: "نجوم تليجرام", toEn: "Telegram Stars" }
 };
+export const STARS_MAX = 100000; // أكبر فاتورة نجوم نقبلها (حماية من قيم خاطئة)
 export const PLAN_IDS = ["day", "week", "month", "m3", "m6", "year"];
 export const TEXT_KEYS = ["welcome", "announce", "pay_note", "faq_time", "faq_keydev", "faq_devid", "faq_renew", "faq_problem", "faq_android"];
 
@@ -49,6 +52,7 @@ export const DEFAULTS = {
   discounts: { POOL20: { pct: 20, site: true } },
   methods: [
     { id: "binance",  enabled: true, payTo: "478981555", payLink: "", payName: "" },
+    { id: "stars",    enabled: true, payTo: "", payLink: "", payName: "", rate: 100 },
     { id: "paypal",   enabled: true, payTo: "moahmedmahmoudah00@gmail.com", payLink: "https://paypal.me/MOHAMEDABDELGALIL00", payName: "" },
     { id: "redotpay", enabled: true, payTo: "1323102761", payLink: "", payName: "" },
     { id: "vodafone", enabled: true, payTo: "01093532277", payLink: "", payName: "" }
@@ -99,11 +103,17 @@ export function validDiscounts(v) {
 }
 
 export function validMethods(v) {
-  if (!Array.isArray(v) || v.length < 1 || v.length > 4) return null;
+  if (!Array.isArray(v) || v.length < 1 || v.length > 5) return null;
   const seen = new Set(), out = [];
   for (const m of v) {
     if (!m || typeof m !== "object" || !METHOD_META[m.id] || seen.has(m.id)) return null;
     seen.add(m.id);
+    if (m.id === "stars") {
+      const rate = m.rate === undefined || m.rate === null ? 100 : m.rate;
+      if (!isInt(rate, 10, 1000)) return null;
+      out.push({ id: "stars", enabled: m.enabled !== false, payTo: "", payLink: "", payName: "", rate });
+      continue;
+    }
     const payTo = typeof m.payTo === "string" ? m.payTo.trim() : "";
     const payLink = typeof m.payLink === "string" ? m.payLink.trim() : "";
     const payName = typeof m.payName === "string" ? m.payName.trim() : "";
@@ -163,8 +173,12 @@ export function buildShop(remote) {
     support: "https://t.me/" + raw.links.telegramUser,
     channel: raw.links.channel
   };
+  // آخر سعر صرف محفوظ في قاعدة البيانات (يغني عن انتظار مواقع الصرف عند كل تشغيل)
+  const f = r.fx && typeof r.fx === "object" ? r.fx : null;
+  const fx = f && Number(f.egp) > 10 && Number(f.egp) < 1000 && Number(f.at) > 0 ? { egp: Number(f.egp), at: Number(f.at) } : null;
   return {
     version: Number(r.version) || 0,
+    fx,
     raw,
     plans,
     custom,
@@ -192,6 +206,12 @@ export function priceFor(plan, discountPct) {
 
 // المبلغ بعملة وسيلة الدفع. الجنيه يُقرَّب لأعلى حتى لا يقل عن السعر.
 export function payAmount(method, usd, egpRate) {
+  if (method.cur === "XTR") {
+    // النجوم أعداد صحيحة: تُقرَّب لأعلى حتى لا تقل عن السعر
+    const rate = Number.isInteger(method.rate) && method.rate >= 10 && method.rate <= 1000 ? method.rate : 100;
+    const v = Math.max(1, Math.ceil(usd * rate - 1e-6));
+    return { amount: v, cur: "XTR", text: `${v} ⭐` };
+  }
   if (method.cur === "EGP") {
     const v = Math.max(1, Math.ceil(usd * (Number(egpRate) || CONFIG.fallbackEgp) - 1e-6));
     return { amount: v, cur: "EGP", text: `${v} EGP` };

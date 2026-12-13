@@ -4,6 +4,10 @@
 export const esc = (s) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+// المبلغ المدفوع كما يُعرض (النجوم بأيقونتها)
+export const payTxt = (o) =>
+  o.pay_currency === "XTR" ? `${Number(o.pay_amount)} ⭐` : `${esc(o.pay_amount)} ${esc(o.pay_currency)}`;
+
 // ============================== العربية ==============================
 const AR = {
   choose_lang: "🌐 اختر اللغة / Choose your language",
@@ -64,6 +68,43 @@ const AR = {
   pay_steps_manual:
     "\n\n📸 <b>بعد التحويل:</b> أرسل هنا <b>صورة إيصال الدفع</b>، واكتب <b>رقم العملية</b> في تعليق الصورة (أو أرسله بعدها في رسالة).\nستتم المراجعة وتسليمك هنا في أقرب وقت ✅",
   btn_paylink: "💳 ادفع الآن عبر PayPal",
+  // ---------- نجوم تليجرام ----------
+  btn_pay_stars: (n) => `ادفع ${n} ⭐`,
+  btn_resend_invoice: "⭐ إرسال فاتورة النجوم مرة أخرى",
+  inv_title: (label) => `Pool Aim Easy • ${label}`,
+  inv_label: "اشتراك Pool Aim Easy",
+  inv_desc: (id, planText, delivery) =>
+    `طلب #${id}\n${planText}\n${delivery}\nيصلك الاشتراك هنا فوراً بعد الدفع.\nبالدفع أنت توافق على شروط الشراء (/terms).`,
+  inv_key: "الاستلام: مفتاح تفعيل",
+  inv_device: (id) => `الاستلام: تفعيل الجهاز ${id}`,
+  stars_use_button: "⭐ هذا الطلب يُدفع بنجوم تليجرام: اضغط زر «ادفع» في الفاتورة وسيصلك الاشتراك هنا فوراً.\nلا حاجة لإرسال صور أو أرقام عمليات.",
+  stars_failed: "⚠️ تعذّر إنشاء فاتورة النجوم الآن. حاول بعد قليل أو اختر وسيلة دفع أخرى.",
+  stars_note: (rate) => `⭐ الدفع بنجوم تليجرام متاح: كل 1$ = ${rate} ⭐ (تفعيل فوري).`,
+  stars_refunded: (n) => `↩️ أعدنا ${n} ⭐ إلى حسابك، لأن هذا الطلب لم يعد متاحاً للدفع (أُلغي أو دُفع من قبل).\nيمكنك بدء طلب جديد في أي وقت.`,
+  stars_refund_wait: (n) => `⚠️ وصلتنا ${n} ⭐ لكن هذا الطلب لم يعد متاحاً. أبلغنا فريق الدعم وستُعاد النجوم إلى حسابك قريباً.`,
+  pcq: {
+    order: "هذا الطلب غير موجود. ابدأ طلباً جديداً من «شراء اشتراك».",
+    closed: "هذا الطلب لم يعد مفتوحاً (أُلغي أو دُفع أو انتهت مهلته). ابدأ طلباً جديداً.",
+    amount: "قيمة الطلب تغيّرت. ابدأ طلباً جديداً.",
+    device: "رقم الجهاز في هذا الطلب لم يعد موجوداً. ابدأ طلباً جديداً.",
+    banned: "لا يمكن إتمام هذا الدفع.",
+    currency: "عملة الدفع غير صحيحة.",
+    error: "تعذّر التحقق من الطلب الآن. حاول مرة أخرى بعد قليل."
+  },
+  btn_terms: "📜 شروط الشراء",
+  terms_text:
+    "📜 <b>شروط الشراء</b>\n\n" +
+    "• الاشتراك منتج رقمي يُسلَّم فوراً بعد تأكيد الدفع: مفتاح تفعيل أو تفعيل مباشر لرقم جهازك.\n" +
+    "• المفتاح يعمل مرة واحدة على جهاز واحد، والاشتراك مرتبط بالجهاز المفعَّل عليه.\n" +
+    "• عند التجديد تُضاف الأيام فوق مدتك المتبقية.\n" +
+    "• لا يُسترجع المبلغ بعد التسليم، إلا إذا لم يعمل الاشتراك وتعذّر علينا حل المشكلة.\n" +
+    "• إن وصلنا دفع بالنجوم لطلب لم يعد متاحاً تُعاد النجوم تلقائياً.\n" +
+    "• يُمنع بيع المفاتيح أو مشاركتها، ويحق لنا إيقاف الاشتراك عند المخالفة أو التلاعب بالدفع.\n\n" +
+    "الشروط الكاملة على الموقع الرسمي. لمشكلات الدفع: /paysupport",
+  paysupport_text:
+    "💳 <b>دعم المدفوعات</b>\n\n" +
+    "لأي مشكلة في الدفع أو التسليم (بالنجوم أو بأي وسيلة أخرى) راسلنا من زر «اكتب رسالتك هنا»، واذكر <b>رقم الطلب</b> من «طلباتي».\n\n" +
+    "ℹ️ دعم تليجرام لا يستطيع المساعدة في مشتريات هذا البوت؛ فريقنا هو من يتابعها مباشرة.",
   btn_cancel_order: "❌ إلغاء الطلب",
   btn_manual: "📸 إرسال الإيصال للمراجعة اليدوية",
   btn_resume: (id) => `💳 متابعة دفع الطلب #${id}`,
@@ -138,7 +179,7 @@ const AR = {
     methods: ["💳 ما طرق الدفع؟", null],
     activate: ["📖 كيف أفعّل الاشتراك؟", null],
     time: ["⏱ متى يصلني الاشتراك؟",
-      "⏱ <b>متى يصلني الاشتراك؟</b>\n\n⚡ <b>Binance Pay:</b> فوراً خلال ثوانٍ بعد إرسال رقم الطلب.\n📸 <b>باقي الوسائل:</b> بعد مراجعة الإيصال يدوياً، ويصلك هنا مباشرة.\n\nتابع حالة طلبك من «طلباتي»."],
+      "⏱ <b>متى يصلني الاشتراك؟</b>\n\n⭐ <b>نجوم تليجرام:</b> فوراً بعد الدفع مباشرة.\n⚡ <b>Binance Pay:</b> فوراً خلال ثوانٍ بعد إرسال رقم الطلب.\n📸 <b>باقي الوسائل:</b> بعد مراجعة الإيصال يدوياً، ويصلك هنا مباشرة.\n\nتابع حالة طلبك من «طلباتي»."],
     keydev: ["🔑 الفرق بين المفتاح ورقم الجهاز؟",
       "🔑 <b>المفتاح أم رقم الجهاز؟</b>\n\n🔑 <b>المفتاح:</b> كود تُدخله في التطبيق من زر «Entry Key» متى شئت، ويصلح هدية لشخص آخر. يعمل مرة واحدة على جهاز واحد.\n\n📱 <b>رقم الجهاز (ID):</b> نفعّل الاشتراك على جهازك مباشرة بعد تأكيد الدفع، بدون أي خطوة منك."],
     devid: ["📱 أين أجد رقم جهازي؟",
@@ -233,6 +274,43 @@ const EN = {
   pay_steps_manual:
     "\n\n📸 <b>After paying:</b> send a <b>screenshot of the receipt</b> here with the <b>transaction ID</b> in the photo caption (or send it right after).\nWe'll review it and deliver here as soon as possible ✅",
   btn_paylink: "💳 Pay now with PayPal",
+  // ---------- Telegram Stars ----------
+  btn_pay_stars: (n) => `Pay ${n} ⭐`,
+  btn_resend_invoice: "⭐ Send the Stars invoice again",
+  inv_title: (label) => `Pool Aim Easy • ${label}`,
+  inv_label: "Pool Aim Easy subscription",
+  inv_desc: (id, planText, delivery) =>
+    `Order #${id}\n${planText}\n${delivery}\nYour subscription arrives here right after payment.\nBy paying you accept the purchase terms (/terms).`,
+  inv_key: "Delivery: activation key",
+  inv_device: (id) => `Delivery: activate device ${id}`,
+  stars_use_button: "⭐ This order is paid with Telegram Stars: tap “Pay” on the invoice and your subscription arrives here instantly.\nNo screenshots or transaction IDs needed.",
+  stars_failed: "⚠️ Couldn't create the Stars invoice right now. Try again shortly or pick another payment method.",
+  stars_note: (rate) => `⭐ Telegram Stars accepted: $1 = ${rate} ⭐ (instant activation).`,
+  stars_refunded: (n) => `↩️ We returned ${n} ⭐ to your account because this order was no longer open for payment (cancelled or already paid).\nYou can start a new order anytime.`,
+  stars_refund_wait: (n) => `⚠️ We received ${n} ⭐ but this order is no longer open. Our support team has been notified and will return your Stars shortly.`,
+  pcq: {
+    order: "This order doesn't exist. Start a new one from “Buy a subscription”.",
+    closed: "This order is no longer open (cancelled, paid or expired). Please start a new order.",
+    amount: "The order amount has changed. Please start a new order.",
+    device: "The device ID in this order no longer exists. Please start a new order.",
+    banned: "This payment can't be completed.",
+    currency: "Wrong payment currency.",
+    error: "Couldn't verify the order right now. Please try again shortly."
+  },
+  btn_terms: "📜 Purchase terms",
+  terms_text:
+    "📜 <b>Purchase terms</b>\n\n" +
+    "• The subscription is a digital product delivered right after payment is confirmed: an activation key or direct activation of your device ID.\n" +
+    "• A key works once, on one device, and the subscription stays with the device it was activated on.\n" +
+    "• When you renew, the new days are added on top of your remaining time.\n" +
+    "• Payments aren't refunded after delivery, unless the subscription doesn't work and we can't fix it.\n" +
+    "• If a Stars payment arrives for an order that's no longer open, the Stars are returned automatically.\n" +
+    "• Keys may not be sold or shared; we may suspend a subscription for abuse or payment fraud.\n\n" +
+    "Full terms are on the official website. Payment problems: /paysupport",
+  paysupport_text:
+    "💳 <b>Payment support</b>\n\n" +
+    "For any payment or delivery problem (Stars or any other method), message us with “Write your message here” and include your <b>order number</b> from “My orders”.\n\n" +
+    "ℹ️ Telegram support can't help with purchases made in this bot; our team handles them directly.",
   btn_cancel_order: "❌ Cancel order",
   btn_manual: "📸 Send the receipt for manual review",
   btn_resume: (id) => `💳 Continue paying order #${id}`,
@@ -303,7 +381,7 @@ const EN = {
     methods: ["💳 How can I pay?", null],
     activate: ["📖 How do I activate?", null],
     time: ["⏱ When will I get it?",
-      "⏱ <b>When will I get my subscription?</b>\n\n⚡ <b>Binance Pay:</b> within seconds after you send the Order ID.\n📸 <b>Other methods:</b> after we review your receipt, delivered right here.\n\nTrack your order from “My orders”."],
+      "⏱ <b>When will I get my subscription?</b>\n\n⭐ <b>Telegram Stars:</b> instantly, right after you pay.\n⚡ <b>Binance Pay:</b> within seconds after you send the Order ID.\n📸 <b>Other methods:</b> after we review your receipt, delivered right here.\n\nTrack your order from “My orders”."],
     keydev: ["🔑 Key or device ID?",
       "🔑 <b>Key or device ID?</b>\n\n🔑 <b>Key:</b> a code you enter in the app with “Entry Key” whenever you like; works as a gift too. Works once, on one device.\n\n📱 <b>Device ID:</b> we activate your device directly after the payment is confirmed, no steps needed."],
     devid: ["📱 Where is my device ID?",
@@ -357,18 +435,18 @@ const ADM = {
 
   stats_text: (s) =>
     `📊 <b>الإحصائيات</b>\n\n👥 مستخدمو البوت: <b>${s.users}</b> (جدد آخر 24 ساعة: ${s.users_today})\n🚫 محظورون: ${s.banned} • أوقفوا البوت: ${s.blocked}\n🧾 بانتظار مراجعتك: <b>${s.pending}</b> • بانتظار الدفع: ${s.awaiting}\n\n` +
-    `💰 آخر 24 ساعة: <b>${s.sold_today}</b> طلب • <b>${s.usd_today}$</b>\n💰 7 أيام: <b>${s.sold_7d}</b> طلب • <b>${s.usd_7d}$</b>\n💰 30 يوماً: <b>${s.sold_30d}</b> طلب • <b>${s.usd_30d}$</b> (تلقائي: ${s.auto_30d})\n\n` +
+    `💰 آخر 24 ساعة: <b>${s.sold_today}</b> طلب • <b>${s.usd_today}$</b>\n💰 7 أيام: <b>${s.sold_7d}</b> طلب • <b>${s.usd_7d}$</b>\n💰 30 يوماً: <b>${s.sold_30d}</b> طلب • <b>${s.usd_30d}$</b> (تلقائي: ${s.auto_30d})\n⭐ نجوم آخر 30 يوماً: <b>${s.stars_30d || 0}</b>${s.stars_refund ? `\n⚠️ دفعات نجوم تنتظر الإعادة: <b>${s.stars_refund}</b>` : ""}\n\n` +
     `📱 الأجهزة: <b>${s.devices}</b> • مشتركون الآن: <b>${s.devices_pro}</b> • متصلون: ${s.online}${s.sales_paused ? "\n\n⏸ البيع متوقف حالياً" : ""}`,
   no_pending: "✅ لا توجد طلبات معلقة.",
   no_recent: "لا توجد مبيعات بعد.",
   recent_title: "💰 <b>آخر المبيعات</b>",
   recent_line: (o, planText, method, when) =>
-    `#${o.id} • ${planText}\n   ${esc(o.pay_amount)} ${esc(o.pay_currency)} عبر ${esc(method)} • ${o.decided_by === "auto" ? "⚡ تلقائي" : "👤 يدوي"} • ${esc(when)}\n   👤 ${esc(o.first_name || "?")}${o.username ? ` @${esc(o.username)}` : ""} (<code>${o.tg_id}</code>)`,
+    `#${o.id} • ${planText}\n   ${payTxt(o)} عبر ${esc(method)} • ${o.decided_by === "auto" ? "⚡ تلقائي" : "👤 يدوي"} • ${esc(when)}\n   👤 ${esc(o.first_name || "?")}${o.username ? ` @${esc(o.username)}` : ""} (<code>${o.tg_id}</code>)`,
 
   order_card: (o, user, planText, method) =>
     `🧾 <b>طلب #${o.id}</b> — ${({ pending_review: "قيد المراجعة", awaiting_payment: "بانتظار الدفع", delivered: "تم التسليم", rejected: "مرفوض", cancelled: "ملغي", expired: "منتهي" })[o.status] || esc(o.status)}\n\n` +
-    `👤 ${user}\n📦 ${planText}\n💰 <b>${esc(o.pay_amount)} ${esc(o.pay_currency)}</b> (${esc(o.price_usd)}$) عبر ${esc(method)}\n` +
-    `🔢 رقم العملية: <code>${esc(o.txid || "-")}</code>\n📥 ${o.delivery === "device" ? `تفعيل الجهاز <b>${esc(o.public_id)}</b>` : "مفتاح تفعيل"}`,
+    `👤 ${user}\n📦 ${planText}\n💰 <b>${payTxt(o)}</b> (${esc(o.price_usd)}$) عبر ${esc(method)}\n` +
+    `${o.method === "stars" ? "⭐ دفع بنجوم تليجرام (مؤكَّد من تليجرام)" : `🔢 رقم العملية: <code>${esc(o.txid || "-")}</code>`}\n📥 ${o.delivery === "device" ? `تفعيل الجهاز <b>${esc(o.public_id)}</b>` : "مفتاح تفعيل"}`,
   warnings: (o) => {
     const w = [];
     if (o.warn_tx_rejected && o.warn_tx_rejected.length) w.push(`⚠️ نفس رقم العملية رُفض سابقاً في: ${o.warn_tx_rejected.map((i) => "#" + i).join(" ")}`);
@@ -389,10 +467,19 @@ const ADM = {
   notify_failed: "⚠️ تعذّر إرسال الرسالة للعميل (ربما أوقف البوت). أرسل له المفتاح يدوياً إن لزم.",
   already: (o) => `الطلب #${o.id} حالته الآن: ${o.status}`,
   auto_sale: (o, user, planText) =>
-    `💰 <b>بيع تلقائي #${o.id}</b>\n👤 ${user}\n📦 ${planText}\n💵 ${esc(o.pay_amount)} ${esc(o.pay_currency)}${o.delivery === "device" ? `\n📱 الجهاز ${esc(o.public_id)}` : ""}`,
+    `💰 <b>بيع تلقائي #${o.id}</b>\n👤 ${user}\n📦 ${planText}\n💵 ${payTxt(o)}${o.delivery === "device" ? `\n📱 الجهاز ${esc(o.public_id)}` : ""}`,
   banned: (id) => `🚫 تم حظر المستخدم <code>${id}</code>. لن يستطيع استخدام البوت.`,
   unbanned: (id) => `✅ تم رفع الحظر عن المستخدم <code>${id}</code>.`,
   cannot_ban: "لا يمكن حظر مدير.",
+
+  // ---------- نجوم تليجرام ----------
+  stars_refund_alert: (user, n, reason, ok, orderId) =>
+    `${ok ? "↩️ <b>أُعيدت نجوم تلقائياً</b>" : "⚠️ <b>دفعة نجوم تحتاج إعادة يدوية</b>"}\n👤 ${user}\n⭐ ${n} نجمة${orderId ? ` • طلب #${orderId}` : ""}\nالسبب: ${esc(STARS_REASONS[reason] || reason)}` +
+    (ok ? "" : "\n\nفشلت الإعادة التلقائية. اضغط الزر لإعادة المحاولة."),
+  rf_btn: "↩️ إعادة النجوم للعميل",
+  rf_done: (n) => `✅ أُعيدت ${n} ⭐ للعميل.`,
+  rf_failed: (d) => `⚠️ تعذّرت الإعادة: ${esc(d || "خطأ غير معروف")}`,
+  rf_already: "ℹ️ هذه الدفعة عولجت من قبل.",
 
   key_title: "🔑 <b>توليد مفتاح</b>\nاختر عدد الأيام:",
   key_custom: "✍️ أرسل عدد الأيام (1 إلى 3650):",
@@ -443,7 +530,7 @@ const ADM = {
   cfg_field: {
     usd: "السعر", days: "المدة المدفوعة", bonus: "أيام الهدية", perMonthUsd: "سعر الشهر", min: "أقل عدد أشهر", max: "أكبر عدد أشهر",
     payTo: "حساب التحويل", payLink: "رابط الدفع", payName: "اسم صاحب الحساب", enabled: "الحالة",
-    telegramUser: "معرّف الدعم في تليجرام", channel: "رابط القناة"
+    telegramUser: "معرّف الدعم في تليجرام", channel: "رابط القناة", rate: "عدد النجوم لكل 1$"
   },
   cfg_plans_title: "💰 <b>الباقات والأسعار</b>\nاختر باقة لتعديلها:",
   cfg_plan_line: (label, p) => `• <b>${label}</b>: ${p.usd}$ — ${p.days} يوم${p.bonus ? ` + ${p.bonus} هدية` : ""} — ${p.hidden ? "🙈 مخفية" : "👁 ظاهرة"}`,
@@ -475,9 +562,14 @@ const ADM = {
   cfg_deleted: "🗑 محذوف",
   cfg_new: "(كود جديد)",
   cfg_methods_title: "💳 <b>وسائل الدفع</b>\nاختر وسيلة لتعديلها:",
-  cfg_method_line: (name, m) => `• <b>${name}</b> ${m.enabled ? "🟢 مفعّلة" : "⛔ متوقفة"}\n   الحساب: <code>${esc(m.payTo)}</code>${m.payLink ? `\n   الرابط: ${esc(m.payLink)}` : ""}`,
+  cfg_method_line: (name, m) => m.id === "stars"
+    ? `• <b>${name}</b> ${m.enabled ? "🟢 مفعّلة" : "⛔ متوقفة"}\n   السعر: 1$ = ${m.rate} ⭐ • تسليم تلقائي`
+    : `• <b>${name}</b> ${m.enabled ? "🟢 مفعّلة" : "⛔ متوقفة"}\n   الحساب: <code>${esc(m.payTo)}</code>${m.payLink ? `\n   الرابط: ${esc(m.payLink)}` : ""}`,
   cfg_method_detail: (name, m, meta) =>
     `💳 <b>${name}</b>\n\nالحالة: ${m.enabled ? "🟢 مفعّلة" : "⛔ متوقفة"}\nالعملة: ${meta.cur} (ثابتة)\nالتحقق: ${meta.auto ? "⚡ تلقائي" : "📸 مراجعة الإيصال"}\nحساب التحويل: <code>${esc(m.payTo)}</code>\nرابط الدفع: ${m.payLink ? esc(m.payLink) : "—"}\nاسم صاحب الحساب: ${m.payName ? esc(m.payName) : "—"}`,
+  cfg_stars_detail: (name, m) =>
+    `⭐ <b>${name}</b>\n\nالحالة: ${m.enabled ? "🟢 مفعّلة" : "⛔ متوقفة"}\nالسعر: <b>1$ = ${m.rate} ⭐</b>\nالتحقق والتسليم: ⚡ تلقائي من تليجرام\n\nمثال: باقة 2$ = ${Math.ceil(2 * m.rate)} ⭐\n\nℹ️ تُجمَع النجوم في رصيد البوت، ويمكن سحبها عبر Fragment بعد 21 يوماً من وصولها (حد أدنى 1000 نجمة).`,
+  cfg_edit_rate: "⭐ عدد النجوم لكل 1$",
   cfg_edit_account: "✏️ حساب التحويل",
   cfg_edit_link: "🔗 رابط الدفع",
   cfg_edit_name: "👤 اسم صاحب الحساب",
@@ -513,6 +605,7 @@ const ADM = {
     bonus: "أرسل عدد أيام الهدية (0 إلى 365)",
     months: "أرسل عدد الأشهر (1 إلى 24)",
     account: "أرسل الحساب أو الرقم الجديد (3 إلى 120 حرفاً)",
+    stars_rate: "أرسل عدد النجوم مقابل كل 1$ (من 10 إلى 1000)، مثل <code>100</code>",
     name: "أرسل الاسم، أو <code>-</code> لحذفه",
     link: "أرسل رابطاً يبدأ بـ https://، أو <code>-</code> لحذفه",
     tguser: "أرسل المعرّف مثل <code>@PoolAim_Easy</code>",
@@ -526,6 +619,7 @@ const ADM = {
     bonus: "❌ أرسل عدداً صحيحاً من 0 إلى 365.",
     months: "❌ أرسل عدداً صحيحاً من 1 إلى 24.",
     account: "❌ الحساب يجب أن يكون من 3 إلى 120 حرفاً، بدون الرموز < >.",
+    stars_rate: "❌ أرسل رقماً صحيحاً من 10 إلى 1000.",
     name: "❌ الاسم حتى 60 حرفاً، بدون الرموز < >.",
     link: "❌ الرابط يجب أن يبدأ بـ https://",
     tguser: "❌ معرّف تليجرام غير صحيح (5 إلى 32 حرفاً إنجليزياً أو أرقاماً أو _ ويبدأ بحرف).",
@@ -554,8 +648,20 @@ const ADM = {
   cfg_undo_before: (id) => `القيمة التي كانت قبل التعديل #${id}`
 };
 
+// أسباب إعادة دفعات النجوم (للمدير)
+const STARS_REASONS = {
+  "order not found": "الطلب غير موجود",
+  "not a stars order": "الطلب ليس بالنجوم",
+  "wrong currency": "عملة غير صحيحة",
+  "amount too low": "المبلغ أقل من المطلوب",
+  "order already paid": "دفع مكرر لطلب مدفوع",
+  "order rejected": "الطلب مرفوض",
+  "order pending_review": "الطلب قيد المراجعة"
+};
+
 // شرح أسباب الرفض الشائعة من قاعدة البيانات
 const CFG_REASONS = {
+  "stars per dollar must be a whole number between 10 and 1000": "عدد النجوم لكل 1$ يجب أن يكون رقماً صحيحاً من 10 إلى 1000.",
   "at least one plan must stay visible": "يجب أن تبقى باقة واحدة ظاهرة على الأقل.",
   "a visible plan needs a price above 0": "الباقة الظاهرة يجب أن يكون سعرها أكبر من 0. عدّل السعر أولاً ثم أظهرها.",
   "a visible custom plan needs a price above 0": "المدة المخصصة الظاهرة يجب أن يكون سعر شهرها أكبر من 0.",

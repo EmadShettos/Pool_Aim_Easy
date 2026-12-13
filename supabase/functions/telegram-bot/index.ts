@@ -1,5 +1,6 @@
 // Supabase Edge Function: بوت تليجرام Pool Aim Easy
 // الأسرار (Edge Functions > Secrets): TELEGRAM_BOT_TOKEN، و BINANCE_API_KEY + BINANCE_API_SECRET (قراءة فقط) للتحقق التلقائي.
+// الدفع بنجوم تليجرام لا يحتاج أي مفتاح إضافي.
 // النشر بـ verify_jwt = false: الحماية بسرّ webhook مشتق من توكن البوت (يرسله تليجرام في كل طلب).
 // بعد إضافة التوكن افتح مرة واحدة: <SUPABASE_URL>/functions/v1/telegram-bot?setup=1
 
@@ -23,13 +24,13 @@ const supabaseUrl = env("SUPABASE_URL");
 const db = createDb({ url: supabaseUrl, key: serviceKey() });
 const tg = createTelegram(token);
 const binance = createBinance({ apiKey: env("BINANCE_API_KEY"), apiSecret: env("BINANCE_API_SECRET") });
-const bot = createBot({ tg, db, binance });
 
 // EdgeRuntime متاح في Supabase Edge Runtime: يُبقي المعالجة تعمل بعد الرد السريع على تليجرام
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 const waitUntil = (p: Promise<unknown>) => {
   if (typeof EdgeRuntime !== "undefined" && EdgeRuntime) EdgeRuntime.waitUntil(p);
 };
+const bot = createBot({ tg, db, binance, background: typeof EdgeRuntime !== "undefined" ? waitUntil : null });
 
 Deno.serve((req) =>
   handleRequest(req, {
