@@ -33,6 +33,8 @@ const AR = {
   // ---------- الشراء ----------
   plans_title: (disc) =>
     `🛒 <b>اختر الباقة</b>\n\nكل باقة تأتي مع أيام هدية مجانية 🎁${disc ? `\n✅ كود الخصم <b>${esc(disc.code)}</b> مُطبّق (خصم ${disc.pct}%)` : ""}`,
+  plans_dev: (id) => `📱 سيُفعَّل الاشتراك مباشرة على جهازك <b>${esc(id)}</b> بعد الدفع.`,
+  dev_link_unknown: "❌ لم نجد جهازك بعد. افتح التطبيق مرة واحدة وهو متصل بالإنترنت، ثم اضغط زر «اشترِ عبر البوت» مرة أخرى.",
   plan_label: { day: "يوم", week: "أسبوع", month: "شهر", m3: "3 أشهر", m6: "6 أشهر", year: "سنة" },
   plan_btn: (name, price, bonus) => `${name} • ${price}$${bonus ? ` (+${bonus} يوم هدية)` : ""}`,
   btn_custom: "📅 مدة مخصصة (بالأشهر)",
@@ -239,6 +241,8 @@ const EN = {
 
   plans_title: (disc) =>
     `🛒 <b>Choose a plan</b>\n\nEvery plan comes with free bonus days 🎁${disc ? `\n✅ Code <b>${esc(disc.code)}</b> applied (${disc.pct}% off)` : ""}`,
+  plans_dev: (id) => `📱 Your subscription will be activated directly on device <b>${esc(id)}</b> after payment.`,
+  dev_link_unknown: "❌ We can't find your device yet. Open the app once while online, then tap “Buy via bot” again.",
   plan_label: { day: "1 day", week: "1 week", month: "1 month", m3: "3 months", m6: "6 months", year: "1 year" },
   plan_btn: (name, price, bonus) => `${name} • $${price}${bonus ? ` (+${bonus} free days)` : ""}`,
   btn_custom: "📅 Custom length (months)",
@@ -426,6 +430,7 @@ const ADM = {
   device: "📱 جهاز: بحث وتمديد",
   message: "✉️ مراسلة عميل",
   broadcast: "📣 رسالة جماعية",
+  chpost: "📢 منشور للقناة",
   pause: "⏸ إيقاف البيع مؤقتاً",
   resume: "▶️ تشغيل البيع",
   paused_now: "⏸ تم إيقاف البيع. الطلبات المفتوحة الحالية يمكن دفعها، لكن لا طلبات جديدة.",
@@ -510,6 +515,32 @@ const ADM = {
 
   bc_ask: "📣 أرسل نص الرسالة الجماعية (يصل لكل مستخدمي البوت غير المحظورين):",
   bc_preview: (t) => `📣 <b>معاينة:</b>\n\n${esc(t)}\n\nإرسال لكل المستخدمين؟`,
+  // منشورات القناة
+  cp_btn: {
+    buy: { ar: "🛒 اشترِ الآن", en: "🛒 Buy now" },
+    prices: { ar: "💰 الأسعار", en: "💰 Prices" },
+    download: { ar: "📥 تحميل التطبيق", en: "📥 Download the app" },
+    support: { ar: "💬 الدعم الفني", en: "💬 Support" }
+  },
+  cp_ask: (ch) => `📢 <b>منشور للقناة ${esc(ch)}</b>\n\nأرسل المنشور الآن كما تريده أن يظهر في القناة:\n• نص، أو صورة / فيديو / GIF / ملف مع وصف.\n• رسالة واحدة فقط (لا ترسل ألبوم صور).\n• التنسيق محفوظ كما هو (عريض، مائل، روابط، إيموجي).\n\nبعدها ستظهر لك معاينة بالأزرار قبل النشر.`,
+  cp_album: "🖼 أرسل صورة واحدة فقط مع الوصف (الألبوم لا يُنشر بالأزرار). أعد الإرسال:",
+  cp_bad_type: "📝 أرسل نصاً أو صورة أو فيديو أو GIF أو ملفاً فقط:",
+  cp_no_channel: "⚠️ رابط القناة في الإعدادات ليس قناة عامة (مثل https://t.me/PoolAimEasy). عدّله من ⚙️ الإعدادات ← الروابط.",
+  cp_panel: (ch, st) => `👆 <b>هذه معاينة المنشور</b> كما سيظهر في القناة ${esc(ch)}.\n\nاختر الأزرار التي تظهر تحت المنشور (كل زر يفتح البوت مباشرة على صفحته)، ثم اضغط «نشر الآن».\n\n${st.silent ? "🔕 سيُنشر بدون إشعار للمشتركين." : "🔔 سيصل إشعار للمشتركين."}\n\n<i>لتغيير المحتوى أرسل رسالة جديدة الآن.</i>`,
+  cp_lang_btn: (lang) => `🌐 لغة الأزرار: ${lang === "en" ? "English" : lang === "both" ? "عربي + English" : "عربي"}`,
+  cp_silent_on: "🔕 بدون إشعار",
+  cp_silent_off: "🔔 بإشعار",
+  cp_publish: "📢 نشر الآن في القناة",
+  cp_retry: "🔁 إعادة المحاولة",
+  cp_already: "ℹ️ هذا المنشور نُشر بالفعل أو قيد النشر الآن، فلن يُنشر مرة ثانية.",
+  cp_failed: (d) => {
+    const t = String(d || "");
+    const rights = /not enough rights|administrator|CHAT_WRITE_FORBIDDEN|not a member|kicked|chat not found|CHAT_ADMIN_REQUIRED|need administrator/i.test(t);
+    return `⚠️ <b>تعذّر النشر في القناة.</b>\n${rights ? "تأكد أن البوت مشرف في القناة ومعه صلاحية «نشر الرسائل» (Post Messages)." : "حاول مرة أخرى بعد قليل."}${t ? `\n\n<code>${esc(t.slice(0, 200))}</code>` : ""}`;
+  },
+  cp_done: (ch) => `✅ <b>تم النشر في القناة ${esc(ch)}</b>`,
+  cp_open: "👁 فتح المنشور",
+  cp_new: "📢 منشور جديد",
   bc_send: "✅ إرسال الآن",
   bc_done: (ok, failed, more) => `📣 تم الإرسال: ${ok} • تعذّر: ${failed}${more ? "\nلم ينتهِ الإرسال لكل المستخدمين بعد، اضغط «متابعة الإرسال»." : ""}`,
   bc_continue: "▶️ متابعة الإرسال",

@@ -676,6 +676,21 @@ object ProfileUi {
         if (!ok) Toast.makeText(act, if (ar(act)) "تعذر فتح تليجرام" else "Could not open Telegram", Toast.LENGTH_LONG).show()
     }
 
+    /** يفتح بوت الشراء على جهاز المستخدم: يختار الباقة ووسيلة الدفع، ويُفعَّل الاشتراك على هذا الجهاز تلقائياً بعد الدفع. */
+    fun openBot(act: Activity, s: DeviceState) {
+        if (!AppConfig.isBotConfigured()) {
+            Toast.makeText(act, if (ar(act)) "البوت غير مضبوط بعد" else "The bot is not set up yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val u = AppConfig.TELEGRAM_BOT_USERNAME.removePrefix("@")
+        val start = AppConfig.botStartParam(s.publicId)
+        val ok = tryStart(act, listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=$u&start=$start")),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$u?start=$start"))
+        ))
+        if (!ok) Toast.makeText(act, if (ar(act)) "تعذر فتح تليجرام" else "Could not open Telegram", Toast.LENGTH_LONG).show()
+    }
+
     fun openEmail(act: Activity, msg: String) {
         if (!AppConfig.isEmailConfigured()) {
             Toast.makeText(act, if (ar(act)) "البريد غير مضبوط بعد" else "Email is not set up yet", Toast.LENGTH_SHORT).show()
@@ -740,6 +755,13 @@ object ProfileUi {
             option("telegram", if (isAr) "تليجرام" else "Telegram", "@${AppConfig.TELEGRAM_USERNAME.removePrefix("@")}") { openTelegram(act, msg) }
         if (AppConfig.isEmailConfigured())
             option("mail", if (isAr) "البريد الإلكتروني" else "Email", AppConfig.SUPPORT_EMAIL) { openEmail(act, msg) }
+        // آخر زر: الشراء الفوري من البوت على هذا الجهاز مباشرة (كل وسائل الدفع)
+        if (AppConfig.isBotConfigured())
+            option("telegram", if (isAr) "اشترِ عبر البوت • تفعيل فوري" else "Buy via bot • Instant activation",
+                if (isAr) "@${AppConfig.TELEGRAM_BOT_USERNAME.removePrefix("@")} • كل طرق الدفع"
+                else "@${AppConfig.TELEGRAM_BOT_USERNAME.removePrefix("@")} • All payment methods") {
+                openBot(act, DeviceRepository.state ?: s)
+            }
         d.show()
     }
 }

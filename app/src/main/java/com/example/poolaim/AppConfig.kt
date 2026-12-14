@@ -22,6 +22,8 @@ object AppConfig {
     // ===== الموقع الرسمي وقناة التليجرام =====
     const val WEBSITE_URL = "https://poolaimeasy.pages.dev"
     const val TELEGRAM_CHANNEL_URL = "https://t.me/PoolAimEasy"
+    // بوت الشراء والدعم بدون @ (الرابط: t.me/PoolAimEasyBot)
+    const val TELEGRAM_BOT_USERNAME = "PoolAimEasyBot"
 
     // سياسة الخصوصية: نفس النص المنشور في الموقع (مصدر واحد: POLICIES في website/public/index.html)
     fun privacyUrl(arabic: Boolean) = "$WEBSITE_URL/?lang=" + (if (arabic) "ar" else "en") + "#privacy"
@@ -46,6 +48,12 @@ object AppConfig {
 
     fun isTelegramConfigured(): Boolean =
         TELEGRAM_USERNAME.isNotBlank() && !TELEGRAM_USERNAME.contains("YOUR_")
+
+    fun isBotConfigured(): Boolean =
+        TELEGRAM_BOT_USERNAME.isNotBlank() && !TELEGRAM_BOT_USERNAME.contains("YOUR_")
+
+    /** بداية البوت: رقم الجهاز إن كان معروفاً (شراء مباشر على هذا الجهاز)، وإلا صفحة الشراء العادية. */
+    fun botStartParam(publicId: Int): String = if (publicId in 100000..999999) "dev_$publicId" else "buy"
 
     fun isEmailConfigured(): Boolean =
         SUPPORT_EMAIL.contains("@") && !SUPPORT_EMAIL.contains("YOUR_")

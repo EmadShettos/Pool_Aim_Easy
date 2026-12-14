@@ -1309,9 +1309,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     policy_saved: ["تعديل سياسة", "var(--blue)"], policy_restored: ["استعادة نسخة سياسة", "var(--gold)"],
     bot_order_delivered: ["بيع عبر البوت", "var(--felt)"], bot_order_rejected: ["رفض طلب في البوت", "var(--red)"],
     bot_user_banned: ["حظر عميل في البوت", "var(--red)"], bot_user_unbanned: ["رفع حظر عميل في البوت", "var(--felt)"],
-    bot_setting: ["إعداد في البوت", "var(--blue)"], shop_config: ["تعديل الأسعار/الإعدادات", "var(--gold)"]
+    bot_setting: ["إعداد في البوت", "var(--blue)"], shop_config: ["تعديل الأسعار/الإعدادات", "var(--gold)"],
+    bot_stars_refund_needed: ["نجوم تحتاج استرجاع", "var(--red)"], bot_stars_refunded: ["استرجاع نجوم", "var(--mute)"],
+    bot_channel_post: ["منشور في القناة", "var(--blue)"]
   };
-  const BOT_METHODS = { binance: "Binance Pay", paypal: "PayPal", redotpay: "RedotPay", vodafone: "فودافون كاش" };
+  const BOT_METHODS = { binance: "Binance Pay", stars: "نجوم تليجرام", paypal: "PayPal", redotpay: "RedotPay", vodafone: "فودافون كاش" };
   const SHOP_KEYS = { plans: "الباقات والأسعار", custom: "المدة المخصصة", discounts: "أكواد الخصم", methods: "وسائل الدفع", links: "روابط التواصل", texts: "نصوص البوت" };
   const ACTOR = { admin: "", app: "المستخدم من التطبيق", system: "تلقائي (النظام)", service: "خدمة الخادم" };
   const audit = { rows: [], last: null, group: "all", selMode: false, sel: new Set(), lastBatch: null, undoTimer: null };
@@ -1338,6 +1340,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
           (d.delivery === "device" ? "تفعيل ID " + esc(d.public_id) : "مفتاح") + " • " + (d.by === "auto" ? "تلقائي" : "يدوي");
       case "bot_order_rejected": return esc(r.target) + " • " + esc(BOT_METHODS[d.method] || d.method || "") + " • " + esc(d.usd) + "$";
       case "shop_config": return esc(SHOP_KEYS[d.key] || d.key || r.target);
+      case "bot_stars_refund_needed":
+        return esc(r.target) + " • " + fmtInt(d.stars) + " ⭐" + (d.order_id ? " • طلب #" + esc(d.order_id) : "") + (d.reason ? " • " + esc(d.reason) : "");
+      case "bot_stars_refunded":
+        return esc(r.target) + " • " + fmtInt(d.stars) + " ⭐ • " + (d.by === "auto" ? "تلقائي" : "يدوي");
+      case "bot_channel_post": return esc(r.target) + (d.message ? " • رسالة #" + esc(d.message) : "");
       default: return esc(r.target);
     }
   }

@@ -10,7 +10,12 @@ const FUNCTION_PATH = "/functions/v1/telegram-bot";
 const REGION = "eu-central-1"; // Binance لا يقبل الطلبات من خوادم أمريكية
 const TXID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const INPUT_TTL = 15 * 60e3; // أوضاع الإدخال الحساسة (رد المدير، رسالة الدعم...) تنتهي بعد 15 دقيقة
-const TIMED_STEPS = new Set(["sup", "a_rp", "a_find", "a_msg", "a_dev", "a_keyd", "a_bc", "a_bc_ok", "s_val", "s_confirm", "s_dadd"]);
+const TIMED_STEPS = new Set(["sup", "a_rp", "a_find", "a_msg", "a_dev", "a_keyd", "a_bc", "a_bc_ok", "a_cp", "a_cp_ok", "s_val", "s_confirm", "s_dadd"]);
+// منشورات القناة: الأزرار المتاحة تحت المنشور (كلها روابط تفتح البوت على صفحتها) ولغتها
+const CP_BUTTONS = ["buy", "prices", "download", "support"];
+const CP_LANGS = ["ar", "en", "both"];
+const CHANNEL_URL_RE = /^https:\/\/t\.me\/([A-Za-z][A-Za-z0-9_]{4,31})\/?$/;
+const BOT_USER_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 const SHOP_TTL = 30e3; // إعدادات المتجر تُعاد قراءتها من قاعدة البيانات كل 30 ثانية على الأكثر
 const START_PAYLOADS = new Set(["buy", "prices", "faq", "support", "status", "download", "guide", "orders"]);
 const FX_FRESH = 6 * 3600e3;   // سعر الصرف حديث لمدة 6 ساعات
@@ -383,13 +388,31 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     const L = ctx.L;
     if (ctx.salesPaused && !ctx.isAdmin) return salesPausedReply(ctx);
     const prev = (ctx.state && ctx.state.draft) || {};
-    const draft = { dc: prev.dc, dp: prev.dp || 0 };
+    const draft = { dc: prev.dc, dp: prev.dp || 0, ...(prev.dev ? { dev: prev.dev } : {}) };
     await setState(ctx, { step: "buy", draft });
     const rows = shop.plans.map((p) => [btn(L.plan_btn(L.plan_label[p.id], priceFor(p, draft.dp), p.bonus), `p:${p.id}`)]);
     if (shop.custom) rows.push([btn(L.btn_custom, "custom")]);
     if (!draft.dc && Object.keys(shop.discounts).length) rows.push([btn(L.btn_discount, "disc")]);
     rows.push([btn(L.btn_prices, "prices"), btn(L.btn_back, "home")]);
-    return show(ctx, L.plans_title(draft.dc ? { code: draft.dc, pct: draft.dp } : null), rows);
+    return show(ctx, L.plans_title(draft.dc ? { code: draft.dc, pct: draft.dp } : null) + (draft.dev ? "\n\n" + L.plans_dev(draft.dev) : ""), rows);
+  }
+
+  // الشراء من زر التطبيق: رقم الجهاز معروف، فيختار العميل الباقة ووسيلة الدفع فقط ويُفعَّل الجهاز تلقائياً
+  async function startDeviceBuy(ctx, id) {
+    const L = ctx.L;
+    if (ctx.salesPaused && !ctx.isAdmin) return salesPausedReply(ctx);
+    const s = await db.rpc("bot_device_status", { p_tg: ctx.userId, p_public_id: String(id) });
+    if (s && !s.limited && !s.found) {
+      setState(ctx, {});
+      return tg.send(ctx.chatId, L.dev_link_unknown, markup([[btn(L.btn_buy, "buy")], [btn(L.btn_home, "home")]]));
+    }
+    if (s && s.found && !s.active) {
+      setState(ctx, {});
+      return tg.send(ctx.chatId, L.status_inactive(String(id)), markup([[btn(L.btn_support, "support")], [btn(L.btn_home, "home")]]));
+    }
+    ctx.state = { step: "buy", draft: { dev: id } };
+    ctx.cbMsg = null;
+    return showPlans(ctx);
   }
 
   async function showCustom(ctx) {
@@ -813,6 +836,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       [btn(A.recent, "a:rc"), btn(A.find, "a:fd")],
       [btn(A.key, "a:k"), btn(A.device, "a:dv")],
       [btn(A.message, "a:ms"), btn(A.broadcast, "a:bc")],
+      [btn(A.chpost, "a:cp")],
       [btn(A.settings, "s:m")],
       [ctx.salesPaused ? btn(A.resume, "a:rs") : btn(A.pause, "a:ps")],
       [btn(ctx.L.btn_home, "home")]
@@ -909,6 +933,111 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     return tg.send(ctx.chatId, A.bc_done(ok, failed, more), markup(rows));
   }
 
+  // ---------- منشورات القناة (للمدير فقط) ----------
+  // المدير يرسل المنشور للبوت ← معاينة بنفس الأزرار ← «نشر الآن» ينسخه للقناة بالأزرار.
+  // النسخ (copyMessage) يحفظ التنسيق والصور كما هي، والحجز في قاعدة البيانات يمنع النشر مرتين.
+  let botUser = null;
+  async function botUsername() {
+    if (botUser) return botUser;
+    const r = await tg.call("getMe", {});
+    const u = r && r.ok && r.result && r.result.username;
+    if (BOT_USER_RE.test(String(u || ""))) botUser = u;
+    return botUser;
+  }
+  const channelHandle = () => {
+    const m = String((shop.links && shop.links.channel) || "").match(CHANNEL_URL_RE);
+    return m ? "@" + m[1] : null;
+  };
+  const cpSel = (st) => CP_BUTTONS.filter((id) => Array.isArray(st.sel) && st.sel.includes(id));
+  const cpLang = (st) => (CP_LANGS.includes(st.lang) ? st.lang : "ar");
+
+  function channelKeyboard(user, sel, lang) {
+    const label = (id) => {
+      const b = A.cp_btn[id];
+      return lang === "en" ? b.en : lang === "both" ? `${b.ar} | ${b.en.replace(/^\S+\s/, "")}` : b.ar;
+    };
+    const link = (id) => urlBtn(label(id), `https://t.me/${user}?start=${id}`);
+    const rows = sel.includes("buy") ? [[link("buy")]] : [];
+    const rest = sel.filter((id) => id !== "buy").map(link);
+    for (let i = 0; i < rest.length; i += 2) rows.push(rest.slice(i, i + 2));
+    return { inline_keyboard: rows };
+  }
+  const channelExtra = (user, st) => {
+    const kb = channelKeyboard(user, cpSel(st), cpLang(st));
+    return kb.inline_keyboard.length ? { reply_markup: kb } : {};
+  };
+
+  function channelPanelRows(st) {
+    const sel = cpSel(st);
+    const tog = CP_BUTTONS.map((id) => btn(`${sel.includes(id) ? "✅" : "⬜"} ${A.cp_btn[id].ar}`, `a:cpt:${id}`));
+    return [
+      tog.slice(0, 2), tog.slice(2, 4),
+      [btn(A.cp_lang_btn(cpLang(st)), "a:cpl"), btn(st.silent ? A.cp_silent_on : A.cp_silent_off, "a:cpn")],
+      [btn(A.cp_publish, "a:cps")],
+      [btn(A.cancel, "admin")]
+    ];
+  }
+
+  async function channelStart(ctx) {
+    const ch = channelHandle();
+    if (!ch) return tg.send(ctx.chatId, A.cp_no_channel, adminBack());
+    await setState(ctx, { step: "a_cp", at: now() });
+    return tg.send(ctx.chatId, A.cp_ask(ch), markup([[btn(A.cancel, "admin")]]));
+  }
+
+  async function channelDraft(ctx, msg) {
+    if (msg.media_group_id) return tg.send(ctx.chatId, A.cp_album);
+    if (!["text", "photo", "video", "animation", "document"].some((k) => msg[k])) return tg.send(ctx.chatId, A.cp_bad_type);
+    const ch = channelHandle();
+    if (!ch) return tg.send(ctx.chatId, A.cp_no_channel, adminBack());
+    const user = await botUsername();
+    if (!user) return tg.send(ctx.chatId, A.cp_failed("getMe"), adminBack());
+    const prev = ctx.state && ctx.state.step === "a_cp_ok" ? ctx.state : {};
+    const st = { step: "a_cp_ok", src: msg.message_id, sel: prev.sel ? cpSel(prev) : ["buy", "prices"], lang: cpLang(prev), silent: prev.silent === true, at: now() };
+    const pv = await tg.copy(ctx.chatId, ctx.chatId, msg.message_id, channelExtra(user, st));
+    if (!pv || !pv.ok || !pv.result) return tg.send(ctx.chatId, A.cp_failed(pv && pv.description), adminBack());
+    st.pv = pv.result.message_id;
+    await setState(ctx, st);
+    return tg.send(ctx.chatId, A.cp_panel(ch, st), markup(channelPanelRows(st)));
+  }
+
+  async function channelToggle(ctx, st, change, buttonsChanged) {
+    if (st.step !== "a_cp_ok" || !st.src || !freshInput(st)) return tg.send(ctx.chatId, A.expired, adminBack());
+    const next = { ...st, ...change(st), at: now() };
+    next.sel = cpSel(next);
+    await setState(ctx, next);
+    if (buttonsChanged && st.pv) {
+      const user = await botUsername();
+      if (user) await tg.call("editMessageReplyMarkup", { chat_id: ctx.chatId, message_id: st.pv, reply_markup: channelKeyboard(user, next.sel, cpLang(next)) });
+    }
+    return show(ctx, A.cp_panel(channelHandle() || "", next), channelPanelRows(next));
+  }
+
+  async function channelPublish(ctx, st) {
+    if (st.step !== "a_cp_ok" || !st.src || !freshInput(st)) return tg.send(ctx.chatId, A.expired, adminBack());
+    const ch = channelHandle();
+    if (!ch) return tg.send(ctx.chatId, A.cp_no_channel, adminBack());
+    const user = await botUsername();
+    if (!user) return show(ctx, A.cp_failed("getMe"), [[btn(A.cp_retry, "a:cps")], [btn(A.cancel, "admin")]]);
+    const sel = cpSel(st);
+    const id = await db.rpc("bot_channel_claim", { p_admin: ctx.userId, p_src_msg: st.src, p_channel: ch, p_buttons: sel });
+    if (!id) return show(ctx, A.cp_already, [[btn(A.cp_new, "a:cp")], [btn(A.back, "admin")]]);
+    const r = await tg.copy(ch, ctx.chatId, st.src, { ...channelExtra(user, st), ...(st.silent ? { disable_notification: true } : {}) });
+    const posted = Boolean(r && r.ok && r.result && r.result.message_id);
+    try {
+      await db.rpc("bot_channel_result", {
+        p_admin: ctx.userId, p_id: id, p_ok: posted,
+        p_channel_msg: posted ? r.result.message_id : null,
+        p_error: posted ? null : String((r && r.description) || "unknown").slice(0, 300)
+      });
+    } catch (e) {
+      log.error("channel result", e && e.message);
+    }
+    if (!posted) return show(ctx, A.cp_failed(r && r.description), [[btn(A.cp_retry, "a:cps")], [btn(A.cancel, "admin")]]);
+    await setState(ctx, {});
+    return show(ctx, A.cp_done(ch), [[urlBtn(A.cp_open, `https://t.me/${ch.slice(1)}/${r.result.message_id}`)], [btn(A.cp_new, "a:cp")], [btn(A.back, "admin")]]);
+  }
+
   async function adminDecision(ctx, cb, action, orderId) {
     if (action === "ok") {
       let o;
@@ -941,7 +1070,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     let m;
     // أي زر في لوحة المدير يلغي وضع الإدخال الجاري، حتى لا تذهب رسالة لاحقة لمكان غير مقصود
     const keep = (data === "a:bcs" && st.step === "a_bc_ok") || (data === "s:ok" && st.step === "s_confirm") ||
-      (/^s:dv:[01]$/.test(data) && st.step === "s_dadd");
+      (/^s:dv:[01]$/.test(data) && st.step === "s_dadd") || (/^a:cp[tlns](:|$)/.test(data) && st.step === "a_cp_ok");
     if (st.step && /^(a|s)_/.test(st.step) && !keep) {
       await setState(ctx, {});
       ctx.state = {};
@@ -1005,6 +1134,14 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
         throw e;
       }
     }
+    if (data === "a:cp") return channelStart(ctx);
+    if ((m = data.match(/^a:cpt:(buy|prices|download|support)$/))) {
+      const id = m[1];
+      return channelToggle(ctx, st, (s) => ({ sel: cpSel(s).includes(id) ? cpSel(s).filter((x) => x !== id) : [...cpSel(s), id] }), true);
+    }
+    if (data === "a:cpl") return channelToggle(ctx, st, (s) => ({ lang: CP_LANGS[(CP_LANGS.indexOf(cpLang(s)) + 1) % CP_LANGS.length] }), true);
+    if (data === "a:cpn") return channelToggle(ctx, st, (s) => ({ silent: s.silent !== true }), false);
+    if (data === "a:cps") return channelPublish(ctx, st);
     if (data === "a:bc") {
       await setState(ctx, { step: "a_bc", at: now() });
       return tg.send(ctx.chatId, A.bc_ask, markup([[btn(A.cancel, "admin")]]));
@@ -1474,6 +1611,11 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       ctx.L = tr(m[1]);
       ctx.langSet = true;
       await ack(ctx);
+      if (!st.step && st.after === "dev" && /^\d{6}$/.test(String(st.dev))) {
+        await tg.send(ctx.chatId, welcomeText(ctx), markup(homeRows(ctx.L, ctx.isAdmin)));
+        ctx.cbMsg = null;
+        return startDeviceBuy(ctx, Number(st.dev));
+      }
       if (!st.step && START_PAYLOADS.has(st.after)) {
         await setState(ctx, {});
         await tg.send(ctx.chatId, welcomeText(ctx), markup(homeRows(ctx.L, ctx.isAdmin)));
@@ -1518,6 +1660,7 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     if ((m = data.match(/^m:([a-z]{1,12})$/))) {
       const me = shop.methodById(m[1]);
       if (!me || !me.enabled || !planOf(st.draft)) return showPlans(ctx);
+      if (/^\d{6}$/.test(String(st.draft.dev || ""))) return createOrder(ctx, { ...st.draft, me: m[1] }, Number(st.draft.dev));
       return showDelivery(ctx, { ...st.draft, me: m[1] });
     }
     if (data === "d:key") {
@@ -1572,6 +1715,15 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     // ---- الأوامر ----
     if (/^\/myid\b/.test(text)) return tg.send(ctx.chatId, L.myid(ctx.userId));
     if (/^\/start\b/.test(text)) {
+      // زر «اشترِ عبر البوت» في التطبيق: /start dev_123456 → الشراء مباشرة على هذا الجهاز
+      const dm = text.match(/^\/start(?:@\w+)?\s+dev_(\d{6})$/);
+      if (dm) {
+        if (!ctx.langSet) {
+          setState(ctx, { after: "dev", dev: Number(dm[1]) });
+          return tg.send(ctx.chatId, L.choose_lang, markup(langRows()));
+        }
+        return startDeviceBuy(ctx, Number(dm[1]));
+      }
       m = text.match(/^\/start(?:@\w+)?\s+([A-Za-z]{1,12})$/);
       const payload = m ? m[1].toLowerCase() : "";
       if (!ctx.langSet) {
@@ -1704,6 +1856,10 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
         if (!ctx.isAdmin) return home(ctx);
         if (st.code) return tg.send(ctx.chatId, A.cfg_disc_pick, markup([[btn(A.cfg_disc_both, "s:dv:1")], [btn(A.cfg_disc_bot, "s:dv:0")], [btn(A.cancel, "s:dc")]]));
         return onDiscountInput(ctx, text);
+      case "a_cp":
+      case "a_cp_ok":
+        if (!ctx.isAdmin) return home(ctx);
+        return channelDraft(ctx, msg);
       case "a_bc": {
         if (!ctx.isAdmin) return home(ctx);
         const t = typeof msg.text === "string" ? msg.text.slice(0, 3500) : "";

@@ -222,6 +222,13 @@ button,input,select,textarea{font:inherit;color:inherit}
 .how div::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--felt);color:#fff;font-weight:800;margin-bottom:10px}
 @media(max-width:1060px){.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.how{grid-template-columns:minmax(0,1fr)}}
+.botbox{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-top:18px;padding:16px 18px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.botbox svg{width:42px;height:42px;flex:none}
+.botbox div{flex:1 1 240px}
+.botbox b{display:block;color:var(--ink);font-size:17px}
+.botbox span{color:var(--mute);font-size:14px}
+.btn-tg{background:#229ED9;color:#fff}
+.btn-tg:hover{transform:translateY(-1px)}
 </style>
 <section class="sec" id="plans">
   <div class="wrap">
@@ -235,6 +242,11 @@ button,input,select,textarea{font:inherit;color:inherit}
       <div><b data-i="how2"></b><span data-i="how2p"></span></div>
       <div><b data-i="how3"></b><span data-i="how3p"></span></div>
       <div><b data-i="how4"></b><span data-i="how4p"></span></div>
+    </div>
+    <div class="botbox">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#229ED9"/><path fill="#fff" d="M5.4 11.8l11.1-4.3c.5-.2 1 .1.8.9l-1.9 8.9c-.1.6-.5.8-1 .5l-2.9-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1L8.1 13.6l-2.8-.9c-.6-.2-.6-.6.1-.9z"/></svg>
+      <div><b data-i="bot_h"></b><span data-i="bot_p"></span></div>
+      <a class="btn btn-tg" id="botBtn" href="https://t.me/PoolAimEasyBot?start=buy" target="_blank" rel="noopener" data-i="bot_btn"></a>
     </div>
   </div>
 </section>
@@ -495,6 +507,7 @@ const SITE_CONFIG = {
 
   // التواصل
   telegramUser: "PoolAim_Easy",                         // بدون @
+  botUser: "PoolAimEasyBot",                             // بوت الشراء الفوري (بدون @)
   telegramChannel: "https://t.me/PoolAimEasy",        // رابط القناة الرسمية
   whatsapp: "201093532277",                           // بالصيغة الدولية بدون + أو أصفار
   email: "",                                           // بريد الدعم (يُخفى إن كان فارغاً)
@@ -567,6 +580,7 @@ const I18N = {
     day1: "يوم واحد", days_n: "{n} يوم", per_day: "{p} لليوم", best: "أفضل قيمة",
     f_pro: "ميزة «احترافي» كاملة", f_fast: "تفعيل سريع بعد تأكيد الدفع", f_support: "دعم فني", f_custom: "اختر عدد الأشهر بنفسك",
     buy: "شراء الآن",
+    bot_h: "اشترِ فوراً عبر بوت تليجرام", bot_p: "تفعيل فوري تلقائي بنجوم تليجرام أو Binance، وكل طرق الدفع متاحة.", bot_btn: "اشترِ عبر البوت",
     how_h: "كيف يتم الطلب", how1: "اختر الباقة", how1p: "واضغط «شراء الآن».", how2: "أدخل معرّف جهازك", how2p: "من شاشة الملف الشخصي في التطبيق، أو اختر استلام مفتاح.",
     how3: "ادفع المبلغ", how3p: "إلى الحساب الظاهر في نافذة الطلب حسب وسيلة الدفع التي تختارها.", how4: "أرسل الإثبات", how4p: "رقم العملية وصورة الإيصال على تليجرام أو واتساب، ونفعّل اشتراكك على جهازك أو نرسل لك مفتاحاً بعد التحقق.",
     dl_h: "التحميلات", dl_p: "نزّل أحدث إصدار رسمي. التطبيق يحدّث نفسه تلقائياً بعد التثبيت.",
@@ -614,6 +628,7 @@ const I18N = {
     day1: "1 day", days_n: "{n} days", per_day: "{p} per day", best: "Best value",
     f_pro: "Full Pro mode", f_fast: "Fast activation after payment", f_support: "Support", f_custom: "Choose your own number of months",
     buy: "Buy now",
+    bot_h: "Buy instantly with our Telegram bot", bot_p: "Instant automatic activation with Telegram Stars or Binance — all payment methods available.", bot_btn: "Buy via bot",
     how_h: "How ordering works", how1: "Pick a plan", how1p: "and tap Buy now.", how2: "Enter your device ID", how2p: "from the profile screen in the app, or choose to get a key.",
     how3: "Pay the amount", how3p: "to the account shown in the order window for the method you pick.", how4: "Send the proof", how4p: "the transaction ID and a receipt screenshot on Telegram or WhatsApp. Once verified, we activate your device or send you a key.",
     dl_h: "Downloads", dl_p: "Get the latest official release. The app updates itself after install.",
@@ -1059,6 +1074,7 @@ function applyShopConfig(C, cfg) {
   $("qTg").href = channelOk ? C.telegramChannel : tgChat("");
   $("commBtn").href = channelOk ? C.telegramChannel : tgChat("");
   $("ctTg").href = tgChat(""); $("ctTgT").textContent = "@" + C.telegramUser;
+  if (/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(C.botUser || ""))) $("botBtn").href = "https://t.me/" + C.botUser + "?start=buy";
   $("ctWa").href = waChat(""); $("ctWaT").textContent = "+" + String(C.whatsapp).replace(/\D/g, "");
   if (C.email) { $("ctMail").href = mailTo("", ""); $("ctMailT").textContent = C.email; } else { $("ctMail").classList.add("hidden"); $("sendMail").classList.add("hidden"); }
   const onResolverHost = (() => {
