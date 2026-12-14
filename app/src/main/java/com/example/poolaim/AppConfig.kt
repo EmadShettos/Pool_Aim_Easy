@@ -14,14 +14,16 @@ object AppConfig {
     // ===== وسائل التواصل =====
     // رقم الواتساب بالصيغة الدولية بدون + ولا مسافات
     const val WHATSAPP_NUMBER = "201093532277"
-    // يوزر التليجرام بدون @ (الرابط: t.me/Shettos00)
-    const val TELEGRAM_USERNAME = "Shettos00"
+    // يوزر التليجرام بدون @ (الرابط: t.me/PoolAim_Easy)
+    const val TELEGRAM_USERNAME = "PoolAim_Easy"
     // البريد الإلكتروني
     const val SUPPORT_EMAIL = "YOUR_EMAIL@example.com"
 
     // ===== الموقع الرسمي وقناة التليجرام =====
     const val WEBSITE_URL = "https://poolaimeasy.pages.dev"
     const val TELEGRAM_CHANNEL_URL = "https://t.me/PoolAimEasy"
+    // بوت الشراء والدعم بدون @ (الرابط: t.me/PoolAimEasyBot)
+    const val TELEGRAM_BOT_USERNAME = "PoolAimEasyBot"
 
     // سياسة الخصوصية: نفس النص المنشور في الموقع (مصدر واحد: POLICIES في website/public/index.html)
     fun privacyUrl(arabic: Boolean) = "$WEBSITE_URL/?lang=" + (if (arabic) "ar" else "en") + "#privacy"
@@ -46,6 +48,12 @@ object AppConfig {
 
     fun isTelegramConfigured(): Boolean =
         TELEGRAM_USERNAME.isNotBlank() && !TELEGRAM_USERNAME.contains("YOUR_")
+
+    fun isBotConfigured(): Boolean =
+        TELEGRAM_BOT_USERNAME.isNotBlank() && !TELEGRAM_BOT_USERNAME.contains("YOUR_")
+
+    /** بداية البوت: رقم الجهاز إن كان معروفاً (شراء مباشر على هذا الجهاز)، وإلا صفحة الشراء العادية. */
+    fun botStartParam(publicId: Int): String = if (publicId in 100000..999999) "dev_$publicId" else "buy"
 
     fun isEmailConfigured(): Boolean =
         SUPPORT_EMAIL.contains("@") && !SUPPORT_EMAIL.contains("YOUR_")

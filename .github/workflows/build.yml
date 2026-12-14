@@ -14,20 +14,32 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: write
+# بناء واحد في كل فرع في نفس الوقت، بالترتيب: آخر تعديل يُنشر أخيراً دائماً،
+# فلا يمكن لبناء أقدم انتهى متأخراً أن يستبدل النسخة الأحدث.
+concurrency:
+  group: build-${{ github.ref_name }}
+  cancel-in-progress: false
+# كل أداة مثبّتة على رقم commit ثابت (لا يتغير حتى لو تغيّر الوسم)، لأن هذه الخطوات ترى مفتاح توقيع التطبيق.
+# للتحديث لاحقاً: ضع رقم commit الإصدار الجديد وغيّر رقم الإصدار في التعليق.
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v3
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           gradle-version: 8.5
       - name: Decode keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/emadshettos.jks"
+        # السر يُمرَّر كمتغير بيئة وليس داخل نص الأمر
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/emadshettos.jks"
       - name: Build signed APK
         env:
           CHANNEL: ${{ github.ref_name == 'Test' && 'test' || 'latest' }}
@@ -62,17 +74,17 @@ jobs:
           ! grep -q "Lcom/example/poolaim/DeviceRepository;" "$RUNNER_TEMP/dexdump.txt"
       - name: Prepare APK
         run: cp app/build/outputs/apk/emadShettosRelease/*.apk EmadShettos-PoolAim.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: EmadShettosRelease-APK
           path: EmadShettos-PoolAim.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: r8-mapping
           path: app/build/outputs/mapping/emadShettosRelease/mapping.txt
       - name: Publish official release (main only)
         if: github.ref_name == 'main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: latest
           name: Latest build
@@ -80,7 +92,7 @@ jobs:
           files: EmadShettos-PoolAim.apk
       - name: Publish test release (Test only)
         if: github.ref_name == 'Test'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: test
           name: Test build
