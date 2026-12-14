@@ -464,7 +464,14 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     } catch (e) {
       if (e instanceof DbError && e.is("sales paused")) return salesPausedReply(ctx);
       if (e instanceof DbError && e.is("too many orders")) return tg.send(ctx.chatId, L.too_many_orders);
-      if (e instanceof DbError && e.is("device not found")) return tg.send(ctx.chatId, L.device_unknown);
+      if (e instanceof DbError && e.is("device not found")) {
+        // من زر التطبيق لا توجد خطوة لإدخال الرقم، فنشرح للعميل ونعيده للقائمة بدل طلب رقم لن يُقرأ
+        if (draft && draft.dev) {
+          setState(ctx, {});
+          return tg.send(ctx.chatId, L.dev_link_unknown, markup([[btn(L.btn_buy, "buy")], [btn(L.btn_home, "home")]]));
+        }
+        return tg.send(ctx.chatId, L.device_unknown);
+      }
       if (e instanceof DbError && e.is("not allowed")) return null;
       throw e;
     }
