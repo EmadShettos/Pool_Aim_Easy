@@ -130,6 +130,7 @@ class ChetoEngine {
         private set
     /** آخر قراءتين للسحب متطابقتان (اليد ثابتة قبل الإفلات) */
     private var pullSteady = false
+    private var bigJump = 0
     private var pullFrames = 0
 
     /** اللاعب يسحب العصا الآن: نقرأ الإطارات أسرع لتتحرك المسارات بسلاسة مع القوة */
@@ -202,10 +203,30 @@ class ChetoEngine {
             quickFrames = 0
             val hint = if (shown) lastAim?.angle ?: Double.NaN else Double.NaN
             aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
+            // أي قراءة (حتى الأضعف) تعني أن اللاعب ما زال يصوّب
+            if (aim == null) aimMiss++ else aimMiss = 0
+            if (aim != null && shown && !sAng.isNaN()) {
+                val d = abs(angDiff(aim.angle, sAng))
+                val worse = (aim.fromStick && !sStick) || (aim.ghostX.isNaN() && !sGx.isNaN())
+                if (worse && d > rad(60.0)) {
+                    // اتجاه معكوس أو بعيد من قراءة أضعف (مثلاً خطنا البرتقالي قُرئ كعصا): نتجاهل هذا الإطار.
+                    // العصا ما زالت ظاهرة = اللاعب ما زال يصوّب، فلا نخفي الخطوط
+                    lastAimAt = now
+                    return keep
+                } else if (worse && d < rad(1.0) && ++worseFrames < 12) {
+                    // قراءة أضعف من الحالية وتكاد تطابقها (خطوطنا قطعت خط اللعبة في هذا الإطار): لا نغيّر شيئاً
+                    lastAimAt = now
+                    return keep
+                }
+            }
+            if (aim != null && !(aim.fromStick && !sStick) && !(aim.ghostX.isNaN() && !sGx.isNaN())) worseFrames = 0
             if (aim == null) {
                 if (shown) {
-                    // انطلقت الضربة (أُفلت شريط القوة للتو): نخفي فوراً؛ وإلا إطار ضائع لا يخفي الخطوط قبل ثلث ثانية
-                    val released = !pullingNow && now - pullingAt < 450L
+                    // انطلقت الضربة (أُفلت شريط القوة للتو): نخفي فوراً؛ وإلا إطار ضائع لا يخفي الخطوط قبل ثلث ثانية.
+                    // إطاران متتاليان على الأقل: قراءة واحدة خاطئة للشريط مع إطار ضائع كانت تُخفي الخطوط لحظة (وميض)
+                    val released = !pullingNow && now - pullingAt < 450L && aimMiss >= 2
+                    // أثناء سحب القوة لا يتغير التصويب: لا نخفي الخطوط بسبب إطار لم يُقرأ فيه الخط، بل عند الإفلات فقط
+                    if (pullingNow) return keep
                     if (!released && now - lastAimAt < 350L) return keep
                     if (released) startTracking(geo, frameTime)
                     return hideNow(now)
@@ -285,7 +306,9 @@ class ChetoEngine {
         }
         if (sObj in 0 until n) skips[sObj] = max(R * 1.1, max(if (sObjLen > 0) sObjLen + R * 0.6 else 0.0, gameObj))
         shown = true
-        return Result(Kind.SHOW, Frame(geo, pr, cueIdx, f.w, f.h, colors, skips))
+        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips)
+        lastFrame = frame
+        return Result(Kind.SHOW, frame)
     }
 
     // ---------- إعادة التحقق من الكرات أثناء التصويب ----------
@@ -306,7 +329,9 @@ class ChetoEngine {
         val fresh = TableVision.detectBalls(f, g)
         val obj = balls.getOrNull(sObj)
         // الحذف
-        val seen = balls.map { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } }
+        // كرة تحت أحد خطوطنا المرسومة قد لا تُقرأ: لا نحسبها غائبة (وإلا حذفنا كرات حقيقية أثناء التصويب)
+        val drawn = lastFrame
+        val seen = balls.map { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } || (drawn != null && nearDrawn(drawn, b, R * 1.6)) }
         val healthy = balls.size > 1 && seen.count { it } >= balls.size * 0.6
         var removed = false
         if (healthy) {
@@ -314,7 +339,7 @@ class ChetoEngine {
             for ((i, b) in balls.withIndex()) {
                 if (seen[i] || b === cue || b === obj) { misses.remove(b); keepList.add(b); continue }
                 val m = (misses[b] ?: 0) + 1
-                if (m >= 4) { misses.remove(b); removed = true } else { misses[b] = m; keepList.add(b) }
+                if (m >= 6) { misses.remove(b); removed = true } else { misses[b] = m; keepList.add(b) }
             }
             if (removed) {
                 balls = keepList
@@ -341,9 +366,34 @@ class ChetoEngine {
         }
     }
 
+    private var lastFrame: Frame? = null
+
+    /** هل يمر أحد مساراتنا المرسومة (أو حلقة توقف) قرب الكرة */
+    private fun nearDrawn(fr: Frame, b: SeenBall, lim: Double): Boolean {
+        val g = fr.geom
+        for (p in fr.pred.paths) {
+            if (!p.moved) continue
+            if (hypot(g.pxX(p.endX) - b.x, g.pxY(p.endY) - b.y) < lim + g.ballR) return true
+            for (leg in p.legs) {
+                val n = leg.size / 2
+                for (k in 0 until n - 1) {
+                    val ax = g.pxX(leg[k * 2]); val ay = g.pxY(leg[k * 2 + 1])
+                    val bx = g.pxX(leg[k * 2 + 2]); val by = g.pxY(leg[k * 2 + 3])
+                    val dx = bx - ax; val dy = by - ay
+                    val l2 = dx * dx + dy * dy
+                    val t = if (l2 > 0) (((b.x - ax) * dx + (b.y - ay) * dy) / l2).coerceIn(0.0, 1.0) else 0.0
+                    if (hypot(ax + t * dx - b.x, ay + t * dy - b.y) < lim) return true
+                }
+            }
+        }
+        return false
+    }
+
     // ---------- تثبيت القراءة ----------
 
     private var quickFrames = 0
+    private var worseFrames = 0
+    private var aimMiss = 0
     private var forceSim = true
     private var sAng = Double.NaN
     private var sNorm = Double.NaN
@@ -579,6 +629,14 @@ class ChetoEngine {
         val raw = ((pw.tipY - rt) / ((barBottom - rt) * 0.902)).coerceIn(0.0, 1.0)
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)
         val stable = !prevRaw.isNaN() && abs(raw - prevRaw) <= 0.15
+        if (stable && abs(raw - lastPull) > 0.3) {
+            // قفزة كبيرة عن القوة الحالية (قراءة خاطئة لإطار، مثلاً 0 فجأة): لا تُعتمد إلا إذا تكررت 3 إطارات
+            bigJump = if (abs(raw - prevRaw) <= 0.05) bigJump + 1 else 1
+            prevRaw = raw
+            if (bigJump < 3) return lastPull
+        } else {
+            bigJump = 0
+        }
         if (stable) {
             // ثابت تماماً (اللاعب ممسك بالعصا دون تحريك): شرط لقياس قوة العصا بدقة بعد الإفلات.
             // إطار القفزة لحظة الإفلات لا يغيّر هذا الحكم

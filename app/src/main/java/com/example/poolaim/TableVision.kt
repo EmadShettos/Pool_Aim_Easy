@@ -386,6 +386,15 @@ object TableVision {
         var bottom = -1
         run { var y = y1; while (y >= y0) { if (stick(col(y))) { bottom = y; break }; y-- } }
         if (bottom < 0) return null
+        // العصا ضيقة: لونها في العمود ولا يتكرر على جانبيها (الأسهم الفاتحة المرسومة في الشريط عريضة بعرضه)
+        val side = max(4, (R * 0.55).toInt())
+        fun narrow(y: Int): Boolean {
+            if (!stick(col(y))) return false
+            val l = bestX - side; val r = bestX + side
+            val sl = l >= 0 && stick(f.px[y * f.w + l])
+            val sr = r < f.w && stick(f.px[y * f.w + r])
+            return !(sl && sr)
+        }
         // رأس العصا: أول بكسل أبيض من الأعلى (الحلقة البيضاء عند رأس العصا) وتحته العصا مباشرة
         val look = max(6, (R * 2.2).toInt())
         var tip = -1
@@ -394,19 +403,19 @@ object TableVision {
             while (y < bottom) {
                 if (ferrule(col(y))) {
                     var sticks = 0
-                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && stick(col(yy))) sticks++ }
+                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && narrow(yy)) sticks++ }
                     if (sticks >= max(4, look / 3)) { tip = y; break }
                 }
                 y++
             }
         }
         if (tip < 0) {
-            // احتياطي: من أسفل العصا صعوداً مع تخطي فجوات قصيرة
+            // احتياطي: من أسفل العصا صعوداً مع تخطي فجوات قصيرة (العصا الضيقة فقط، لا رسومات الشريط العريضة)
             val maxGap = max(6, (R * 2.5).toInt())
             var top = bottom; var gap = 0
             var y = bottom
             while (y >= y0) {
-                if (stick(col(y))) { top = y; gap = 0 } else { gap++; if (gap > maxGap) break }
+                if (narrow(y)) { top = y; gap = 0 } else { gap++; if (gap > maxGap) break }
                 y--
             }
             tip = top
@@ -525,10 +534,36 @@ object TableVision {
     }
 
     /** يحسّن زاوية خط أبيض يمر بالنقطة (cx,cy): مركز الخط عرضياً على طوله، ثم ملاءمة خط مستقيم يمر بالنقطة. */
-    private fun refineThrough(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double): Double {
+    private fun refineThrough(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double, dark: Int = -1): Double {
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
         var sw = 0.0; var swrr = 0.0; var swro = 0.0
         var rr = rA
+        if (dark > 0) {
+            // خط اللعبة فقط: قلب أبيض محاط بحافة داكنة من الجهتين. حيث تلمسه خطوطنا (بلا حافة) نتجاهل الموضع،
+            // فلا تنحرف الزاوية حين يعبر أحد مساراتنا خط التصويب
+            val wb = BooleanArray(33)
+            while (rr < rB) {
+                for (k in 0..32) { val o = (k - 16) * 0.25; wb[k] = whiteAt(f, cx + rr * ca + o * nx, cy + rr * sa + o * ny) }
+                var c = -1
+                for (d in 0..16) { if (wb[16 - d]) { c = 16 - d; break }; if (wb[16 + d]) { c = 16 + d; break } }
+                if (c >= 0) {
+                    var lo = c; var hi = c
+                    while (lo > 0 && wb[lo - 1]) lo--
+                    while (hi < 32 && wb[hi + 1]) hi++
+                    val oLo = (lo - 16) * 0.25 - 1.5; val oHi = (hi - 16) * 0.25 + 1.5
+                    val vLo = valueAt(f, cx + rr * ca + oLo * nx, cy + rr * sa + oLo * ny)
+                    val vHi = valueAt(f, cx + rr * ca + oHi * nx, cy + rr * sa + oHi * ny)
+                    val width = (hi - lo) * 0.25
+                    if (lo > 0 && hi < 32 && width in 0.75..5.0 && vLo in 1 until dark && vHi in 1 until dark) {
+                        val off = ((lo + hi) / 2.0 - 16) * 0.25
+                        sw += 1.0; swrr += rr * rr; swro += rr * off
+                    }
+                }
+                rr += 1.5
+            }
+            if (sw >= 6 && swrr > 0.0) return a + kotlin.math.atan(swro / swrr)
+            sw = 0.0; swrr = 0.0; swro = 0.0; rr = rA
+        }
         while (rr < rB) {
             var cnt = 0; var sum = 0.0
             for (o10 in -40..40) {
@@ -681,12 +716,12 @@ object TableVision {
         while (r < maxR) {
             var any = false
             for (o in -2..2) if (whiteAt(f, cue.x + r * ca + o * nx, cue.y + r * sa + o * ny)) { any = true; break }
-            if (any) { end = r; gap = 0.0 } else { gap += 1.0; if (gap > R * 1.6) break }
+            if (any) { end = r; gap = 0.0 } else { gap += 1.0; if (gap > R * 2.4) break }
             r += 1.0
         }
         var ex = cue.x + end * ca; var ey = cue.y + end * sa
         // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم خط يمر بمركز البيضاء
-        var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3)
+        var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
         // الدائرة الشبحية: مركزها على خط التصويب نفسه (الخط يدخلها حتى مركزها). في الضربة الممتلئة يكمل خط الكرة المستهدفة
         // على نفس الاستقامة، فنهاية الخط الأبيض ليست بالضرورة الدائرة: نبحث على طول الخط كله عن أقوى حلقة.
         // البحث على الخط فقط: إن تداخلت الحلقة مع الكرة المستهدفة قد تنحرف ملاءمة حرة عدة بكسلات، أما الخط فدقيق جداً
@@ -695,7 +730,7 @@ object TableVision {
             val ua = cos(angle); val va = sin(angle)
             var bestS = -1.0; var bestR = end
             var rr = R * 2.5
-            while (rr <= end + R * 0.6) {
+            while (rr <= end + R * 3.0) {
                 val x = cue.x + rr * ua; val y = cue.y + rr * va
                 // فحص سريع (8 نقاط) قبل الفحص الكامل: يوفر معظم الحساب على طول الخط
                 var quick = 0
