@@ -420,9 +420,9 @@ class ChetoEngine {
     private fun startTracking(g: TableGeom, t: Double) {
         val aim = lastAim ?: return
         val cue = balls.getOrNull(cueIdx) ?: return
-        // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط، وسحب غير مشبع
-        // (عند أقصى سحب لا نعرف هل وصل الشريط لنهايته فعلاً). قوة خاطئة = قياس خاطئ لقوة العصا
-        if (!pullSteady || pullFrames < 3 || lastPull < 0.25 || lastPull > 0.96) return
+        // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط (قوة خاطئة = قياس خاطئ لقوة العصا).
+        // السحب الكامل مقبول: الشريط عند نهايته الثابتة يعني أقصى قوة بالضبط (أغلب ضربات اللاعبين بأقصى قوة)
+        if (!pullSteady || pullFrames < 3 || lastPull < 0.25) return
         trk = true
         trkX = cue.x; trkY = cue.y; trkA = aim.angle
         // قبل أول تصادم فقط (الدائرة الشبحية = موضع البيضاء لحظة التصادم)
