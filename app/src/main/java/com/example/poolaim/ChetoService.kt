@@ -60,8 +60,9 @@ class ChetoService : Service() {
         private const val PREF_POWER_MODE = "cheto_power_mode"
         /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
         private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
-        private const val PREF_FAB_X = "cheto_fab_x"
-        private const val PREF_FAB_Y = "cheto_fab_y"
+        /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
+        private const val PREF_FAB_RIGHT = "cheto_fab_right"
+        private const val PREF_FAB_YF = "cheto_fab_yf"
 
         @Volatile
         var running = false
@@ -232,16 +233,18 @@ class ChetoService : Service() {
         runCatching { w.addView(v, lp) }.onSuccess { overlay = v }
     }
 
-    // ---------- الأيقونة العائمة: قوة العصا (تلقائي أو 1..10) وإظهار الخطوط وإيقاف شيتو ----------
+    // ---------- الأيقونة العائمة: أيقونة التطبيق، تلتصق بأقرب حافة (يسار/يمين)، وتفتح قائمة الإعدادات ----------
 
     private var fab: LinearLayout? = null
     private var fabLp: WindowManager.LayoutParams? = null
+    private var fabIcon: View? = null
     private var panel: LinearLayout? = null
     private var powerText: TextView? = null
     private var linesText: TextView? = null
     private var linesOn = true
     private var powerMode = 0
-    private var fabX = 0
+    private var fabRight = true
+    private var fabYFrac = 0.5f
     private var autoChipV: TextView? = null
     private var manualChipV: TextView? = null
     private var levelRowV: LinearLayout? = null
@@ -252,44 +255,59 @@ class ChetoService : Service() {
     private fun chip(t: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = t
         setTextColor(Color.WHITE)
-        textSize = 15f
+        textSize = 14f
         gravity = Gravity.CENTER
-        setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+        maxLines = 1
+        setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
         background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(0xFF374151.toInt()) }
         setOnClickListener { onClick() }
+    }
+
+    private fun full(v: View): View {
+        v.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        return v
     }
 
     private fun addFab() {
         val w = wm ?: return
         val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
         powerMode = sp.getInt(PREF_POWER_MODE, 0).coerceIn(0, 10)
+        fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
+        fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
         applyPowerMode()
         val isAr = Lang.isAr(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        val btn = TextView(this).apply {
-            text = "C"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
+
+        // الأيقونة: أيقونة التطبيق داخل دائرة
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.pool_aim_icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xCC1E1B4B.toInt())
+                setColor(0xFF111827.toInt())
                 setStroke(dp(2f), 0xFFA78BFA.toInt())
             }
-            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f))
             contentDescription = if (isAr) "قائمة شيتو" else "Cheto menu"
         }
+
+        // القائمة: عرض ثابت مناسب للنص العربي، وتفتح نحو داخل الشاشة
         val pnl = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10f), dp(8f), dp(10f), dp(10f))
-            background = GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(0xE6111827.toInt()) }
+            setPadding(dp(12f), dp(10f), dp(12f), dp(12f))
+            background = GradientDrawable().apply { cornerRadius = dp(14f).toFloat(); setColor(0xF0111827.toInt()) }
+            layoutParams = LinearLayout.LayoutParams(dp(236f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f); marginEnd = dp(6f)
+            }
             visibility = View.GONE
         }
         val title = TextView(this).apply {
             text = if (isAr) "قوة العصا (اختيار واحد فقط)" else "Cue power (one choice)"
             setTextColor(0xFFD1D5DB.toInt())
-            textSize = 12f
+            textSize = 13f
+            gravity = Gravity.CENTER
         }
         // اختيار واحد فقط: تلقائي أو يدوي، والمختار مضاء
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -298,16 +316,17 @@ class ChetoService : Service() {
             if (powerMode == 0) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
                 .getInt(PREF_MANUAL_LEVEL, PoolPhysics.cueLevelOf(engine.cuePower)).coerceIn(1, 10))
         }
+        autoChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        manualChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
         modeRow.addView(autoChip)
-        modeRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6f), 1) })
         modeRow.addView(manualChip)
         // يدوي: المستوى 1..10 بزرّي − و +
         val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val value = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 16f
             gravity = Gravity.CENTER
-            minWidth = dp(80f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         levelRow.addView(chip("−") { if (powerMode in 2..10) setPowerMode(powerMode - 1) })
         levelRow.addView(value)
@@ -324,15 +343,14 @@ class ChetoService : Service() {
             refreshFab()
         }
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
-        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
-        pnl.addView(title)
-        pnl.addView(gap()); pnl.addView(modeRow)
-        pnl.addView(gap()); pnl.addView(levelRow); pnl.addView(autoInfo)
-        pnl.addView(gap()); pnl.addView(lines)
-        pnl.addView(gap()); pnl.addView(stop)
-        autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
-        root.addView(btn)
-        root.addView(pnl)
+        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
+        pnl.addView(full(title))
+        pnl.addView(gap()); pnl.addView(full(modeRow))
+        pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
+        pnl.addView(gap()); pnl.addView(full(lines))
+        pnl.addView(gap()); pnl.addView(full(stop))
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -340,36 +358,46 @@ class ChetoService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        lp.gravity = Gravity.TOP or Gravity.START
-        val real = realSize()
-        // الموضع الافتراضي: حافة الشاشة اليمنى في المنتصف (خارج الطاولة، فلا يُخلط بالكرات)
-        lp.x = sp.getInt(PREF_FAB_X, real.x - dp(52f))
-        lp.y = sp.getInt(PREF_FAB_Y, real.y / 2 - dp(22f))
         lp.title = "ChetoMenu"
-        fabX = lp.x
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines
+        autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
+        arrangeFab()
+
+        // السحب لأي مكان، وعند رفع الإصبع تلتصق بأقرب حافة (يسار أو يمين)
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
-        btn.setOnTouchListener { v, e ->
+        icon.setOnTouchListener { v, e ->
             val p = fabLp ?: return@setOnTouchListener false
+            val real = realSize()
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false
+                    downX = e.rawX; downY = e.rawY; moved = false
+                    startX = if (fabRight) real.x - dp(46f) else 0
+                    startY = p.y
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && hypot(dx, dy) > dp(8f)) moved = true
+                    if (!moved && hypot(dx, dy) > dp(8f)) {
+                        moved = true
+                        panel?.visibility = View.GONE
+                        p.gravity = Gravity.TOP or Gravity.START
+                        arrangeChildren(false)
+                    }
                     if (moved) {
-                        p.x = startX + dx.roundToInt(); p.y = startY + dy.roundToInt()
+                        p.x = (startX + dx.roundToInt()).coerceIn(0, real.x - dp(46f))
+                        p.y = (startY + dy.roundToInt()).coerceIn(0, (real.y - dp(46f)).coerceAtLeast(0))
                         runCatching { wm?.updateViewLayout(fab, p) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (moved) {
-                        if (panel?.visibility != View.VISIBLE) fabX = p.x
+                        fabRight = p.x + dp(23f) > real.x / 2
+                        fabYFrac = if (real.y > dp(46f)) p.y.toFloat() / (real.y - dp(46f)) else 0.5f
                         getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
-                            .putInt(PREF_FAB_X, fabX).putInt(PREF_FAB_Y, p.y).apply()
-                    } else {
+                            .putBoolean(PREF_FAB_RIGHT, fabRight).putFloat(PREF_FAB_YF, fabYFrac).apply()
+                        arrangeFab()
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
                         togglePanel()
                     }
@@ -378,35 +406,58 @@ class ChetoService : Service() {
                 else -> false
             }
         }
-        btn.setOnClickListener { }
-        runCatching { w.addView(root, lp) }.onSuccess {
-            fab = root; fabLp = lp; panel = pnl; powerText = value; linesText = lines
-            refreshFab()
-        }
+        icon.setOnClickListener { }
+        runCatching { w.addView(root, lp) }.onFailure { fab = null }
+        refreshFab()
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
     }
 
-    /** فتح القائمة وإغلاقها؛ إن كانت الأيقونة قرب الحافة اليمنى تُفتح القائمة إلى اليسار حتى لا تخرج من الشاشة */
-    private fun togglePanel() {
+    /** ترتيب الأيقونة والقائمة: القائمة دائماً نحو داخل الشاشة */
+    private fun arrangeChildren(right: Boolean) {
+        val root = fab ?: return
+        val icon = fabIcon ?: return
         val pnl = panel ?: return
+        root.removeAllViews()
+        if (right) { root.addView(pnl); root.addView(icon) } else { root.addView(icon); root.addView(pnl) }
+    }
+
+    /** يضع الأيقونة ملتصقة بحافتها، على نفس النسبة من ارتفاع الشاشة (يبقى صحيحاً بعد تدوير الشاشة) */
+    private fun arrangeFab() {
+        val p = fabLp ?: return
+        val real = realSize()
+        arrangeChildren(fabRight)
+        p.gravity = Gravity.TOP or (if (fabRight) Gravity.END else Gravity.START)
+        p.x = 0
+        p.y = (fabYFrac * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
+        if (fab?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(fab, p) }
+        fitPanel()
+    }
+
+    /** إن كانت القائمة المفتوحة ستخرج من أسفل الشاشة نرفعها */
+    private fun fitPanel() {
         val root = fab ?: return
         val p = fabLp ?: return
-        if (pnl.visibility == View.VISIBLE) {
-            pnl.visibility = View.GONE
-            p.x = fabX
-            runCatching { wm?.updateViewLayout(root, p) }
-            return
-        }
-        fabX = p.x
-        refreshFab()
-        pnl.visibility = View.VISIBLE
+        if (panel?.visibility != View.VISIBLE) return
         root.post {
             val real = realSize()
-            val extra = root.width - dp(44f)
-            if (extra > 0 && fabX + root.width > real.x) {
-                p.x = (fabX - extra).coerceAtLeast(0)
+            val over = p.y + root.height - real.y
+            if (over > 0) {
+                p.y = (p.y - over).coerceAtLeast(0)
                 runCatching { wm?.updateViewLayout(root, p) }
             }
         }
+    }
+
+    private fun togglePanel() {
+        val pnl = panel ?: return
+        if (pnl.visibility == View.VISIBLE) {
+            pnl.visibility = View.GONE
+            arrangeFab()
+            return
+        }
+        refreshFab()
+        pnl.visibility = View.VISIBLE
+        fitPanel()
     }
 
     private fun setPowerMode(m: Int) {
@@ -488,6 +539,8 @@ class ChetoService : Service() {
             if (!running) return
             val p = realSize()
             if (p.x != realW || p.y != realH) {
+                // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
+                arrangeFab()
                 val vd = vdisplay
                 if (vd != null) {
                     realW = p.x; realH = p.y

@@ -119,6 +119,7 @@ class ChetoEngine {
     // شريط القوة
     private var barX = -1
     private val restTips = DoubleArray(31)
+    private val restBottoms = DoubleArray(31)
     private var restN = 0
     private var restPos = 0
     private var barBottom = Double.NaN
@@ -561,9 +562,12 @@ class ChetoEngine {
             if (now - pullingAt > 500L) pullFrames = 0
             barX = pw.x
             restTips[restPos] = pw.tipY
+            restBottoms[restPos] = pw.bottomY
             restPos = (restPos + 1) % restTips.size
             if (restN < restTips.size) restN++
-            barBottom = if (barBottom.isNaN()) pw.bottomY else max(barBottom, pw.bottomY)
+            // الوسيط لا الأقصى: قراءة خاطئة واحدة (لمسة، أيقونة فوق الشريط) كانت تكبّر الشريط فيُقرأ السحب الكامل 84% فقط طوال الجلسة
+            val b = restBottoms.copyOf(restN); b.sort()
+            barBottom = b[restN / 2]
             prevRaw = Double.NaN
             return lastPull
         }
