@@ -488,6 +488,42 @@ object TableVision {
         return if (first < 0) 0.0 else end - r0
     }
 
+    /**
+     * خط من خطوط اللعبة نفسها: قلب أبيض تحيط به حافة داكنة من الجهتين. خطوطنا المرسومة بلا حافة، فلا تُحسب أبداً
+     * (وإلا لقسنا خطنا نحن بدل خط اللعبة، فيتأرجح القياس بين إطار وآخر).
+     */
+    private fun outlinedAt(f: RgbFrame, x: Double, y: Double, nx: Double, ny: Double, dark: Int): Boolean {
+        if (!whiteAt(f, x, y)) return false
+        var a = false; var b = false
+        for (o in doubleArrayOf(2.0, 3.0, 4.0)) {
+            if (!a) { val v = valueAt(f, x + o * nx, y + o * ny); if (v in 1 until dark) a = true }
+            if (!b) { val v = valueAt(f, x - o * nx, y - o * ny); if (v in 1 until dark) b = true }
+        }
+        return a && b
+    }
+
+    private fun gameLineRun(f: RgbFrame, g: TableGeom, cx: Double, cy: Double, a: Double, r0: Double, rMax: Double, maxGap: Double, lead: Double): Double {
+        val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+        val dark = g.feltVal - 35
+        var r = r0
+        var first = -1.0; var end = r0; var gap = 0.0
+        while (r < rMax) {
+            var any = false
+            for (o in doubleArrayOf(0.0, -1.0, 1.0)) if (outlinedAt(f, cx + r * ca + o * nx, cy + r * sa + o * ny, nx, ny, dark)) { any = true; break }
+            if (any) {
+                if (first < 0) first = r
+                end = r; gap = 0.0
+            } else if (first < 0) {
+                if (r - r0 > lead) return 0.0
+            } else {
+                gap += 1.0
+                if (gap > maxGap) break
+            }
+            r += 1.0
+        }
+        return if (first < 0) 0.0 else end - r0
+    }
+
     /** يحسّن زاوية خط أبيض يمر بالنقطة (cx,cy): مركز الخط عرضياً على طوله، ثم ملاءمة خط مستقيم يمر بالنقطة. */
     private fun refineThrough(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double): Double {
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
@@ -826,7 +862,7 @@ object TableVision {
         run {
             var a = n0 - rad(25.0)
             while (a <= n0 + rad(25.0)) {
-                val r = whiteRun(f, o.x, o.y, a, R * 1.1, R * 1.1 + R * 12, 0, 1.0, R * 0.25)
+                val r = gameLineRun(f, g, o.x, o.y, a, R * 1.1, R * 1.1 + R * 12, 1.0, R * 0.25)
                 if (r > objRun) { objRun = r; objA = a }
                 a += rad(0.25)
             }
@@ -840,7 +876,7 @@ object TableVision {
             while (a <= n0 + side + rad(25.0)) {
                 // نتجاهل خط التصويب القادم نفسه
                 if (abs(angDiff(a, aim.angle + Math.PI)) > rad(8.0)) {
-                    val r = whiteRun(f, gx, gy, a, R * 1.25, R * 1.25 + R * 12, 0, 1.0, R * 0.25)
+                    val r = gameLineRun(f, g, gx, gy, a, R * 1.25, R * 1.25 + R * 12, 1.0, R * 0.25)
                     if (r > cueRun) { cueRun = r; cueA = a }
                 }
                 a += rad(0.25)

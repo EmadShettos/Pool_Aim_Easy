@@ -81,8 +81,6 @@ class ChetoService : Service() {
     private var pixels = IntArray(0)
     private var lastFrameAt = 0L
     private val engine = ChetoEngine()
-    private var settingsAt = 0L
-    private var thickness = 2f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -282,7 +280,8 @@ class ChetoService : Service() {
             val now = SystemClock.uptimeMillis()
             // حتى 15 إطاراً في الثانية أثناء وجود طاولة، و4 فقط خارجها (توفير البطارية)؛
             // ولنصف ثانية بعد كل ضربة كل الإطارات (قياس سرعة البيضاء = قوة العصا)
-            val gap = if (engine.wantsFastFrames) 0L else if (tableSeen) 66L else 250L
+            // وأثناء سحب العصا 30 إطاراً في الثانية (القوة تتحدث بسلاسة، والتصويب لا يُعاد حسابه كل إطار)
+            val gap = if (engine.wantsFastFrames) 0L else if (engine.isPulling) 33L else if (tableSeen) 66L else 250L
             if (now - lastFrameAt < gap || !busy.compareAndSet(false, true)) return
             lastFrameAt = now
             try {
@@ -319,23 +318,15 @@ class ChetoService : Service() {
 
     private var tableSeen = false
 
-    private fun readSettings(now: Long) {
-        if (now - settingsAt < 2000L) return
-        settingsAt = now
-        val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-        thickness = sp.getFloat("thick", 2f).coerceIn(1f, 10f)
-    }
-
     private fun process(f: RgbFrame, now: Long, frameTime: Double) {
-        readSettings(now)
         val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
         when (r.kind) {
             ChetoEngine.Kind.KEEP -> Unit
-            ChetoEngine.Kind.HIDE -> main.post { overlay?.show(null, thickness, realW, realH) }
+            ChetoEngine.Kind.HIDE -> main.post { overlay?.show(null, realW, realH) }
             ChetoEngine.Kind.SHOW -> {
                 val fr = r.frame
-                main.post { overlay?.show(fr, thickness, realW, realH) }
+                main.post { overlay?.show(fr, realW, realH) }
             }
         }
     }
@@ -344,7 +335,6 @@ class ChetoService : Service() {
 /** نافذة الرسم: مسار كل كرة بلونها الحقيقي (البيضاء بالأبيض)، وأماكن توقفها، والجيوب التي ستدخلها. */
 class ChetoOverlayView(ctx: Context) : View(ctx) {
     private var fr: ChetoEngine.Frame? = null
-    private var thickness = 2f
     private var realW = 0
     private var realH = 0
     private val loc = IntArray(2)
@@ -354,8 +344,8 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
 
-    fun show(f: ChetoEngine.Frame?, thick: Float, rw: Int, rh: Int) {
-        fr = f; thickness = thick; realW = rw; realH = rh
+    fun show(f: ChetoEngine.Frame?, rw: Int, rh: Int) {
+        fr = f; realW = rw; realH = rh
         invalidate()
     }
 
@@ -369,8 +359,9 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
         val sy = realH.toFloat() / f.capH
         val g = f.geom
         val dens = resources.displayMetrics.density
-        line.strokeWidth = max(2f, thickness * dens * 0.8f)
-        ring.strokeWidth = max(1.5f, thickness * dens * 0.7f)
+        // خطوط سميكة وواضحة بعرض ثابت (مستقلة عن إعدادات الوضع اليدوي): 3.4dp للمسارات و3dp للحلقات
+        line.strokeWidth = max(5f, 3.4f * dens)
+        ring.strokeWidth = max(4f, 3.0f * dens)
         val rPx = (g.ballR * sx).toFloat()
         fun px(x: Double) = (g.pxX(x) * sx).toFloat() - loc[0]
         fun py(y: Double) = (g.pxY(y) * sy).toFloat() - loc[1]
