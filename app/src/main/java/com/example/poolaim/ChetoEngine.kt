@@ -180,7 +180,7 @@ class ChetoEngine {
                 if (now - geomMissSince > 2000L) { geom = null; balls = emptyList(); cueIdx = -1; return hideNow(now) }
             }
         }
-        val geo = g ?: return keep
+        val geo: TableGeom = g
 
         // بعد الضربة مباشرة: نتتبع البيضاء على خط الضربة فقط (لا رسم، حساب قليل)
         if (trk) {
