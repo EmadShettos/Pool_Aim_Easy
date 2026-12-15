@@ -654,6 +654,7 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
+    private val keepOut = Path()
 
     fun show(f: ChetoEngine.Frame?, rw: Int, rh: Int) {
         fr = f; realW = rw; realH = rh
@@ -676,6 +677,39 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
         val rPx = (g.ballR * sx).toFloat()
         fun px(x: Double) = (g.pxX(x) * sx).toFloat() - loc[0]
         fun py(y: Double) = (g.pxY(y) * sy).toFloat() - loc[1]
+        // خطوط اللعبة ودائرتها لا نرسم فوقها (يمر خطنا تحتها)، وإلا قطعناها في الصورة الملتقطة فلا تُقرأ
+        keepOut.reset()
+        val ox = loc[0].toFloat(); val oy = loc[1].toFloat()
+        val ks = f.keepSegs
+        var i = 0
+        while (i + 3 < ks.size) {
+            val x1 = ks[i] * sx - ox; val y1 = ks[i + 1] * sy - oy
+            val x2 = ks[i + 2] * sx - ox; val y2 = ks[i + 3] * sy - oy
+            val len = hypot(x2 - x1, y2 - y1)
+            if (len > 0.5f) {
+                val hw = f.keepHalf * sx
+                val ux = (x2 - x1) / len; val uy = (y2 - y1) / len
+                val nx = -uy * hw; val ny = ux * hw
+                val ex = ux * hw * 0.5f; val ey = uy * hw * 0.5f
+                keepOut.moveTo(x1 - ex + nx, y1 - ey + ny)
+                keepOut.lineTo(x2 + ex + nx, y2 + ey + ny)
+                keepOut.lineTo(x2 + ex - nx, y2 + ey - ny)
+                keepOut.lineTo(x1 - ex - nx, y1 - ey - ny)
+                keepOut.close()
+            }
+            i += 4
+        }
+        val kc = f.keepCircles
+        i = 0
+        while (i + 2 < kc.size) {
+            keepOut.addCircle(kc[i] * sx - ox, kc[i + 1] * sy - oy, kc[i + 2] * sx, Path.Direction.CW)
+            i += 3
+        }
+        val clipped = !keepOut.isEmpty
+        if (clipped) {
+            c.save()
+            c.clipOutPath(keepOut)
+        }
         for (p in f.pred.paths) {
             if (!p.moved) continue
             val col = if (p.index == f.cue) 0xFFFFFFFF.toInt() else (0xFF000000.toInt() or (f.colors.getOrNull(p.index) ?: 0xFFFFFF))
@@ -712,5 +746,6 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
             // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته
             c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, ring)
         }
+        if (clipped) c.restore()
     }
 }

@@ -381,45 +381,75 @@ object TableVision {
             }
             if (bestX < 0 || bestCnt < (g.bottom - g.top) * 0.18) return null
         }
-        val col = { y: Int -> f.px[y * f.w + bestX] }
-        // قاعدة الشريط: أدنى بكسل بلون العصا
-        var bottom = -1
-        run { var y = y1; while (y >= y0) { if (stick(col(y))) { bottom = y; break }; y-- } }
+        // قاعدة الشريط: أدنى بكسل بلون العصا في العمود
+        fun bottomAt(x: Int): Int {
+            var y = y1
+            while (y >= y0) { if (stick(f.px[y * f.w + x])) return y; y-- }
+            return -1
+        }
+        var bottom = bottomAt(bestX)
         if (bottom < 0) return null
+        // نعمل على منتصف العصا: العمود المعطى قد يقع على حافتها، فيضيع رأسها الأبيض الضيق أحياناً
+        // ويُقرأ رأسها أعلى أو أسفل بعشرات البكسلات (القوة تقفز وهي ثابتة)
+        run {
+            val yr = bottom - max(3, (R * 0.4).toInt())
+            if (yr >= y0) {
+                val lim = max(4, (R * 0.6).toInt())
+                var l = bestX; var r = bestX
+                while (l - 1 >= 0 && bestX - (l - 1) <= lim && stick(f.px[yr * f.w + l - 1])) l--
+                while (r + 1 < f.w && (r + 1) - bestX <= lim && stick(f.px[yr * f.w + r + 1])) r++
+                if (stick(f.px[yr * f.w + bestX]) && r - l + 1 < 2 * lim) {
+                    val c = (l + r) / 2
+                    if (c != bestX) {
+                        val b2 = bottomAt(c)
+                        if (b2 >= 0) { bestX = c; bottom = b2 }
+                    }
+                }
+            }
+        }
         // العصا ضيقة: لونها في العمود ولا يتكرر على جانبيها (الأسهم الفاتحة المرسومة في الشريط عريضة بعرضه)
         val side = max(4, (R * 0.55).toInt())
-        fun narrow(y: Int): Boolean {
-            if (!stick(col(y))) return false
-            val l = bestX - side; val r = bestX + side
-            val sl = l >= 0 && stick(f.px[y * f.w + l])
-            val sr = r < f.w && stick(f.px[y * f.w + r])
-            return !(sl && sr)
-        }
-        // رأس العصا: أول بكسل أبيض من الأعلى (الحلقة البيضاء عند رأس العصا) وتحته العصا مباشرة
         val look = max(6, (R * 2.2).toInt())
-        var tip = -1
-        run {
+        // الحلقة البيضاء لرأس العصا ضيقة بعرض العصا؛ دائرة اللمس البيضاء (تسجيل الشاشة) والأسهم المرسومة عريضة
+        val maxW = max(6, (R * 0.9).toInt())
+        fun tipAt(cx: Int): Int {
+            if (cx < 0 || cx >= f.w) return -1
+            fun narrow(y: Int): Boolean {
+                if (!stick(f.px[y * f.w + cx])) return false
+                val l = cx - side; val r = cx + side
+                val sl = l >= 0 && stick(f.px[y * f.w + l])
+                val sr = r < f.w && stick(f.px[y * f.w + r])
+                return !(sl && sr)
+            }
+            fun narrowWhite(y: Int): Boolean {
+                var l = cx; var r = cx
+                while (l - 1 >= 0 && cx - (l - 1) <= maxW && ferrule(f.px[y * f.w + l - 1])) l--
+                while (r + 1 < f.w && (r + 1) - cx <= maxW && ferrule(f.px[y * f.w + r + 1])) r++
+                return r - l + 1 <= maxW
+            }
+            // رأس العصا: أول بكسل أبيض من الأعلى (الحلقة البيضاء عند رأس العصا) وتحته العصا مباشرة
             var y = y0
             while (y < bottom) {
-                if (ferrule(col(y))) {
+                if (ferrule(f.px[y * f.w + cx]) && narrowWhite(y)) {
                     var sticks = 0
-                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && narrow(yy)) sticks++ }
-                    if (sticks >= max(4, look / 3)) { tip = y; break }
+                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && stick(f.px[yy * f.w + cx])) sticks++ }
+                    if (sticks >= max(4, look / 3)) return y
                 }
                 y++
             }
-        }
-        if (tip < 0) {
             // احتياطي: من أسفل العصا صعوداً مع تخطي فجوات قصيرة (العصا الضيقة فقط، لا رسومات الشريط العريضة)
             val maxGap = max(6, (R * 2.5).toInt())
             var top = bottom; var gap = 0
-            var y = bottom
+            y = bottom
             while (y >= y0) {
                 if (narrow(y)) { top = y; gap = 0 } else { gap++; if (gap > maxGap) break }
                 y--
             }
-            tip = top
+            return top
         }
+        // وسيط ثلاثة أعمدة متجاورة: قراءة عمود واحد خاطئة (سهم مرسوم، دائرة لمس) لا تحرك الرأس
+        val t0 = tipAt(bestX - 1); val t1 = tipAt(bestX); val t2 = tipAt(bestX + 1)
+        val tip = max(min(t0, t1), min(max(t0, t1), t2))
         if (bottom - tip < 3) return null
         // الخلفية على جانبي العصا: صفراء/برتقالية/حمراء مشبعة = اللاعب يسحب الآن
         var hot = 0; var cnt = 0
@@ -640,6 +670,22 @@ object TableVision {
     fun detectAim(f: RgbFrame, g: TableGeom, cue: SeenBall, hint: Double = Double.NaN): SeenAim? {
         val R = g.ballR
         val r0 = R * 1.08
+        // البيضاء يجب أن تكون في مكانها الآن؛ إن تحركت (انطلقت الضربة) صار مكانها القديم قماشاً،
+        // وأي «تصويب» يُقرأ منه وهمي (كانت العصا تُقرأ من الموضع القديم فتتجمد الخطوط عبر عدة ضربات).
+        // نعدّ نقاط القماش لا نقاط البياض: خط اللعبة ونقطة الدوران وظل الكرة تغطي جزءاً من البيضاء الحقيقية
+        run {
+            var felt = 0; var n = 0
+            fun probe(x: Double, y: Double) {
+                val ix = x.roundToInt(); val iy = y.roundToInt()
+                if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return
+                n++
+                if (isFelt(f.px[iy * f.w + ix], g, 12)) felt++
+            }
+            probe(cue.x, cue.y)
+            for (k in 0 until 8) { val a = k * Math.PI / 4; probe(cue.x + 0.35 * R * cos(a), cue.y + 0.35 * R * sin(a)) }
+            for (k in 0 until 12) { val a = k * Math.PI / 6 + 0.13; probe(cue.x + 0.65 * R * cos(a), cue.y + 0.65 * R * sin(a)) }
+            if (n > 0 && felt >= n * 0.6) { aimDebug?.invoke("nocue felt=$felt/$n at %.1f,%.1f".format(cue.x, cue.y)); return null }
+        }
         // مسار سريع أثناء التصويب: الاتجاه يتغير قليلاً بين إطار وآخر، فنبحث حول الاتجاه السابق أولاً (أرخص بكثير للبطارية)
         if (!hint.isNaN()) {
             var bestA = hint; var bestRun = -1.0

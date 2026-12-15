@@ -30,7 +30,15 @@ class ChetoEngine {
         /** لون مسار كل كرة = لونها الحقيقي (البيضاء تُرسم بالأبيض) */
         val colors: IntArray,
         /** لكل كرة: طول بداية مسارها (بكسلات الالتقاط، من مركزها) الذي ترسمه اللعبة بنفسها أو تغطيه الكرة، فلا نرسم فوقه */
-        val skips: DoubleArray
+        val skips: DoubleArray,
+        /**
+         * مناطق لا نرسم فوقها أبداً (بكسلات الالتقاط): خطوط اللعبة نفسها ودائرتها الشبحية.
+         * keepSegs: لكل خط (x1, y1, x2, y2)، بعرض keepHalf على كل جانب. keepCircles: لكل دائرة (x, y, r).
+         * لو عبر مسار كرة أخرى خط التصويب لقطعه في الصورة الملتقطة فلا يُقرأ الخط (اختفاء/اهتزاز)؛ هكذا يمر خطنا «تحت» خط اللعبة
+         */
+        val keepSegs: FloatArray = FloatArray(0),
+        val keepHalf: Float = 0f,
+        val keepCircles: FloatArray = FloatArray(0)
     )
 
     enum class Kind { KEEP, HIDE, SHOW }
@@ -209,17 +217,24 @@ class ChetoEngine {
                 val d = abs(angDiff(aim.angle, sAng))
                 val worse = (aim.fromStick && !sStick) || (aim.ghostX.isNaN() && !sGx.isNaN())
                 if (worse && d > rad(60.0)) {
-                    // اتجاه معكوس أو بعيد من قراءة أضعف (مثلاً خطنا البرتقالي قُرئ كعصا): نتجاهل هذا الإطار.
-                    // العصا ما زالت ظاهرة = اللاعب ما زال يصوّب، فلا نخفي الخطوط
-                    lastAimAt = now
-                    return keep
+                    // اتجاه معكوس أو بعيد من قراءة أضعف (مثلاً خطنا البرتقالي قُرئ كعصا): نتجاهل بضعة إطارات فقط.
+                    // إن استمر فالحالة تغيّرت فعلاً (ضربة، دور جديد): نعاملها كفقد للتصويب، فلا تتجمد الخطوط القديمة أبداً
+                    if (++reversedFrames <= 8) return keep
+                    aim = null
                 } else if (worse && d < rad(1.0) && ++worseFrames < 12) {
                     // قراءة أضعف من الحالية وتكاد تطابقها (خطوطنا قطعت خط اللعبة في هذا الإطار): لا نغيّر شيئاً
                     lastAimAt = now
                     return keep
                 }
             }
-            if (aim != null && !(aim.fromStick && !sStick) && !(aim.ghostX.isNaN() && !sGx.isNaN())) worseFrames = 0
+            if (aim != null && !(aim.fromStick && !sStick) && !(aim.ghostX.isNaN() && !sGx.isNaN())) { worseFrames = 0; reversedFrames = 0 }
+            // شبكة أمان: تغيّرت الطاولة (تحركت معظم الكرات) والخطوط ما زالت ظاهرة = خطوط قديمة: نخفيها ونقرأ من جديد
+            if (tableChanged) {
+                tableChanged = false
+                balls = emptyList(); cueIdx = -1; ballsAt = 0L
+                trackDebug?.invoke("hide: table changed")
+                return hideNow(now)
+            }
             if (aim == null) {
                 if (shown) {
                     // انطلقت الضربة (أُفلت شريط القوة للتو): نخفي فوراً؛ وإلا إطار ضائع لا يخفي الخطوط قبل ثلث ثانية.
@@ -229,6 +244,7 @@ class ChetoEngine {
                     if (pullingNow) return keep
                     if (!released && now - lastAimAt < 350L) return keep
                     if (released) startTracking(geo, frameTime)
+                    trackDebug?.invoke("hide: aim lost released=$released miss=$aimMiss")
                     return hideNow(now)
                 }
                 // بعد إخفاء خطوطنا ننتظر الإطار النظيف، ثم نكتشف الكرات من جديد (بين الضربات أو عند نقل البيضاء)
@@ -237,8 +253,13 @@ class ChetoEngine {
                     val sc = TableVision.analyze(f, geo)
                     ballsAt = now
                     if (sc != null) {
+                        // لا نظهر الخطوط والكرات ما زالت تتحرك: كرة متدحرجة بجانب البيضاء قد تُقرأ «تصويباً» وهمياً.
+                        // نطلب قراءتين متتاليتين والكرات في نفس أماكنها
+                        val still = tableStill(sc, geo, now)
                         adoptBalls(sc, geo)
-                        aim = sc.aim?.takeIf { ok(it) }
+                        aim = if (still) sc.aim?.takeIf { ok(it) } else null
+                        // قراءة أولى أو طاولة تتحرك ومعها خط: نعيد القراءة بعد ~0.1 ثانية بدل ثلث ثانية
+                        if (!still && sc.aim != null) ballsAt = now - 230L
                     }
                 }
                 if (aim == null) return keep
@@ -305,8 +326,35 @@ class ChetoEngine {
             skips[cueIdx] = max(R * 1.1, sAimLen + max(if (sCueLen > 0) sCueLen + R * 0.6 else R * 0.6, gameCue))
         }
         if (sObj in 0 until n) skips[sObj] = max(R * 1.1, max(if (sObjLen > 0) sObjLen + R * 0.6 else 0.0, gameObj))
+        // مناطق خطوط اللعبة التي لا نغطيها (بكسلات الالتقاط)
+        val segs = ArrayList<Float>(12)
+        val circles = ArrayList<Float>(3)
+        if (!sStick) {
+            val a0 = R * 1.05
+            val endX: Double; val endY: Double
+            if (!sGx.isNaN()) { endX = sGx; endY = sGy } else { endX = cue.x + sAimLen * ux; endY = cue.y + sAimLen * uy }
+            segs += listOf((cue.x + a0 * ux).toFloat(), (cue.y + a0 * uy).toFloat(), endX.toFloat(), endY.toFloat())
+            if (!sGx.isNaN()) {
+                circles += listOf(sGx.toFloat(), sGy.toFloat(), (R * 1.4).toFloat())
+                if (!sNorm.isNaN() && sObj in 0 until n) {
+                    val o = balls[sObj]
+                    val nx = cos(sNorm); val ny = sin(sNorm)
+                    val lo = max(sObjLen, gameObj) + R * 0.4
+                    segs += listOf(o.x.toFloat(), o.y.toFloat(), (o.x + lo * nx).toFloat(), (o.y + lo * ny).toFloat())
+                    // اتجاه انحراف البيضاء = مركبة التصويب العمودية على خط التلامس
+                    val dot = ux * nx + uy * ny
+                    var tx = ux - dot * nx; var ty = uy - dot * ny
+                    val tl = hypot(tx, ty)
+                    if (tl > 1e-3) {
+                        tx /= tl; ty /= tl
+                        val lc = max(sCueLen, gameCue) + R * 0.4
+                        segs += listOf(sGx.toFloat(), sGy.toFloat(), (sGx + lc * tx).toFloat(), (sGy + lc * ty).toFloat())
+                    }
+                }
+            }
+        }
         shown = true
-        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips)
+        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray())
         lastFrame = frame
         return Result(Kind.SHOW, frame)
     }
@@ -333,6 +381,8 @@ class ChetoEngine {
         val drawn = lastFrame
         val seen = balls.map { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } || (drawn != null && nearDrawn(drawn, b, R * 1.6)) }
         val healthy = balls.size > 1 && seen.count { it } >= balls.size * 0.6
+        // معظم الكرات المحفوظة غير موجودة في أماكنها: الطاولة تغيّرت (ضربة مضت والخطوط عالقة)
+        if (balls.size >= 3 && fresh.size >= 3 && seen.count { it } < balls.size * 0.5) { tableChanged = true; return }
         var removed = false
         if (healthy) {
             val keepList = ArrayList<SeenBall>(balls.size)
@@ -394,6 +444,8 @@ class ChetoEngine {
     private var quickFrames = 0
     private var worseFrames = 0
     private var aimMiss = 0
+    private var reversedFrames = 0
+    private var tableChanged = false
     private var forceSim = true
     private var sAng = Double.NaN
     private var sNorm = Double.NaN
@@ -473,6 +525,31 @@ class ChetoEngine {
         return hide
     }
 
+    private var scanXs = DoubleArray(0)
+    private var scanYs = DoubleArray(0)
+    private var scanCx = Double.NaN
+    private var scanCy = Double.NaN
+    private var scanAt = 0L
+
+    /** هل الكرات (والبيضاء خصوصاً) في نفس أماكنها في القراءة السابقة القريبة */
+    private fun tableStill(sc: Scene, g: TableGeom, now: Long): Boolean {
+        val R = g.ballR
+        val c = sc.cue
+        var still = c != null && !scanCx.isNaN() && now - scanAt <= 900L && hypot(c.x - scanCx, c.y - scanCy) <= R * 0.15
+        if (still) {
+            var matched = 0
+            for (b in sc.balls) {
+                for (k in scanXs.indices) if (hypot(b.x - scanXs[k], b.y - scanYs[k]) <= R * 0.2) { matched++; break }
+            }
+            still = matched >= sc.balls.size * 0.8
+        }
+        scanXs = DoubleArray(sc.balls.size) { sc.balls[it].x }
+        scanYs = DoubleArray(sc.balls.size) { sc.balls[it].y }
+        scanCx = c?.x ?: Double.NaN; scanCy = c?.y ?: Double.NaN
+        scanAt = now
+        return still
+    }
+
     /**
      * كرات جديدة من صورة نظيفة. إذا كانت الطاولة ساكنة (معظم الكرات في نفس أماكنها) نُبقي الكرات التي غابت هذه المرة فقط
      * (كرة تحت العصا أو تحت خط اللعبة لحظياً)، فلا تختفي كرة من المحاكاة بسبب إطار واحد.
@@ -495,6 +572,7 @@ class ChetoEngine {
             }
         }
         balls = nb
+        tableChanged = false
         misses.clear(); pendingAdd = emptyList(); pendingSeen = 0
         cueIdx = if (sc.cue != null) nb.indexOf(sc.cue) else -1
     }
