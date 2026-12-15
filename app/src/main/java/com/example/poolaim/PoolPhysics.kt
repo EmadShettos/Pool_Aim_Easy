@@ -528,4 +528,222 @@ object PoolPhysics {
         return if (hit) Shot(rec.legs, banks, true, pocketed, tgt.x, tgt.y)
         else Shot(emptyList(), 0, false, false, cue.x, cue.y)
     }
+
+    // ================= محاكاة كل الكرات (الوضع التلقائي) =================
+
+    /** مسار كرة واحدة: أضلاع متصلة (x0,y0,x1,y1,...) تنتهي عند كل اصطدام، وموضع الاستقرار، والجيب (-1 = لم تدخل). */
+    class BallPath(val index: Int, val legs: List<DoubleArray>, val endX: Double, val endY: Double, val pocket: Int, val moved: Boolean)
+
+    /**
+     * نتيجة محاكاة الضربة لكل الكرات.
+     * firstHit: رقم أول كرة تلمسها البيضاء (-1 = لم تلمس كرة). ghostX/ghostY: موضع البيضاء لحظة أول تلامس (أو أول وسادة).
+     */
+    class Prediction(val paths: List<BallPath>, val firstHit: Int, val ghostX: Double, val ghostY: Double, val time: Double)
+
+    /**
+     * يحاكي الضربة لكل الكرات معاً بنفس فيزياء اللعبة: كل التصادمات بين الكرات، الوسائد وفكوك الجيوب، الاحتكاك، الدوران، الجيوب.
+     * xs/ys: مواضع الكرات بوحدات الطاولة، cue: رقم البيضاء، (ux,uy): اتجاه الضربة، v0: سرعة الانطلاق.
+     * spinTop: دوران أمامي (+) أو خلفي (-) من -1 إلى 1. spinSide: دوران جانبي من -1 (يسار) إلى 1 (يمين).
+     */
+    fun simulateAll(
+        xs: DoubleArray, ys: DoubleArray, cue: Int,
+        ux: Double, uy: Double, v0: Double,
+        spinTop: Double = 0.0, spinSide: Double = 0.0,
+        maxTime: Double = 25.0
+    ): Prediction {
+        val n = xs.size
+        val ul = sqrt(ux * ux + uy * uy)
+        if (n == 0 || cue !in 0 until n || ul < 1e-9 || !(v0 > 0.0)) return Prediction(emptyList(), -1, 0.0, 0.0, 0.0)
+        val dx0 = ux / ul
+        val dy0 = uy / ul
+        val balls = Array(n) { Ball(clampX(xs[it]), clampY(ys[it])) }
+        // فصل الكرات المتداخلة قليلاً (خطأ قراءة بكسل) حتى تكون الكرات متلامسة على الأكثر
+        repeat(4) {
+            for (i in 0 until n) for (j in i + 1 until n) {
+                val a = balls[i]; val b = balls[j]
+                val ddx = b.x - a.x; val ddy = b.y - a.y
+                val d = sqrt(ddx * ddx + ddy * ddy)
+                val need = 2.0 * BALL_R + 1e-4
+                if (d < need) {
+                    val nx = if (d > 1e-9) ddx / d else 1.0
+                    val ny = if (d > 1e-9) ddy / d else 0.0
+                    // البيضاء لا تتحرك (موضعها أدق قراءة)؛ وإلا تتحرك الكرتان بالتساوي
+                    val gap = need - d
+                    when (cue) {
+                        i -> { b.x = clampX(b.x + nx * gap); b.y = clampY(b.y + ny * gap) }
+                        j -> { a.x = clampX(a.x - nx * gap); a.y = clampY(a.y - ny * gap) }
+                        else -> {
+                            a.x = clampX(a.x - nx * gap / 2); a.y = clampY(a.y - ny * gap / 2)
+                            b.x = clampX(b.x + nx * gap / 2); b.y = clampY(b.y + ny * gap / 2)
+                        }
+                    }
+                }
+            }
+        }
+        val c = balls[cue]
+        c.vx = v0 * dx0
+        c.vy = v0 * dy0
+        // الدوران الأمامي/الخلفي: نسبة من دوران الدحرجة الطبيعي؛ الجانبي حول المحور الرأسي
+        val roll = v0 / BALL_R
+        c.sx = dy0 * roll * spinTop * 1.25
+        c.sy = -dx0 * roll * spinTop * 1.25
+        c.sz = roll * spinSide * 0.5
+
+        val recs = Array(n) { Recorder() }
+        val started = BooleanArray(n)
+        started[cue] = true
+        recs[cue].add(c.x, c.y, true)
+        var firstHit = -1
+        var ghostX = Double.NaN
+        var ghostY = Double.NaN
+        val safeX = DoubleArray(n) { balls[it].x }
+        val safeY = DoubleArray(n) { balls[it].y }
+
+        fun mark(b: Ball, i: Int) {
+            if (!started[i]) { started[i] = true; recs[i].add(b.x, b.y, true); return }
+            recs[i].add(b.x, b.y, true); recs[i].close(); recs[i].add(b.x, b.y, true)
+        }
+
+        var t = 0.0
+        main@ while (true) {
+            var time = DT
+            do {
+                var time2 = time
+                var kind = 0
+                var ia = -1
+                var ib = -1
+                var cAngle = 0.0
+                var cPx = 0.0
+                var cPy = 0.0
+                for (i in 0 until n) {
+                    val b = balls[i]
+                    if (!b.on) continue
+                    if (b.state == 1) {
+                        for (j in i + 1 until n) {
+                            val o = balls[j]
+                            if (o.state == 1 && o.on && (b.moving() || o.moving())) {
+                                val r = b.ballColl(time2, o)
+                                if (!r.isNaN()) { time2 = r; kind = 1; ia = i; ib = j }
+                            }
+                        }
+                    }
+                    if (b.moving() && b.willCollideTable(time2)) {
+                        if (b.state == 1) {
+                            for (p in 0 until 6) {
+                                val px = POCKETS[p * 2] - b.x
+                                val py = POCKETS[p * 2 + 1] - b.y
+                                val d2 = px * px + py * py
+                                if (d2 < POCKET_R2) {
+                                    val ut = time2 * 120.0
+                                    b.vx += px * ut
+                                    b.vy += py * ut
+                                    if (d2 < R2) { b.state = 2; b.pocket = p }
+                                }
+                            }
+                        }
+                        for (k in 0 until SHAPE_N) {
+                            val k2 = (k + 1) % SHAPE_N
+                            val ax = SHAPE[k * 2]
+                            val ay = SHAPE[k * 2 + 1]
+                            val bx = SHAPE[k2 * 2]
+                            val by = SHAPE[k2 * 2 + 1]
+                            var r = b.lineColl(time2, ax, ay, bx, by)
+                            if (!r.isNaN()) {
+                                time2 = r; kind = 2; ia = i
+                                cAngle = -calcAngle(bx - ax, by - ay)
+                            } else {
+                                r = b.pointColl(time2, ax, ay)
+                                if (!r.isNaN()) { time2 = r; kind = 3; ia = i; cPx = ax; cPy = ay }
+                            }
+                        }
+                    }
+                    if (b.state == 2) {
+                        b.state = 3
+                        b.on = false
+                        b.vx = 0.0; b.vy = 0.0
+                        b.sx = 0.0; b.sy = 0.0; b.sz = 0.0
+                        if (b.pocket >= 0) {
+                            recs[i].add(b.x, b.y, true)
+                            recs[i].add(POCKETS[b.pocket * 2], POCKETS[b.pocket * 2 + 1], true)
+                        }
+                    }
+                }
+                for (b in balls) {
+                    if (b.on && (b.vx != 0.0 || b.vy != 0.0)) {
+                        b.x += b.vx * time2
+                        b.y += b.vy * time2
+                    }
+                }
+                when (kind) {
+                    1 -> {
+                        val a = balls[ia]
+                        val o = balls[ib]
+                        if (firstHit < 0 && (ia == cue || ib == cue)) {
+                            firstHit = if (ia == cue) ib else ia
+                            if (ghostX.isNaN()) { ghostX = c.x; ghostY = c.y }
+                        }
+                        val rx = a.x - o.x
+                        val ry = a.y - o.y
+                        val inv = 1.0 / sqrt(rx * rx + ry * ry)
+                        val nx = rx * inv
+                        val ny = ry * inv
+                        val ca = a.vx * nx + a.vy * ny
+                        val cb = o.vx * nx + o.vy * ny
+                        val vax = nx * ca
+                        val vay = ny * ca
+                        val vbx = nx * cb
+                        val vby = ny * cb
+                        a.vx = vbx - (vax - a.vx)
+                        a.vy = vby - (vay - a.vy)
+                        o.vx = vax - (vbx - o.vx)
+                        o.vy = vay - (vby - o.vy)
+                        mark(a, ia); mark(o, ib)
+                    }
+                    2 -> {
+                        val b = balls[ia]
+                        if (ia == cue && ghostX.isNaN()) { ghostX = b.x; ghostY = b.y }
+                        b.postCollision(cAngle)
+                        mark(b, ia)
+                    }
+                    3 -> {
+                        val b = balls[ia]
+                        if (ia == cue && ghostX.isNaN()) { ghostX = b.x; ghostY = b.y }
+                        val ddx = cPy - b.y
+                        val ddy = -(cPx - b.x)
+                        b.postCollision(-calcAngle(ddx, ddy))
+                        mark(b, ia)
+                    }
+                }
+                time -= time2
+            } while (time > MIN_TIME)
+
+            t += DT
+            var any = false
+            for (i in 0 until n) {
+                val b = balls[i]
+                if (!b.on) continue
+                b.calcVelocity()
+                if ((b.x < BOUND_L || b.x > BOUND_R || b.y < BOUND_T || b.y > BOUND_B) && !insideShape(b.x, b.y)) {
+                    // حماية من حالة عددية شاذة: تتوقف الكرة عند آخر موضع سليم
+                    b.x = safeX[i]; b.y = safeY[i]
+                    b.vx = 0.0; b.vy = 0.0; b.sx = 0.0; b.sy = 0.0; b.sz = 0.0
+                    continue
+                }
+                safeX[i] = b.x; safeY[i] = b.y
+                if (b.moving()) {
+                    any = true
+                    if (started[i]) recs[i].add(b.x, b.y, false)
+                }
+            }
+            if (!any || t > maxTime) break
+        }
+        val paths = ArrayList<BallPath>(n)
+        for (i in 0 until n) {
+            val b = balls[i]
+            if (started[i] && b.on) recs[i].add(b.x, b.y, true)
+            recs[i].close()
+            paths.add(BallPath(i, recs[i].legs, b.x, b.y, if (b.on) -1 else b.pocket, started[i]))
+        }
+        return Prediction(paths, firstHit, ghostX, ghostY, t)
+    }
 }
