@@ -78,6 +78,19 @@ object PoolPhysics {
         return (1.0 - sqrt(1.0 - pullFraction(powerPct))) * maxPower
     }
 
+    /** أقصى سرعة انطلاق لمستوى قوة العصا (1..10) */
+    fun cueMaxPower(cueLevel: Int): Double = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]
+
+    /** أقرب مستوى قوة عصا (1..10) لأقصى سرعة انطلاق مقاسة */
+    fun cueLevelOf(maxPower: Double): Int {
+        var best = 1; var bd = Double.MAX_VALUE
+        for (i in CUE_POWER.indices) { val d = abs(CUE_POWER[i] - maxPower); if (d < bd) { bd = d; best = i + 1 } }
+        return best
+    }
+
+    /** سرعة الانطلاق من نسبة السحب (0..1) وأقصى سرعة للعصا (مقاسة تلقائياً) */
+    fun shotSpeedFromPullPower(maxPower: Double, pull: Double): Double = (1.0 - sqrt(1.0 - pull.coerceIn(0.0, 1.0))) * maxPower
+
     /** سرعة الانطلاق من نسبة سحب العصا الفعلية في شريط القوة (0..1)، كما تقرؤها الشاشة مباشرة */
     fun shotSpeedFromPull(cueLevel: Int, pull: Double): Double {
         val maxPower = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]
@@ -535,6 +548,25 @@ object PoolPhysics {
         return if (hit) Shot(rec.legs, banks, true, pocketed, tgt.x, tgt.y)
         else Shot(emptyList(), 0, false, false, cue.x, cue.y)
     }
+
+    /**
+     * المسافة التي تقطعها كرة منطلقة بسرعة v0 بلا دوران وبلا عوائق، كل DT ثانية (نفس احتكاك المحاكاة: انزلاق ثم دحرجة).
+     * out[k] = المسافة بعد k×DT ثانية. تُستخدم لمعرفة قوة العصا تلقائياً من حركة البيضاء الفعلية بعد الضربة.
+     */
+    fun freeTravel(v0: Double, steps: Int): DoubleArray {
+        val out = DoubleArray(steps + 1)
+        val b = Ball(0.0, 0.0)
+        b.vx = v0
+        for (k in 1..steps) {
+            b.x += b.vx * DT
+            b.calcVelocity()
+            out[k] = b.x
+        }
+        return out
+    }
+
+    /** زمن خطوة المحاكاة (ثانية) */
+    const val STEP = DT
 
     // ================= محاكاة كل الكرات (الوضع التلقائي) =================
 

@@ -760,6 +760,37 @@ object TableVision {
         return SeenAim(aim, Double.NaN, Double.NaN, 0.0, min(0.6, cnt[bi].toDouble() / samples), Double.NaN, Double.NaN, true)
     }
 
+    /**
+     * موضع البيضاء على خط الضربة بعد انطلاقها: نبحث على الشعاع من موضعها الأصلي عن أطول امتداد أبيض بعرض الكرة،
+     * ومركزه = مركز الكرة. يعيد المسافة من الموضع الأصلي (بكسلات) أو NaN إن لم تُرَ.
+     */
+    fun cueAlong(f: RgbFrame, g: TableGeom, x: Double, y: Double, a: Double, maxS: Double): Double {
+        val R = g.ballR
+        val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+        var bestLen = 0.0; var bestMid = Double.NaN
+        var runStart = Double.NaN
+        var s = -R * 0.5
+        val end = maxS + R * 1.2
+        while (s <= end + 1.0) {
+            var w = 0
+            if (s <= end) for (o in -2..2) {
+                val off = o * R * 0.25
+                if (whiteAt(f, x + s * ca + off * nx, y + s * sa + off * ny)) w++
+            }
+            if (w >= 3) {
+                if (runStart.isNaN()) runStart = s
+            } else if (!runStart.isNaN()) {
+                val len = s - runStart
+                if (len > bestLen) { bestLen = len; bestMid = (runStart + s - 1.0) / 2.0 }
+                runStart = Double.NaN
+            }
+            s += 1.0
+        }
+        // امتداد أقصر من قطر الكرة تقريباً ليس الكرة (أو أطول بكثير: خط أبيض)
+        if (bestLen < R * 1.1 || bestLen > R * 2.6) return Double.NaN
+        return bestMid
+    }
+
     // ---------- أول تصادم كما ترسمه اللعبة ----------
 
     /**

@@ -48,6 +48,8 @@ class ChetoService : Service() {
         const val ACTION_STOP = "com.example.poolaim.CHETO_STOP"
         private const val NOTIF_ID = 7
         private const val MAX_LONG_SIDE = 1920
+        /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
+        private const val PREF_CUE_POWER = "cheto_cue_power"
 
         @Volatile
         var running = false
@@ -107,6 +109,9 @@ class ChetoService : Service() {
             override fun onStop() { main.post { stopSelf() } }
         }, main)
         running = true
+        // قوة العصا من آخر قياس (إن وُجد)، ثم تُقاس من جديد تلقائياً مع كل ضربة
+        engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
+        engine.onCuePower = { onCuePowerMeasured(it) }
         val t = HandlerThread("cheto-vision").apply { start() }
         worker = t
         workerH = Handler(t.looper)
@@ -135,7 +140,7 @@ class ChetoService : Service() {
 
     // ---------- إشعار الخدمة (مع زر إيقاف) ----------
 
-    private fun startAsForeground() {
+    private fun buildNotification(): Notification {
         val ch = "cheto"
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val isAr = Lang.isAr(this)
@@ -144,17 +149,41 @@ class ChetoService : Service() {
             this, 0, Intent(this, ChetoService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = Notification.Builder(this, ch)
+        // قوة العصا تُكتشف تلقائياً من أول ضربة ثم تتحدث مع كل ضربة
+        val level = PoolPhysics.cueLevelOf(engine.cuePower)
+        val text = when {
+            (engine.cuePowerMeasured || engine.cuePowerRestored) && isAr -> "قوة العصا (تلقائي): $level من 10"
+            engine.cuePowerMeasured || engine.cuePowerRestored -> "Cue power (auto): $level of 10"
+            isAr -> "صوّب والمسارات تظهر تلقائياً؛ قوة العصا تُقاس من أول ضربة"
+            else -> "Aim and paths appear automatically; cue power is measured on the first shot"
+        }
+        return Notification.Builder(this, ch)
             .setContentTitle(if (isAr) "شيتو يعمل: التنبؤ التلقائي" else "Cheto is running: auto prediction")
-            .setContentText(if (isAr) "افتح الطاولة وصوّب، والمسارات تظهر تلقائياً" else "Open a table and aim; paths appear automatically")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, if (isAr) "إيقاف شيتو" else "Stop Cheto", stopPi).build())
             .build()
+    }
+
+    private fun startAsForeground() {
+        val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(NOTIF_ID, n)
+        }
+    }
+
+    /** قوة العصا المقاسة: تُحفظ للجلسات القادمة وتظهر في الإشعار */
+    private fun onCuePowerMeasured(p: Double) {
+        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putFloat(PREF_CUE_POWER, p.toFloat()).apply()
+        main.post {
+            if (!running) return@post
+            runCatching {
+                (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
+            }
         }
     }
 
@@ -251,8 +280,9 @@ class ChetoService : Service() {
         val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
         try {
             val now = SystemClock.uptimeMillis()
-            // حتى 15 إطاراً في الثانية أثناء وجود طاولة، و4 فقط خارجها (توفير البطارية)
-            val gap = if (tableSeen) 66L else 250L
+            // حتى 15 إطاراً في الثانية أثناء وجود طاولة، و4 فقط خارجها (توفير البطارية)؛
+            // ولنصف ثانية بعد كل ضربة كل الإطارات (قياس سرعة البيضاء = قوة العصا)
+            val gap = if (engine.wantsFastFrames) 0L else if (tableSeen) 66L else 250L
             if (now - lastFrameAt < gap || !busy.compareAndSet(false, true)) return
             lastFrameAt = now
             try {
@@ -273,7 +303,8 @@ class ChetoService : Service() {
                         o += ps
                     }
                 }
-                process(RgbFrame(w, h, px), now)
+                // طابع الصورة الدقيق (نانوثانية) لقياس السرعة
+                process(RgbFrame(w, h, px), now, img.timestamp / 1e9)
             } finally {
                 busy.set(false)
             }
@@ -292,13 +323,12 @@ class ChetoService : Service() {
         if (now - settingsAt < 2000L) return
         settingsAt = now
         val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-        engine.cueLevel = sp.getInt("pro_cue", 10).coerceIn(1, 10)
         thickness = sp.getFloat("thick", 2f).coerceIn(1f, 10f)
     }
 
-    private fun process(f: RgbFrame, now: Long) {
+    private fun process(f: RgbFrame, now: Long, frameTime: Double) {
         readSettings(now)
-        val r = engine.process(f, now)
+        val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
         when (r.kind) {
             ChetoEngine.Kind.KEEP -> Unit
