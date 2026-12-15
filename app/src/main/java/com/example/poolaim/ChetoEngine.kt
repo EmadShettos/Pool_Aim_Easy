@@ -50,9 +50,9 @@ class ChetoEngine {
     companion object {
         /**
          * القيمة قبل أول قياس (أول تشغيل على الإطلاق): القوة الفعلية لعصا المبتدئين كما قيست من ضربات حقيقية
-         * (الوسيط ≈ 700 من 14 ضربة على 4 تسجيلات، لا 666 من جدول المستويات). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
+         * (سرعة البيضاء الفعلية في أكثر من 30 ضربة على 5 تسجيلات تطابق 640–666 = المستوى 1). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
          */
-        const val DEFAULT_CUE_POWER = 700.0
+        const val DEFAULT_CUE_POWER = 666.0
     }
 
     /** هل قيست قوة العصا الحالية من ضربة حقيقية بعد (وإلا فهي القيمة المحفوظة أو الافتراضية) */
@@ -69,6 +69,12 @@ class ChetoEngine {
     fun restoreCuePower(p: Double) {
         if (p in 500.0..1100.0) { cuePower = p; cuePowerRestored = true }
     }
+
+    /** قوة يختارها المستخدم من القائمة العائمة (NaN = تلقائي: القوة المقاسة) */
+    var manualPower = Double.NaN
+
+    /** القوة المستخدمة في المحاكاة */
+    val effectivePower: Double get() = if (manualPower.isNaN()) cuePower else manualPower
 
     /** القيمة الحالية من جلسة سابقة */
     var cuePowerRestored = false
@@ -235,10 +241,10 @@ class ChetoEngine {
         val changed = forceSim || !shown || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
             abs(angDiff(sAng, simAng)) >= rad(0.008) ||
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
-            abs(pull - simPull) >= 0.004 || abs(cuePower - simPower) >= 0.5
+            abs(pull - simPull) >= 0.004 || abs(effectivePower - simPower) >= 0.5
         if (!changed) return keep
         forceSim = false
-        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = cuePower
+        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower
         val xs = DoubleArray(n) { geo.tX(balls[it].x) }
         val ys = DoubleArray(n) { geo.tY(balls[it].y) }
         val ux = cos(sAng); val uy = sin(sAng)
@@ -256,7 +262,7 @@ class ChetoEngine {
                 xs[sObj] = geo.tX(ox); ys[sObj] = geo.tY(oy)
             }
         }
-        val v0 = PoolPhysics.shotSpeedFromPullPower(cuePower, pull) * speedScale
+        val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0)
         val colors = IntArray(n) { balls[it].lineColor }
         val R = geo.ballR
@@ -285,25 +291,52 @@ class ChetoEngine {
 
     private var recheckAt = 0L
     private var pendingAdd: List<SeenBall> = emptyList()
+    private var pendingSeen = 0
+    private val misses = HashMap<SeenBall, Int>()
 
     /**
-     * الكرات تُقرأ مرة عند بداية الدور؛ إن صادف ذلك إطاراً انتقالياً (بداية اللعبة، إشعار، رسالة) نقصت الكرات طوال الدور.
-     * كل 0.7 ثانية نقرأ الطاولة من جديد: أي كرة جديدة تظهر في قراءتين متتاليتين بنفس المكان تُضاف للمحاكاة.
+     * الكرات تُقرأ مرة عند بداية الدور؛ إن صادف ذلك إطاراً انتقالياً نقصت كرات أو بقيت كرات وهمية طوال الدور.
+     * كل 0.7 ثانية نقرأ الطاولة من جديد:
+     *  - كرة جديدة تُضاف إذا ظهرت في نفس المكان 3 قراءات متتالية (وليست كرة سوداء ثانية).
+     *  - كرة محفوظة تُحذف إذا غابت 4 قراءات متتالية (≈3 ثوانٍ) والقراءة سليمة (معظم الكرات الأخرى موجودة).
      */
     private fun recheckBalls(f: RgbFrame, g: TableGeom, aim: SeenAim, cue: SeenBall) {
         val R = g.ballR
         val fresh = TableVision.detectBalls(f, g)
+        val obj = balls.getOrNull(sObj)
+        // الحذف
+        val seen = balls.map { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } }
+        val healthy = balls.size > 1 && seen.count { it } >= balls.size * 0.6
+        var removed = false
+        if (healthy) {
+            val keepList = ArrayList<SeenBall>(balls.size)
+            for ((i, b) in balls.withIndex()) {
+                if (seen[i] || b === cue || b === obj) { misses.remove(b); keepList.add(b); continue }
+                val m = (misses[b] ?: 0) + 1
+                if (m >= 4) { misses.remove(b); removed = true } else { misses[b] = m; keepList.add(b) }
+            }
+            if (removed) {
+                balls = keepList
+                cueIdx = balls.indexOf(cue)
+                sObj = -1; sAng = Double.NaN; forceSim = true
+            }
+        }
+        // الإضافة
+        val hasBlack = balls.any { it.lineColor == 0x101010 }
         val add = fresh.filter { b ->
             balls.none { hypot(it.x - b.x, it.y - b.y) < R * 1.5 } &&
                 hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
-                (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2)
+                (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2) &&
+                !(hasBlack && b.lineColor == 0x101010)
         }
-        if (add.isEmpty()) { pendingAdd = emptyList(); return }
-        val confirmed = add.filter { b -> pendingAdd.any { hypot(it.x - b.x, it.y - b.y) <= 2.0 } }
+        if (add.isEmpty()) { pendingAdd = emptyList(); pendingSeen = 0; return }
+        val same = add.size == pendingAdd.size && add.all { b -> pendingAdd.any { hypot(it.x - b.x, it.y - b.y) <= 2.0 } }
+        pendingSeen = if (same) pendingSeen + 1 else 1
         pendingAdd = add
-        if (confirmed.isNotEmpty()) {
-            balls = balls + confirmed
-            forceSim = true
+        if (pendingSeen >= 3) {
+            balls = balls + add
+            pendingAdd = emptyList(); pendingSeen = 0
+            sObj = -1; sAng = Double.NaN; forceSim = true
         }
     }
 
@@ -411,6 +444,7 @@ class ChetoEngine {
             }
         }
         balls = nb
+        misses.clear(); pendingAdd = emptyList(); pendingSeen = 0
         cueIdx = if (sc.cue != null) nb.indexOf(sc.cue) else -1
     }
 
@@ -448,41 +482,40 @@ class ChetoEngine {
     }
 
     /**
-     * يطابق حركة البيضاء المرصودة (المسافة على خط الضربة مع الزمن) بمحاكاة انطلاقها بنفس الفيزياء:
-     * السرعة = (1 − √(1 − السحب)) × قوة العصا. المجهولان: قوة العصا ولحظة الانطلاق بالضبط.
+     * سرعة الانطلاق من حركة البيضاء المرصودة: سرعة كل فترة بين إطارين متتاليين (قبل أول تصادم)،
+     * مصححة بتباطؤ الانزلاق (196 وحدة/ث² كما في المحاكاة) منذ لحظة الانطلاق. ثم قوة العصا = السرعة ÷ نسبة السحب.
+     * (طريقة المطابقة الحرة السابقة كانت تميل للأعلى ~5% لأن لحظة الانطلاق مجهولة.)
      */
     private fun finishTracking() {
         trk = false
         val k = trkT.size
         trackDebug?.invoke("track pull %.3f pts %d: %s".format(trkPull, k, (0 until k).joinToString(" ") { "%.3f:%.1f".format(trkT[it] - trkStart, trkS[it]) }))
-        if (k < 3 || trkT[k - 1] - trkT[0] < 0.05) return
-        val steps = 300
-        var bestM = Double.NaN; var bestE = Double.MAX_VALUE
-        var m = 500.0
-        while (m <= 1050.0) {
-            val S = PoolPhysics.freeTravel(PoolPhysics.shotSpeedFromPullPower(m, trkPull), steps)
-            var t0 = trkT[0] - 0.15
-            while (t0 < trkT[0]) {
-                var e = 0.0
-                for (j in 0 until k) {
-                    val tau = trkT[j] - t0
-                    val x = tau / PoolPhysics.STEP
-                    val i = x.toInt()
-                    val sim = if (i >= steps) S[steps] else S[i] + (S[i + 1] - S[i]) * (x - i)
-                    val d = sim - trkS[j]
-                    e += d * d
-                    if (e >= bestE) break
-                }
-                if (e < bestE) { bestE = e; bestM = m }
-                t0 += 0.002
-            }
-            m += 2.0
+        if (k < 2) return
+        val v0s = ArrayList<Double>()
+        // سرعة الفترة الأولى لتقدير لحظة الانطلاق
+        val dt0 = trkT[1] - trkT[0]
+        if (dt0 <= 0.004) return
+        val vFirst = (trkS[1] - trkS[0]) / dt0
+        if (vFirst < 20.0) return
+        val tStart = trkT[0] - trkS[0] / vFirst
+        for (i in 0 until k - 1) {
+            val dt = trkT[i + 1] - trkT[i]
+            if (dt <= 0.004) continue
+            val v = (trkS[i + 1] - trkS[i]) / dt
+            val tMid = (trkT[i] + trkT[i + 1]) / 2 - tStart
+            v0s.add(v + 196.0 * tMid)
         }
-        val rms = kotlin.math.sqrt(bestE / k)
-        trackDebug?.invoke("  fit power %.0f rms %.2f".format(bestM, rms))
-        // قياس غير موثوق (البيضاء انحرفت أو خلطنا بكرة أخرى): نتجاهله
-        if (bestM.isNaN() || rms > 2.0 || bestM < 600.0 || bestM > 880.0) return
-        addPowerSample(bestM)
+        if (v0s.isEmpty()) return
+        v0s.sort()
+        val v0 = v0s[v0s.size / 2]
+        // فترات متعددة متضاربة = خلط في التتبع
+        if (v0s.size >= 3 && (v0s.last() - v0s.first()) / v0 > 0.12) return
+        val f = PoolPhysics.shotSpeedFromPullPower(1.0, trkPull)
+        if (f <= 0.05) return
+        val m = v0 / f
+        trackDebug?.invoke("  v0 %.0f -> power %.0f".format(v0, m))
+        if (m < 560.0 || m > 900.0) return
+        addPowerSample(m)
     }
 
     /**

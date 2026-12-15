@@ -27,6 +27,12 @@ import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
+import android.widget.LinearLayout
+import android.view.MotionEvent
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
+import android.graphics.Color
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 import kotlin.math.max
@@ -50,6 +56,10 @@ class ChetoService : Service() {
         private const val MAX_LONG_SIDE = 1920
         /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
         private const val PREF_CUE_POWER = "cheto_cue_power"
+        /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
+        private const val PREF_POWER_MODE = "cheto_power_mode"
+        private const val PREF_FAB_X = "cheto_fab_x"
+        private const val PREF_FAB_Y = "cheto_fab_y"
 
         @Volatile
         var running = false
@@ -114,6 +124,7 @@ class ChetoService : Service() {
         worker = t
         workerH = Handler(t.looper)
         addOverlay()
+        addFab()
         setupCapture()
         main.postDelayed(rotationWatch, 500L)
         return START_NOT_STICKY
@@ -130,6 +141,8 @@ class ChetoService : Service() {
         projection = null
         overlay?.let { v -> runCatching { wm?.removeView(v) } }
         overlay = null
+        fab?.let { v -> runCatching { wm?.removeView(v) } }
+        fab = null
         worker?.quitSafely()
         worker = null
         workerH = null
@@ -150,6 +163,8 @@ class ChetoService : Service() {
         // قوة العصا تُكتشف تلقائياً من أول ضربة ثم تتحدث مع كل ضربة
         val level = PoolPhysics.cueLevelOf(engine.cuePower)
         val text = when {
+            powerMode in 1..10 && isAr -> "قوة العصا (يدوي): $powerMode من 10"
+            powerMode in 1..10 -> "Cue power (manual): $powerMode of 10"
             (engine.cuePowerMeasured || engine.cuePowerRestored) && isAr -> "قوة العصا (تلقائي): $level من 10"
             engine.cuePowerMeasured || engine.cuePowerRestored -> "Cue power (auto): $level of 10"
             isAr -> "صوّب والمسارات تظهر تلقائياً؛ قوة العصا تُقاس من أول ضربة"
@@ -179,6 +194,7 @@ class ChetoService : Service() {
         getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putFloat(PREF_CUE_POWER, p.toFloat()).apply()
         main.post {
             if (!running) return@post
+            refreshFab()
             runCatching {
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
             }
@@ -212,6 +228,192 @@ class ChetoService : Service() {
         }
         lp.title = "Cheto"
         runCatching { w.addView(v, lp) }.onSuccess { overlay = v }
+    }
+
+    // ---------- الأيقونة العائمة: قوة العصا (تلقائي أو 1..10) وإظهار الخطوط وإيقاف شيتو ----------
+
+    private var fab: LinearLayout? = null
+    private var fabLp: WindowManager.LayoutParams? = null
+    private var panel: LinearLayout? = null
+    private var powerText: TextView? = null
+    private var linesText: TextView? = null
+    private var linesOn = true
+    private var powerMode = 0
+    private var fabX = 0
+
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
+
+    private fun chip(t: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = t
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+        background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(0xFF374151.toInt()) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun addFab() {
+        val w = wm ?: return
+        val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+        powerMode = sp.getInt(PREF_POWER_MODE, 0).coerceIn(0, 10)
+        applyPowerMode()
+        val isAr = Lang.isAr(this)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+        val btn = TextView(this).apply {
+            text = "C"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xCC1E1B4B.toInt())
+                setStroke(dp(2f), 0xFFA78BFA.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
+            contentDescription = if (isAr) "قائمة شيتو" else "Cheto menu"
+        }
+        val pnl = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10f), dp(8f), dp(10f), dp(10f))
+            background = GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(0xE6111827.toInt()) }
+            visibility = View.GONE
+        }
+        val title = TextView(this).apply {
+            text = if (isAr) "قوة العصا" else "Cue power"
+            setTextColor(0xFFD1D5DB.toInt())
+            textSize = 12f
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val value = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            minWidth = dp(96f)
+        }
+        row.addView(chip("−") { setPowerMode(if (powerMode == 0) 10 else powerMode - 1) })
+        row.addView(value)
+        row.addView(chip("+") { setPowerMode(if (powerMode >= 10) 0 else powerMode + 1) })
+        val auto = chip(if (isAr) "تلقائي (يقيسها من ضرباتك)" else "Auto (measured from your shots)") { setPowerMode(0) }
+        val lines = chip("") {
+            linesOn = !linesOn
+            overlay?.visibility = if (linesOn) View.VISIBLE else View.INVISIBLE
+            refreshFab()
+        }
+        val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
+        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
+        pnl.addView(title)
+        pnl.addView(row)
+        pnl.addView(gap()); pnl.addView(auto)
+        pnl.addView(gap()); pnl.addView(lines)
+        pnl.addView(gap()); pnl.addView(stop)
+        root.addView(btn)
+        root.addView(pnl)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        val real = realSize()
+        // الموضع الافتراضي: حافة الشاشة اليمنى في المنتصف (خارج الطاولة، فلا يُخلط بالكرات)
+        lp.x = sp.getInt(PREF_FAB_X, real.x - dp(52f))
+        lp.y = sp.getInt(PREF_FAB_Y, real.y / 2 - dp(22f))
+        lp.title = "ChetoMenu"
+        fabX = lp.x
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        btn.setOnTouchListener { v, e ->
+            val p = fabLp ?: return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!moved && hypot(dx, dy) > dp(8f)) moved = true
+                    if (moved) {
+                        p.x = startX + dx.roundToInt(); p.y = startY + dy.roundToInt()
+                        runCatching { wm?.updateViewLayout(fab, p) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        if (panel?.visibility != View.VISIBLE) fabX = p.x
+                        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
+                            .putInt(PREF_FAB_X, fabX).putInt(PREF_FAB_Y, p.y).apply()
+                    } else {
+                        v.performClick()
+                        togglePanel()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        btn.setOnClickListener { }
+        runCatching { w.addView(root, lp) }.onSuccess {
+            fab = root; fabLp = lp; panel = pnl; powerText = value; linesText = lines
+            refreshFab()
+        }
+    }
+
+    /** فتح القائمة وإغلاقها؛ إن كانت الأيقونة قرب الحافة اليمنى تُفتح القائمة إلى اليسار حتى لا تخرج من الشاشة */
+    private fun togglePanel() {
+        val pnl = panel ?: return
+        val root = fab ?: return
+        val p = fabLp ?: return
+        if (pnl.visibility == View.VISIBLE) {
+            pnl.visibility = View.GONE
+            p.x = fabX
+            runCatching { wm?.updateViewLayout(root, p) }
+            return
+        }
+        fabX = p.x
+        refreshFab()
+        pnl.visibility = View.VISIBLE
+        root.post {
+            val real = realSize()
+            val extra = root.width - dp(44f)
+            if (extra > 0 && fabX + root.width > real.x) {
+                p.x = (fabX - extra).coerceAtLeast(0)
+                runCatching { wm?.updateViewLayout(root, p) }
+            }
+        }
+    }
+
+    private fun setPowerMode(m: Int) {
+        powerMode = m.coerceIn(0, 10)
+        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_MODE, powerMode).apply()
+        applyPowerMode()
+        refreshFab()
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
+    }
+
+    /** المحرك يعمل على خيط الرؤية: نمرّر له الاختيار هناك */
+    private fun applyPowerMode() {
+        val mp = if (powerMode in 1..10) PoolPhysics.cueMaxPower(powerMode) else Double.NaN
+        val h = workerH
+        if (h != null) h.post { engine.manualPower = mp } else engine.manualPower = mp
+    }
+
+    private fun refreshFab() {
+        val isAr = Lang.isAr(this)
+        powerText?.text = if (powerMode in 1..10) {
+            "$powerMode / 10"
+        } else {
+            val lv = PoolPhysics.cueLevelOf(engine.cuePower)
+            if (isAr) "تلقائي ($lv)" else "Auto ($lv)"
+        }
+        linesText?.text = if (linesOn) {
+            if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
+        } else {
+            if (isAr) "الخطوط: مخفية" else "Lines: hidden"
+        }
     }
 
     // ---------- التقاط الشاشة ----------
