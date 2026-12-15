@@ -56,7 +56,7 @@ class ChetoService : Service() {
         private const val MAX_LONG_SIDE = 1920
         /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
         // مفتاح جديد: القيم المحفوظة من النسخ السابقة قيست بقراءة شريط قوة خاطئة، فلا نستعيدها
-        private const val PREF_CUE_POWER = "cheto_cue_power_v2"
+        private const val PREF_CUE_POWER = "cheto_cue_power_v3"
         /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
         private const val PREF_POWER_MODE = "cheto_power_mode"
         /** إغلاق تلقائي بعد هذه المدة بلا طاولة */

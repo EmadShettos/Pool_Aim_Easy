@@ -359,54 +359,59 @@ object TableVision {
      * شريط القوة على يسار الطاولة: بداخله صورة عصا لونها خشبي فاتح؛ عند السحب تنزل العصا وتصبح خلفية الشريط
      * صفراء ثم برتقالية. نجد العمود الذي فيه أطول خط بلون العصا، فرأس العصا = أعلى الخط، والقاعدة = أسفله.
      */
+    private fun barStick(c: Int): Boolean {
+        val h = hue(c); val sv = sat(c); val v = value(c)
+        return h in 6..24 && sv in 80..200 && v >= 180
+    }
+
+    /**
+     * عمود منتصف صورة العصا داخل شريط القوة (بحث كامل)، أو -1.
+     * نعدّ في كل عمود البكسلات بلون العصا التي ليس على جانبيها (±0.55 نصف قطر) لون العصا: العصا ضيقة،
+     * أما الأسهم الفاتحة المرسومة في الشريط الأصفر/البرتقالي فعريضة. ثم منتصف الأعمدة القوية (لا حافة العصا).
+     */
+    fun findPowerBarX(f: RgbFrame, g: TableGeom): Int {
+        val R = g.ballR
+        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
+        if (x1 < 4) return -1
+        val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
+        val side = max(4, (R * 0.55).toInt())
+        val cnt = IntArray(x1)
+        for (x in 0 until x1) {
+            var c = 0
+            var y = y0
+            while (y <= y1) {
+                val row = y * f.w
+                if (barStick(f.px[row + x]) && !(x - side >= 0 && barStick(f.px[row + x - side])) && !(x + side < f.w && barStick(f.px[row + x + side]))) c++
+                y++
+            }
+            cnt[x] = c
+        }
+        var bx = -1; var bc = 0
+        for (x in 0 until x1) if (cnt[x] > bc) { bc = cnt[x]; bx = x }
+        if (bx < 0 || bc < (g.bottom - g.top) * 0.18) return -1
+        var l = bx; var r = bx
+        while (l - 1 >= 0 && cnt[l - 1] >= bc * 0.7) l--
+        while (r + 1 < x1 && cnt[r + 1] >= bc * 0.7) r++
+        return (l + r) / 2
+    }
+
     fun readPower(f: RgbFrame, g: TableGeom, hintX: Int = -1): PowerRead? {
         val R = g.ballR
         val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
         if (x1 < 4) return null
         val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
-        fun stick(c: Int): Boolean {
-            val h = hue(c); val sv = sat(c); val v = value(c)
-            return h in 6..24 && sv in 80..200 && v >= 180
-        }
+        fun stick(c: Int): Boolean = barStick(c)
         fun ferrule(c: Int): Boolean = sat(c) <= 70 && value(c) >= 180
-        // موضع الشريط ثابت على الشاشة: نستخدم العمود المعروف إن وُجد، وإلا العمود الذي فيه أكثر بكسلات بلون العصا
-        var bestX = hintX
-        if (bestX !in 0 until x1) {
-            var bestCnt = 0
-            for (x in 0 until x1) {
-                var cnt = 0
-                var y = y0
-                while (y <= y1) { if (stick(f.px[y * f.w + x])) cnt++; y++ }
-                if (cnt > bestCnt) { bestCnt = cnt; bestX = x }
-            }
-            if (bestX < 0 || bestCnt < (g.bottom - g.top) * 0.18) return null
-        }
+        // موضع الشريط ثابت على الشاشة: العمود المعروف كما هو (لا نزحزحه إطاراً بعد إطار)، وإلا بحث كامل
+        val bestX = if (hintX in 0 until x1) hintX else findPowerBarX(f, g)
+        if (bestX < 0) return null
         // قاعدة الشريط: أدنى بكسل بلون العصا في العمود
-        fun bottomAt(x: Int): Int {
-            var y = y1
-            while (y >= y0) { if (stick(f.px[y * f.w + x])) return y; y-- }
-            return -1
-        }
-        var bottom = bottomAt(bestX)
-        if (bottom < 0) return null
-        // نعمل على منتصف العصا: العمود المعطى قد يقع على حافتها، فيضيع رأسها الأبيض الضيق أحياناً
-        // ويُقرأ رأسها أعلى أو أسفل بعشرات البكسلات (القوة تقفز وهي ثابتة)
+        var bottom = -1
         run {
-            val yr = bottom - max(3, (R * 0.4).toInt())
-            if (yr >= y0) {
-                val lim = max(4, (R * 0.6).toInt())
-                var l = bestX; var r = bestX
-                while (l - 1 >= 0 && bestX - (l - 1) <= lim && stick(f.px[yr * f.w + l - 1])) l--
-                while (r + 1 < f.w && (r + 1) - bestX <= lim && stick(f.px[yr * f.w + r + 1])) r++
-                if (stick(f.px[yr * f.w + bestX]) && r - l + 1 < 2 * lim) {
-                    val c = (l + r) / 2
-                    if (c != bestX) {
-                        val b2 = bottomAt(c)
-                        if (b2 >= 0) { bestX = c; bottom = b2 }
-                    }
-                }
-            }
+            var y = y1
+            while (y >= y0) { if (stick(f.px[y * f.w + bestX])) { bottom = y; break }; y-- }
         }
+        if (bottom < 0) return null
         // العصا ضيقة: لونها في العمود ولا يتكرر على جانبيها (الأسهم الفاتحة المرسومة في الشريط عريضة بعرضه)
         val side = max(4, (R * 0.55).toInt())
         val look = max(6, (R * 2.2).toInt())
@@ -645,6 +650,133 @@ object TableVision {
 
     private class Ring(val x: Double, val y: Double, val score: Double)
 
+    /**
+     * مركز الكرة البيضاء بدقة أقل من بكسل: حافة القرص الأبيض على 48 شعاعاً (عبور منتصف المسافة بين بياض الكرة
+     * ولون القماش، مستكملاً)، ثم مطابقة دائرة بالمربعات الصغرى مع إهمال الأشعة الشاذة (خط التصويب، العصا، كرة ملاصقة).
+     * كل زوايا التصويب تُقاس من هذا المركز: نصف بكسل خطأ = ثلث درجة على خط قصير.
+     */
+    fun refineCueCenter(f: RgbFrame, g: TableGeom, b: SeenBall): SeenBall {
+        val R = g.ballR
+        var cx = b.x; var cy = b.y
+        val n = 48
+        val rs = DoubleArray(n); val ok = BooleanArray(n)
+        repeat(3) {
+            // عتبة الحافة: منتصف ما بين داخل الكرة وخارجها
+            val inner = DoubleArray(n); val outer = DoubleArray(n)
+            for (k in 0 until n) {
+                val a = k * Math.PI * 2 / n
+                inner[k] = minChannelAt(f, cx + 0.45 * R * cos(a), cy + 0.45 * R * sin(a))
+                outer[k] = minChannelAt(f, cx + 1.45 * R * cos(a), cy + 1.45 * R * sin(a))
+            }
+            val inS = inner.sortedArray(); val outS = outer.sortedArray()
+            val vin = inS[n / 2]; val vout = outS[n / 2]
+            if (vin - vout < 60) return b
+            val thr = (vin + vout) / 2
+            var good = 0
+            for (k in 0 until n) {
+                val a = k * Math.PI * 2 / n
+                val c = cos(a); val s = sin(a)
+                ok[k] = false
+                var r = R * 0.6
+                var prev = minChannelAt(f, cx + r * c, cy + r * s)
+                while (r < R * 1.4) {
+                    val r2 = r + 0.25
+                    val v = minChannelAt(f, cx + r2 * c, cy + r2 * s)
+                    if (prev >= thr && v < thr) {
+                        rs[k] = r + 0.25 * (prev - thr) / (prev - v)
+                        ok[k] = true; good++
+                        break
+                    }
+                    prev = v; r = r2
+                }
+            }
+            if (good < 24) return b
+            val sorted = DoubleArray(good); var j = 0
+            for (k in 0 until n) if (ok[k]) sorted[j++] = rs[k]
+            sorted.sort()
+            val med = sorted[good / 2]
+            var s11 = 0.0; var s12 = 0.0; var s13 = 0.0; var s22 = 0.0; var s23 = 0.0; var s33 = 0.0
+            var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var m = 0
+            for (k in 0 until n) {
+                if (!ok[k] || abs(rs[k] - med) > R * 0.08) continue
+                val a = k * Math.PI * 2 / n
+                val c = cos(a); val s = sin(a)
+                s11 += 1.0; s12 += c; s13 += s; s22 += c * c; s23 += c * s; s33 += s * s
+                b1 += rs[k]; b2 += rs[k] * c; b3 += rs[k] * s; m++
+            }
+            if (m < 20) return b
+            val det = s11 * (s22 * s33 - s23 * s23) - s12 * (s12 * s33 - s23 * s13) + s13 * (s12 * s23 - s22 * s13)
+            if (abs(det) < 1e-9) return b
+            val ex = (s11 * (b2 * s33 - s23 * b3) - b1 * (s12 * s33 - s23 * s13) + s13 * (s12 * b3 - b2 * s13)) / det
+            val ey = (s11 * (s22 * b3 - b2 * s23) - s12 * (s12 * b3 - b2 * s13) + b1 * (s12 * s23 - s22 * s13)) / det
+            cx += ex; cy += ey
+            if (hypot(cx - b.x, cy - b.y) > R * 0.2) return b
+        }
+        return SeenBall(cx, cy, b.color, b.white, b.score, b.lineColor)
+    }
+
+    /** أصغر قنوات اللون مستكملة خطياً بين البكسلات (الأبيض عالٍ في القنوات الثلاث، القماش والكرات الملونة لا) */
+    private fun minChannelAt(f: RgbFrame, x: Double, y: Double): Double {
+        val x0 = kotlin.math.floor(x).toInt(); val y0 = kotlin.math.floor(y).toInt()
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= f.w || y0 + 1 >= f.h) return 0.0
+        val fx = x - x0; val fy = y - y0
+        fun mc(c: Int) = min((c shr 16) and 255, min((c shr 8) and 255, c and 255)).toDouble()
+        val i = y0 * f.w + x0
+        val a = mc(f.px[i]); val b = mc(f.px[i + 1]); val c = mc(f.px[i + f.w]); val d = mc(f.px[i + f.w + 1])
+        return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+    }
+
+    /**
+     * مركز الدائرة الشبحية بدقة أقل من بكسل: على 48 شعاعاً نأخذ موضع الحلقة البيضاء (متوسط موزون بالبياض)،
+     * ثم نطابق دائرة بالمربعات الصغرى مع إهمال الأشعة الشاذة (خط التصويب الداخل إليها، كرة ملاصقة).
+     * درجة الحلقة (ghostRing) مشبعة في نطاق ±1.5 بكسل حول المركز، وهذا وحده كان يحرف زاوية الخط القصير حتى درجة كاملة.
+     */
+    private fun refineRingCenter(f: RgbFrame, g: TableGeom, x0: Double, y0: Double): DoubleArray? {
+        val R = g.ballR
+        var cx = x0; var cy = y0
+        val n = 48
+        val th = DoubleArray(n) { it * Math.PI * 2 / n }
+        val rs = DoubleArray(n); val ok = BooleanArray(n)
+        repeat(3) {
+            var good = 0
+            for (k in 0 until n) {
+                val c = cos(th[k]); val s = sin(th[k])
+                var sw = 0.0; var swr = 0.0
+                var r = R * 0.62
+                while (r <= R * 1.3) {
+                    val w = minChannelAt(f, cx + r * c, cy + r * s) - 165.0
+                    if (w > 0) { sw += w; swr += w * r }
+                    r += 0.25
+                }
+                ok[k] = sw > 40.0
+                if (ok[k]) { rs[k] = swr / sw; good++ }
+            }
+            if (good < 20) return null
+            val sorted = DoubleArray(good); var j = 0
+            for (k in 0 until n) if (ok[k]) sorted[j++] = rs[k]
+            sorted.sort()
+            val med = sorted[good / 2]
+            // المربعات الصغرى: r = ρ + ex·cosθ + ey·sinθ
+            var s11 = 0.0; var s12 = 0.0; var s13 = 0.0; var s22 = 0.0; var s23 = 0.0; var s33 = 0.0
+            var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var m = 0
+            for (k in 0 until n) {
+                if (!ok[k] || abs(rs[k] - med) > R * 0.12) continue
+                val c = cos(th[k]); val s = sin(th[k])
+                s11 += 1.0; s12 += c; s13 += s; s22 += c * c; s23 += c * s; s33 += s * s
+                b1 += rs[k]; b2 += rs[k] * c; b3 += rs[k] * s; m++
+            }
+            if (m < 18) return null
+            // حل نظام 3×3 (قاعدة كرامر)
+            val det = s11 * (s22 * s33 - s23 * s23) - s12 * (s12 * s33 - s23 * s13) + s13 * (s12 * s23 - s22 * s13)
+            if (abs(det) < 1e-9) return null
+            val ex = (s11 * (b2 * s33 - s23 * b3) - b1 * (s12 * s33 - s23 * s13) + s13 * (s12 * b3 - b2 * s13)) / det
+            val ey = (s11 * (s22 * b3 - b2 * s23) - s12 * (s12 * b3 - b2 * s13) + b1 * (s12 * s23 - s22 * s13)) / det
+            cx += ex; cy += ey
+            if (hypot(cx - x0, cy - y0) > R * 0.25) return null
+        }
+        return doubleArrayOf(cx, cy)
+    }
+
     private fun bestRingNear(f: RgbFrame, g: TableGeom, x: Double, y: Double, span: Double, step: Double): Ring {
         var bs = -1.0; var bx = x; var by = y
         var oy = -span
@@ -733,7 +865,9 @@ object TableVision {
             r += 1.0
         }
         if (bs >= 0.55) {
-            val rg = bestRingNear(f, g, cue.x + br * ca - bo * sa, cue.y + br * sa + bo * ca, 1.5, 0.25)
+            val rg1 = bestRingNear(f, g, cue.x + br * ca - bo * sa, cue.y + br * sa + bo * ca, 1.5, 0.25)
+            val rc1 = if (rg1.score >= 0.6) refineRingCenter(f, g, rg1.x, rg1.y) else null
+            val rg = if (rc1 != null) Ring(rc1[0], rc1[1], rg1.score) else rg1
             val d = hypot(rg.x - cue.x, rg.y - cue.y)
             val ang = atan2(rg.y - cue.y, rg.x - cue.x)
             if (rg.score >= 0.6 && d >= R * 1.5 && abs(angDiff(ang, st.angle)) < rad(4.0)) {
@@ -768,6 +902,7 @@ object TableVision {
         var ex = cue.x + end * ca; var ey = cue.y + end * sa
         // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم خط يمر بمركز البيضاء
         var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
+        aimDebug?.invoke("longAim cue(%.2f,%.2f) R %.2f bestA %.3f fineA %.3f fineS %.2f end %.1f -> %.3f".format(cue.x, cue.y, R, Math.toDegrees(bestA), Math.toDegrees(fineA), fineS, end, Math.toDegrees(angle)))
         // الدائرة الشبحية: مركزها على خط التصويب نفسه (الخط يدخلها حتى مركزها). في الضربة الممتلئة يكمل خط الكرة المستهدفة
         // على نفس الاستقامة، فنهاية الخط الأبيض ليست بالضرورة الدائرة: نبحث على طول الخط كله عن أقوى حلقة.
         // البحث على الخط فقط: إن تداخلت الحلقة مع الكرة المستهدفة قد تنحرف ملاءمة حرة عدة بكسلات، أما الخط فدقيق جداً
@@ -824,8 +959,11 @@ object TableVision {
             r += 1.0
         }
         if (bs < 0.55) return null
-        val rg = bestRingNear(f, g, bx, by, 1.5, 0.25)
-        if (rg.score < 0.6) return null
+        val rg0 = bestRingNear(f, g, bx, by, 1.5, 0.25)
+        if (rg0.score < 0.6) return null
+        val rc = refineRingCenter(f, g, rg0.x, rg0.y)
+        val rg = if (rc != null) Ring(rc[0], rc[1], rg0.score) else rg0
+        aimDebug?.invoke("shortAim a %.3f ring (%.2f,%.2f) -> (%.2f,%.2f) s %.2f".format(Math.toDegrees(a), rg0.x, rg0.y, rg.x, rg.y, rg.score))
         val d = hypot(rg.x - cue.x, rg.y - cue.y)
         if (d < R * 1.5) return null
         val ang = atan2(rg.y - cue.y, rg.x - cue.x)
@@ -1025,13 +1163,16 @@ object TableVision {
         val balls = detectBalls(f, g)
         // البيضاء: الكرة البيضاء التي يخرج منها خط تصويب اللعبة. نجرب أكثر 3 كرات بياضاً ونختار أقوى خط،
         // فلا تخدعنا أي دائرة بيضاء أخرى مرسومة على الطاولة.
-        val whites = balls.filter { it.white >= 0.45 }.sortedByDescending { it.white }.take(3)
+        val whites0 = balls.filter { it.white >= 0.45 }.sortedByDescending { it.white }.take(3)
+        val whites = whites0.map { refineCueCenter(f, g, it) }
         var cue: SeenBall? = whites.firstOrNull()
         var aim: SeenAim? = null
         for (c in whites) {
             val a = detectAim(f, g, c) ?: continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
         }
-        return Scene(g, withoutGhost(balls, aim, cue, g), cue, aim)
+        // البيضاء بمركزها المحسّن داخل قائمة الكرات (نفس الكائن، فالمحرك يجد رقمها)
+        val all = balls.map { b0 -> val i = whites0.indexOfFirst { it === b0 }; if (i >= 0) whites[i] else b0 }
+        return Scene(g, withoutGhost(all, aim, cue, g), cue, aim)
     }
 }

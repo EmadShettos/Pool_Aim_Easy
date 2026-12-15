@@ -588,7 +588,8 @@ object PoolPhysics {
         xs: DoubleArray, ys: DoubleArray, cue: Int,
         ux: Double, uy: Double, v0: Double,
         spinTop: Double = 0.0, spinSide: Double = 0.0,
-        maxTime: Double = 25.0
+        maxTime: Double = 25.0,
+        onStep: ((Double, DoubleArray, DoubleArray) -> Unit)? = null
     ): Prediction {
         val n = xs.size
         val ul = sqrt(ux * ux + uy * uy)
@@ -774,6 +775,7 @@ object PoolPhysics {
                     if (started[i]) recs[i].add(b.x, b.y, false)
                 }
             }
+            if (onStep != null) onStep(t, DoubleArray(n) { balls[it].x }, DoubleArray(n) { balls[it].y })
             if (!any || t > maxTime) break
         }
         val paths = ArrayList<BallPath>(n)

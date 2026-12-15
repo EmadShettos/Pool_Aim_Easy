@@ -75,7 +75,11 @@ class ChetoEngine {
 
     /** قيمة محفوظة من جلسة سابقة (تبقى حتى تُقاس من ضربة جديدة) */
     fun restoreCuePower(p: Double) {
-        if (p in 500.0..1100.0) { cuePower = p; cuePowerRestored = true }
+        if (p in 600.0..900.0) {
+            cuePower = p; cuePowerRestored = true
+            // القيمة المحفوظة تُعامل كثلاثة قياسات: قياس جديد شاذ واحد لا يغيّرها
+            powerHist.clear(); repeat(3) { powerHist.add(p) }
+        }
     }
 
     /** قوة يختارها المستخدم من القائمة العائمة (NaN = تلقائي: القوة المقاسة) */
@@ -90,9 +94,11 @@ class ChetoEngine {
 
     /** للاختبار فقط */
     var trackDebug: ((String) -> Unit)? = null
+    var debugPull = false
 
     /** آخر قياسات قوة العصا (لكل ضربة) */
-    private val powerHist = ArrayList<Double>()
+    // نبدأ بقوة عصا المبتدئين كثلاثة قياسات: قياس واحد (قد يكون خاطئاً) لا يغيّر القوة وحده
+    private val powerHist = arrayListOf(DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER)
 
     // تتبع البيضاء بعد إطلاق الضربة (لقياس قوة العصا)
     private var trk = false
@@ -181,6 +187,13 @@ class ChetoEngine {
                     barX = -1; restN = 0; restPos = 0; barBottom = Double.NaN
                 }
                 g = ng; geom = ng; geomAt = now; geomMissSince = 0L
+                // عمود صورة العصا في شريط القوة ثابت؛ نتحقق منه كل 3 ثوانٍ (خارج السحب) ولا نغيّره إلا إذا تكرر الاختلاف
+                if (!pullingNow && barX >= 0) {
+                    val nx = TableVision.findPowerBarX(f, ng)
+                    if (nx >= 0 && abs(nx - barX) > 2) {
+                        if (++barMoved >= 2) { barX = nx; barMoved = 0; restN = 0; restPos = 0; barBottom = Double.NaN }
+                    } else barMoved = 0
+                }
             } else if (g == null) {
                 return hideNow(now)
             } else {
@@ -211,6 +224,7 @@ class ChetoEngine {
             quickFrames = 0
             val hint = if (shown) lastAim?.angle ?: Double.NaN else Double.NaN
             aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
+            if (debugPull) trackDebug?.invoke("det " + (aim?.let { "%.3f q%.2f len %.0f st=%s".format(Math.toDegrees(it.angle), it.quality, it.length, it.fromStick) } ?: "null") + " hint %.3f sAng %.3f".format(Math.toDegrees(hint), Math.toDegrees(sAng)))
             // أي قراءة (حتى الأضعف) تعني أن اللاعب ما زال يصوّب
             if (aim == null) aimMiss++ else aimMiss = 0
             if (aim != null && shown && !sAng.isNaN()) {
@@ -445,6 +459,7 @@ class ChetoEngine {
     private var worseFrames = 0
     private var aimMiss = 0
     private var reversedFrames = 0
+    private var barMoved = 0
     private var tableChanged = false
     private var forceSim = true
     private var sAng = Double.NaN
@@ -643,7 +658,7 @@ class ChetoEngine {
         if (f <= 0.05) return
         val m = v0 / f
         trackDebug?.invoke("  v0 %.0f -> power %.0f".format(v0, m))
-        if (m < 560.0 || m > 900.0) return
+        if (m < 600.0 || m > 880.0) return
         addPowerSample(m)
     }
 
@@ -653,7 +668,7 @@ class ChetoEngine {
      */
     private fun addPowerSample(m: Double) {
         powerHist.add(m)
-        if (powerHist.size > 7) powerHist.removeAt(0)
+        if (powerHist.size > 9) powerHist.removeAt(0)
         val n = powerHist.size
         if (n >= 5) {
             val last3 = powerHist.subList(n - 3, n).toList()
@@ -686,9 +701,13 @@ class ChetoEngine {
         val pw = TableVision.readPower(f, g, barX)
         if (pw == null) { pullingNow = false; return lastPull }
         if (!pw.pulling) {
+            if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.bottomY}")
             pullingNow = false
             if (now - pullingAt > 500L) pullFrames = 0
-            barX = pw.x
+            if (barX < 0) barX = pw.x
+            // قراءة «سكون» بعيدة عن موضع السكون المعروف (لمسة، رسالة فوق الشريط): لا تُفسد مرجع القوة
+            val rt0 = restTip()
+            if (restN >= 5 && !barBottom.isNaN() && abs(pw.tipY - rt0) > (barBottom - rt0) * 0.12) return lastPull
             restTips[restPos] = pw.tipY
             restBottoms[restPos] = pw.bottomY
             restPos = (restPos + 1) % restTips.size
@@ -705,6 +724,7 @@ class ChetoEngine {
         val rt = restTip()
         if (rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return lastPull
         val raw = ((pw.tipY - rt) / ((barBottom - rt) * 0.902)).coerceIn(0.0, 1.0)
+        if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=${pw.tipY} rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)
         val stable = !prevRaw.isNaN() && abs(raw - prevRaw) <= 0.15
         if (stable && abs(raw - lastPull) > 0.3) {
