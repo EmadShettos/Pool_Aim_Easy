@@ -92,8 +92,14 @@ class ChetoService : Service() {
     private var balls: List<SeenBall> = emptyList()
     private var cueIdx = -1
     private var ballsAt = 0L
-    private var noAimSince = 0L
+    private var lastAimAt = 0L
+    private var hiddenAt = 0L
     private var lastKey = ""
+    // شريط القوة: عموده على الشاشة، وموضع رأس العصا وهي ساكنة، وقاعدة الشريط، وآخر قوة سحبها اللاعب
+    private var barX = -1
+    private var restTip = Double.NaN
+    private var barBottom = Double.NaN
+    private var lastPull = 0.5
     private var settingsAt = 0L
     private var cueLevel = 10
     private var powerPct = 100
@@ -319,7 +325,7 @@ class ChetoService : Service() {
         if (g == null || now - geomAt > 3000L) {
             val ng = TableVision.calibrate(f)
             if (ng != null) {
-                if (g == null || !g.similar(ng)) { balls = emptyList(); cueIdx = -1 }
+                if (g == null || !g.similar(ng)) { balls = emptyList(); cueIdx = -1; barX = -1; restTip = Double.NaN; barBottom = Double.NaN }
                 g = ng; geom = ng; geomAt = now; geomMissSince = 0L
             } else if (g == null) {
                 publish(null)
@@ -331,13 +337,32 @@ class ChetoService : Service() {
             }
         }
         val geo = g ?: return
-        // 2) التصويب بالكرات المثبتة، أو اكتشاف الكرات من جديد إن لم يوجد تصويب
-        var aim: SeenAim? = null
-        val cached = balls.getOrNull(cueIdx)
-        if (cached != null) aim = TableVision.detectAim(f, geo, cached)?.takeIf { it.quality >= 0.5 }
+        // 2) شريط القوة (رخيص: العمود محفوظ). الرأس ينزل عند السحب، فأعلى موضع له = وضع السكون
+        val pw = TableVision.readPower(f, geo, barX)
+        var pull = lastPull
+        if (pw != null) {
+            if (!pw.pulling) {
+                barX = pw.x
+                restTip = if (restTip.isNaN()) pw.tipY else min(restTip, pw.tipY)
+                barBottom = if (barBottom.isNaN()) pw.bottomY else max(barBottom, pw.bottomY)
+            } else if (!restTip.isNaN() && barBottom - restTip > 5.0) {
+                // أقصى نزول لرأس العصا ≈ 90% من طول الشريط (مقاس من تسجيل حقيقي عند القوة القصوى)
+                pull = ((pw.tipY - restTip) / ((barBottom - restTip) * 0.902)).coerceIn(0.0, 1.0)
+                lastPull = pull
+            }
+        }
+        // 3) التصويب بالكرات المثبتة. لا نرسم فوق خط اللعبة أبداً، فقراءته لا تتأثر بخطوطنا
+        var aim: SeenAim? = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it) }?.takeIf { it.quality >= 0.5 }
         if (aim == null) {
-            if (noAimSince == 0L) noAimSince = now
-            // بين الضربات (الكرات تتحرك أو تُوضع البيضاء): نعيد الاكتشاف كل ثلث ثانية
+            if (!lastPublishedEmpty) {
+                // ضد الوميض: إطار واحد ضائع لا يخفي الخطوط؛ نخفيها فقط إذا غاب التصويب أكثر من ثلث ثانية
+                if (now - lastAimAt < 350L) return
+                publish(null)
+                hiddenAt = now
+                return
+            }
+            // بعد إخفاء خطوطنا ننتظر حتى يصل الإطار النظيف، ثم نكتشف الكرات من جديد (بين الضربات أو عند نقل البيضاء)
+            if (now - hiddenAt < 120L) return
             if (balls.isEmpty() || now - ballsAt > 330L) {
                 val sc = TableVision.analyze(f, geo)
                 ballsAt = now
@@ -347,24 +372,31 @@ class ChetoService : Service() {
                     aim = sc.aim?.takeIf { it.quality >= 0.5 }
                 }
             }
-            if (aim == null) { publish(null); return }
+            if (aim == null) return
         }
-        noAimSince = 0L
-        val cue = balls.getOrNull(cueIdx) ?: run { publish(null); return }
-        // 3) المحاكاة (فقط إذا تغيّر شيء)
-        val key = "%.3f|%.1f|%.1f|%d|%d|%d".format(Math.toDegrees(aim.angle), cue.x, cue.y, balls.size, cueLevel, powerPct)
+        lastAimAt = now
+        val cue = balls.getOrNull(cueIdx) ?: return
+        // 4) المحاكاة (فقط إذا تغيّر شيء: الزاوية، البيضاء، الكرات، القوة)
+        val key = "%.3f|%.1f|%.1f|%d|%d|%.2f".format(Math.toDegrees(aim.angle), cue.x, cue.y, balls.size, cueLevel, pull)
         if (key == lastKey) return
         lastKey = key
         val xs = DoubleArray(balls.size) { geo.tX(balls[it].x) }
         val ys = DoubleArray(balls.size) { geo.tY(balls[it].y) }
-        val v0 = PoolPhysics.shotSpeed(cueLevel, powerPct)
+        val v0 = PoolPhysics.shotSpeedFromPull(cueLevel, pull)
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, cos(aim.angle), sin(aim.angle), v0)
+        val colors = IntArray(balls.size) { balls[it].lineColor }
         // مقاس الإطار نفسه (لا capW/capH) لأن الدوران قد يغيّرهما في نفس اللحظة
-        publish(Frame(geo, pr, cueIdx, f.w, f.h, thickness))
+        publish(Frame(geo, pr, cueIdx, f.w, f.h, thickness, colors, aim.length))
     }
 
     /** ما يُرسم: المسارات بوحدات الطاولة + التحويل إلى بكسلات الالتقاط */
-    class Frame(val geom: TableGeom, val pred: PoolPhysics.Prediction, val cue: Int, val capW: Int, val capH: Int, val thickness: Float)
+    class Frame(
+        val geom: TableGeom, val pred: PoolPhysics.Prediction, val cue: Int, val capW: Int, val capH: Int, val thickness: Float,
+        /** لون مسار كل كرة = لونها الحقيقي */
+        val colors: IntArray,
+        /** طول خط اللعبة الظاهر من البيضاء (بكسلات الالتقاط): لا نرسم فوقه */
+        val guideLen: Double
+    )
 
     private var lastPublishedEmpty = true
     private fun publish(fr: Frame?) {
@@ -391,10 +423,6 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
 
-    // البيضاء سماوي، ثم ألوان مختلفة لكل كرة تتحرك (لا أبيض أبداً)
-    private val cueColor = 0xFF00E5FF.toInt()
-    private val palette = intArrayOf(0xFFFF3DCB.toInt(), 0xFFFFD21F.toInt(), 0xFF4ADE80.toInt(), 0xFFFF8A3D.toInt(), 0xFFA78BFA.toInt(), 0xFFFF5A5A.toInt())
-
     fun show(f: ChetoService.Frame?, rw: Int, rh: Int) {
         fr = f; realW = rw; realH = rh
         invalidate()
@@ -410,44 +438,48 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
         val sy = realH.toFloat() / f.capH
         val g = f.geom
         val dens = resources.displayMetrics.density
-        line.strokeWidth = f.thickness * dens * 1.2f
-        ring.strokeWidth = max(1.5f, f.thickness * dens)
+        line.strokeWidth = max(2f, f.thickness * dens * 0.8f)
+        ring.strokeWidth = max(1.5f, f.thickness * dens * 0.7f)
         val rPx = (g.ballR * sx).toFloat()
         fun px(x: Double) = (g.pxX(x) * sx).toFloat() - loc[0]
         fun py(y: Double) = (g.pxY(y) * sy).toFloat() - loc[1]
-        var ci = 0
+        val guideScreen = (f.guideLen * sx).toFloat()
         for (p in f.pred.paths) {
             if (!p.moved) continue
-            val col = if (p.index == f.cue) cueColor else palette[ci++ % palette.size]
+            // البيضاء بالأبيض، وكل كرة بلونها الحقيقي
+            val col = if (p.index == f.cue) 0xFFFFFFFF.toInt() else (0xFF000000.toInt() or (f.colors.getOrNull(p.index) ?: 0xFFFFFF))
             line.color = col
             ring.color = col
             for ((li, leg) in p.legs.withIndex()) {
                 val n = leg.size / 2
                 if (n < 2) continue
+                // نقطة البداية: البيضاء تبدأ بعد نهاية خط اللعبة (اللعبة ترسمه بنفسها ولا نغطيه)؛
+                // باقي الكرات تبدأ من حافتها لا من مركزها
+                val skip = if (li == 0) (if (p.index == f.cue) guideScreen else rPx * 1.1f) else 0f
                 path.reset()
-                var sxp = px(leg[0]); var syp = py(leg[1])
-                // أول ضلع يبدأ من حافة الكرة لا من مركزها (حتى لا نغطي الكرة نفسها)
-                if (li == 0) {
-                    val dx = px(leg[2]) - sxp; val dy = py(leg[3]) - syp
-                    val d = hypot(dx, dy)
-                    if (d > rPx * 1.2f) { sxp += dx / d * rPx * 1.1f; syp += dy / d * rPx * 1.1f }
+                var started = false
+                var walked = 0f
+                var ax = px(leg[0]); var ay = py(leg[1])
+                for (k in 1 until n) {
+                    val bx = px(leg[k * 2]); val by = py(leg[k * 2 + 1])
+                    val seg = hypot(bx - ax, by - ay)
+                    if (!started) {
+                        if (walked + seg > skip) {
+                            val t = if (seg > 0f) (skip - walked) / seg else 0f
+                            path.moveTo(ax + (bx - ax) * t, ay + (by - ay) * t)
+                            path.lineTo(bx, by)
+                            started = true
+                        }
+                        walked += seg
+                    } else {
+                        path.lineTo(bx, by)
+                    }
+                    ax = bx; ay = by
                 }
-                path.moveTo(sxp, syp)
-                for (k in 1 until n) path.lineTo(px(leg[k * 2]), py(leg[k * 2 + 1]))
-                c.drawPath(path, line)
+                if (started) c.drawPath(path, line)
             }
-            if (p.pocket < 0) {
-                // مكان توقف الكرة: حلقة بحجم الكرة
-                c.drawCircle(px(p.endX), py(p.endY), rPx, ring)
-            } else {
-                // دخلت الجيب: حلقة كبيرة حول الجيب
-                c.drawCircle(px(p.endX), py(p.endY), rPx * 1.6f, ring)
-            }
-        }
-        // نقطة الاصطدام الأول للبيضاء
-        if (!f.pred.ghostX.isNaN()) {
-            ring.color = cueColor
-            c.drawCircle(px(f.pred.ghostX), py(f.pred.ghostY), rPx, ring)
+            // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته
+            c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, ring)
         }
     }
 }

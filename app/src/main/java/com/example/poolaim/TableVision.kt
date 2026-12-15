@@ -46,8 +46,11 @@ class TableGeom(
         abs(cx - o.cx) < scale * 0.8 && abs(cy - o.cy) < scale * 0.8 && abs(scale - o.scale) / scale < 0.01
 }
 
-/** كرة مرئية (بكسلات). */
-class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, val score: Double)
+/** كرة مرئية (بكسلات). lineColor: لون الكرة الحقيقي لرسم مسارها (الأبيض للبيضاء، الأسود للثمانية). */
+class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, val score: Double, val lineColor: Int = 0xFFFFFF)
+
+/** شريط القوة: موضع رأس العصا داخل الشريط (بكسلات)، وهل يسحب اللاعب الآن (خلفية صفراء/برتقالية/حمراء). */
+class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean)
 
 /** خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية. */
 class SeenAim(val angle: Double, val endX: Double, val endY: Double, val length: Double, val quality: Double)
@@ -293,6 +296,7 @@ object TableVision {
             if (out.any { hypot(it.x - cx, it.y - cy) < minSep }) continue
             // داخل الدائرة: نسبة ما ليس قماشاً، ونسبة البياض، واللون الغالب
             var n = 0; var notFelt = 0; var white = 0; var rs = 0L; var gs = 0L; var bs = 0L
+            var nSat = 0; var srs = 0L; var sgs = 0L; var sbs = 0L; var dark = 0
             val rr = R * 0.72
             val r2 = rr * rr
             for (yy in (cy - rr).toInt()..(cy + rr).toInt()) for (xx in (cx - rr).toInt()..(cx + rr).toInt()) {
@@ -303,6 +307,10 @@ object TableVision {
                 n++
                 if (!isFelt(c, g, 7)) notFelt++
                 if (value(c) >= 185 && sat(c) <= 70) white++
+                if (value(c) < 70) dark++
+                if (sat(c) >= 90 && value(c) >= 60 && !isFelt(c, g, 7)) {
+                    nSat++; srs += (c shr 16) and 255; sgs += (c shr 8) and 255; sbs += c and 255
+                }
                 rs += (c shr 16) and 255; gs += (c shr 8) and 255; bs += c and 255
             }
             if (n == 0) continue
@@ -310,10 +318,104 @@ object TableVision {
             debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f white %.2f".format(cx, cy, p.v / circum, nf, white.toDouble() / n))
             if (nf < 0.45) continue // دائرة شبحية أو حلقة: داخلها قماش
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
-            out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble()))
+            out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs)))
             if (out.size >= 16) break
         }
         return out
+    }
+
+    /**
+     * لون مسار الكرة = لونها الحقيقي: متوسط بكسلاتها الملوّنة (يتجاهل الرقم الأبيض ولمعة الضوء).
+     * بيضاء في الغالب = أبيض، داكنة في الغالب = أسود (الثمانية). نرفع الإضاءة قليلاً فقط ليُرى الخط على القماش.
+     */
+    private fun lineColorOf(n: Int, white: Int, dark: Int, nSat: Int, r: Long, g: Long, b: Long): Int {
+        if (nSat >= n * 0.18 && nSat > 0) {
+            var rr = (r / nSat).toInt(); var gg = (g / nSat).toInt(); var bb = (b / nSat).toInt()
+            val mx = max(rr, max(gg, bb))
+            if (mx in 1 until 170) {
+                val k = 170.0 / mx
+                rr = min(255, (rr * k).toInt()); gg = min(255, (gg * k).toInt()); bb = min(255, (bb * k).toInt())
+            }
+            return (rr shl 16) or (gg shl 8) or bb
+        }
+        if (dark >= n * 0.4) return 0x101010
+        return 0xFFFFFF
+    }
+
+    // ---------- شريط القوة ----------
+
+    /**
+     * شريط القوة على يسار الطاولة: بداخله صورة عصا لونها خشبي فاتح؛ عند السحب تنزل العصا وتصبح خلفية الشريط
+     * صفراء ثم برتقالية. نجد العمود الذي فيه أطول خط بلون العصا، فرأس العصا = أعلى الخط، والقاعدة = أسفله.
+     */
+    fun readPower(f: RgbFrame, g: TableGeom, hintX: Int = -1): PowerRead? {
+        val R = g.ballR
+        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
+        if (x1 < 4) return null
+        val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
+        fun stick(c: Int): Boolean {
+            val h = hue(c); val sv = sat(c); val v = value(c)
+            return h in 6..24 && sv in 80..200 && v >= 180
+        }
+        fun ferrule(c: Int): Boolean = sat(c) <= 70 && value(c) >= 180
+        // موضع الشريط ثابت على الشاشة: نستخدم العمود المعروف إن وُجد، وإلا العمود الذي فيه أكثر بكسلات بلون العصا
+        var bestX = hintX
+        if (bestX !in 0 until x1) {
+            var bestCnt = 0
+            for (x in 0 until x1) {
+                var cnt = 0
+                var y = y0
+                while (y <= y1) { if (stick(f.px[y * f.w + x])) cnt++; y++ }
+                if (cnt > bestCnt) { bestCnt = cnt; bestX = x }
+            }
+            if (bestX < 0 || bestCnt < (g.bottom - g.top) * 0.18) return null
+        }
+        val col = { y: Int -> f.px[y * f.w + bestX] }
+        // قاعدة الشريط: أدنى بكسل بلون العصا
+        var bottom = -1
+        run { var y = y1; while (y >= y0) { if (stick(col(y))) { bottom = y; break }; y-- } }
+        if (bottom < 0) return null
+        // رأس العصا: أول بكسل أبيض من الأعلى (الحلقة البيضاء عند رأس العصا) وتحته العصا مباشرة
+        val look = max(6, (R * 2.2).toInt())
+        var tip = -1
+        run {
+            var y = y0
+            while (y < bottom) {
+                if (ferrule(col(y))) {
+                    var sticks = 0
+                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && stick(col(yy))) sticks++ }
+                    if (sticks >= max(4, look / 3)) { tip = y; break }
+                }
+                y++
+            }
+        }
+        if (tip < 0) {
+            // احتياطي: من أسفل العصا صعوداً مع تخطي فجوات قصيرة
+            val maxGap = max(6, (R * 2.5).toInt())
+            var top = bottom; var gap = 0
+            var y = bottom
+            while (y >= y0) {
+                if (stick(col(y))) { top = y; gap = 0 } else { gap++; if (gap > maxGap) break }
+                y--
+            }
+            tip = top
+        }
+        if (bottom - tip < 3) return null
+        // الخلفية على جانبي العصا: صفراء/برتقالية/حمراء مشبعة = اللاعب يسحب الآن
+        var hot = 0; var cnt = 0
+        val offs = intArrayOf(-(R * 1.0).roundToInt(), -(R * 0.8).roundToInt(), (R * 0.8).roundToInt(), (R * 1.0).roundToInt())
+        for (dx in offs) {
+            val xx = bestX + dx
+            if (xx !in 0 until f.w) continue
+            var yy = y0
+            while (yy <= bottom) {
+                val c = f.px[yy * f.w + xx]
+                if (sat(c) >= 200 && value(c) >= 150 && (hue(c) <= 32 || hue(c) >= 170)) hot++
+                cnt++
+                yy += 3
+            }
+        }
+        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), cnt > 0 && hot >= cnt * 0.3)
     }
 
     // ---------- خط التصويب ----------

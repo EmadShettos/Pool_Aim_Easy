@@ -78,6 +78,13 @@ object PoolPhysics {
         return (1.0 - sqrt(1.0 - pullFraction(powerPct))) * maxPower
     }
 
+    /** سرعة الانطلاق من نسبة سحب العصا الفعلية في شريط القوة (0..1)، كما تقرؤها الشاشة مباشرة */
+    fun shotSpeedFromPull(cueLevel: Int, pull: Double): Double {
+        val maxPower = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]
+        val p = pull.coerceIn(0.0, 1.0)
+        return (1.0 - sqrt(1.0 - p)) * maxPower
+    }
+
     // هامش صغير جدًا (0.001 وحدة) يُبقي الكرة الملاصقة للوسادة داخل حدود اللعب،
     // لأن الكرة الملتصقة بالوسادة تمامًا لا يُكتشف ارتدادها عنها فتخرج من الطاولة.
     private const val EDGE_EPS = 1e-3
