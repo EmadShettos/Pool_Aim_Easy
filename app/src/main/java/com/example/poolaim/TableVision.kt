@@ -52,8 +52,15 @@ class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, 
 /** شريط القوة: موضع رأس العصا داخل الشريط (بكسلات)، وهل يسحب اللاعب الآن (خلفية صفراء/برتقالية/حمراء). */
 class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean)
 
-/** خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية. */
-class SeenAim(val angle: Double, val endX: Double, val endY: Double, val length: Double, val quality: Double)
+/**
+ * خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية.
+ * ghostX/ghostY: مركز الدائرة الشبحية (موضع البيضاء لحظة التلامس) إن ظهرت، وإلا NaN.
+ * fromStick: الاتجاه مأخوذ من العصا (لا خط ظاهر لأن الكرتين متلامستان).
+ */
+class SeenAim(
+    val angle: Double, val endX: Double, val endY: Double, val length: Double, val quality: Double,
+    val ghostX: Double = Double.NaN, val ghostY: Double = Double.NaN, val fromStick: Boolean = false
+)
 
 class Scene(val geom: TableGeom, val balls: List<SeenBall>, val cue: SeenBall?, val aim: SeenAim?)
 
@@ -317,6 +324,9 @@ object TableVision {
             val nf = notFelt.toDouble() / n
             debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f white %.2f".format(cx, cy, p.v / circum, nf, white.toDouble() / n))
             if (nf < 0.45) continue // دائرة شبحية أو حلقة: داخلها قماش
+            // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
+            // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
+            if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
             out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs)))
             if (out.size >= 16) break
@@ -329,7 +339,8 @@ object TableVision {
      * بيضاء في الغالب = أبيض، داكنة في الغالب = أسود (الثمانية). نرفع الإضاءة قليلاً فقط ليُرى الخط على القماش.
      */
     private fun lineColorOf(n: Int, white: Int, dark: Int, nSat: Int, r: Long, g: Long, b: Long): Int {
-        if (nSat >= n * 0.18 && nSat > 0) {
+        // الكرة المخططة قد يظهر منها شريط ملوّن صغير فقط: يكفي 6% ملوّنة حتى لا يُرسم مسارها أبيض كالبيضاء
+        if (nSat >= n * 0.06 && nSat >= 3) {
             var rr = (r / nSat).toInt(); var gg = (g / nSat).toInt(); var bb = (b / nSat).toInt()
             val mx = max(rr, max(gg, bb))
             if (mx in 1 until 170) {
@@ -426,6 +437,17 @@ object TableVision {
         return isWhite(f.px[iy * f.w + ix])
     }
 
+    private fun valueAt(f: RgbFrame, x: Double, y: Double): Int {
+        val ix = x.roundToInt(); val iy = y.roundToInt()
+        if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return 0
+        return value(f.px[iy * f.w + ix])
+    }
+
+    private fun rad(deg: Double) = Math.toRadians(deg)
+
+    /** للاختبار فقط */
+    var aimDebug: ((String) -> Unit)? = null
+
     /** نسبة البياض على شعاع من (cx,cy) بزاوية a بين r0 و r1، مع شريط عرضي ±band. */
     private fun rayScore(f: RgbFrame, cx: Double, cy: Double, a: Double, r0: Double, r1: Double, band: Int): Double {
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
@@ -442,27 +464,158 @@ object TableVision {
     }
 
     /**
-     * خط التصويب: من الكرة البيضاء يخرج خط أبيض طويل إلى دائرة شبحية. نبحث عن الشعاع الأقوى ثم نحسّن الزاوية،
-     * ثم نتتبع الخط حتى نهايته (مركز الدائرة الشبحية). يعيد null إذا لم يكن اللاعب يصوّب الآن.
+     * طول الخط الأبيض المتصل على شعاع يبدأ قرب r0 (بكسلات).
+     * lead: المسافة المسموحة قبل أول بكسل أبيض (ظل الكرة)، maxGap: أطول فجوة داخل الخط.
      */
-    fun detectAim(f: RgbFrame, g: TableGeom, cue: SeenBall): SeenAim? {
-        val R = g.ballR
-        var bestA = 0.0; var bestS = -1.0
-        var a = 0.0
-        val stepCoarse = Math.toRadians(0.5)
-        while (a < 2 * Math.PI) {
-            val s = rayScore(f, cue.x, cue.y, a, R * 1.25, R * 1.25 + R * 5, 1)
-            if (s > bestS) { bestS = s; bestA = a }
-            a += stepCoarse
+    private fun whiteRun(f: RgbFrame, cx: Double, cy: Double, a: Double, r0: Double, rMax: Double, band: Int, maxGap: Double, lead: Double = 2.0): Double {
+        val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+        var r = r0
+        var first = -1.0; var end = r0; var gap = 0.0
+        while (r < rMax) {
+            var any = false
+            for (o in -band..band) if (whiteAt(f, cx + r * ca + o * nx, cy + r * sa + o * ny)) { any = true; break }
+            if (any) {
+                if (first < 0) first = r
+                end = r; gap = 0.0
+            } else if (first < 0) {
+                if (r - r0 > lead) return 0.0
+            } else {
+                gap += 1.0
+                if (gap > maxGap) break
+            }
+            r += 1.0
         }
-        if (bestS < 0.6) return null
-        // تحسين الزاوية على مسافة أطول
+        return if (first < 0) 0.0 else end - r0
+    }
+
+    /** يحسّن زاوية خط أبيض يمر بالنقطة (cx,cy): مركز الخط عرضياً على طوله، ثم ملاءمة خط مستقيم يمر بالنقطة. */
+    private fun refineThrough(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double): Double {
+        val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+        var sw = 0.0; var swrr = 0.0; var swro = 0.0
+        var rr = rA
+        while (rr < rB) {
+            var cnt = 0; var sum = 0.0
+            for (o10 in -40..40) {
+                val o = o10 / 10.0
+                if (whiteAt(f, cx + rr * ca + o * nx, cy + rr * sa + o * ny)) { cnt++; sum += o }
+            }
+            // عرض الخط الحقيقي بضعة بكسلات؛ أعرض من ذلك يعني تقاطعاً مع شيء آخر فنتجاهله
+            if (cnt in 6..60) {
+                val off = sum / cnt
+                sw += 1.0; swrr += rr * rr; swro += rr * off
+            }
+            rr += 1.5
+        }
+        if (sw < 4 || swrr <= 0.0) return a
+        return a + kotlin.math.atan(swro / swrr)
+    }
+
+    /**
+     * دائرة اللعبة الشبحية عند (x,y): حلقة بيضاء بنصف قطر الكرة تقريباً، تحيط بها حافة داكنة.
+     * الحافة الداكنة تميّزها عن حلقاتنا المرسومة (لا حافة لها). يعيد 0..1.
+     */
+    private fun ghostRing(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
+        val R = g.ballR
+        val dark = g.feltVal - 35
+        // داخل الحلقة قماش (تعبره خطوط اللعبة فقط): إن كان أبيض في معظمه فهذه كرة بيضاء لا حلقة
+        var inner = 0
+        for (k in 0 until 24) {
+            val ang = k * Math.PI * 2 / 24
+            if (whiteAt(f, x + 0.5 * R * cos(ang), y + 0.5 * R * sin(ang))) inner++
+        }
+        if (inner > 10) return 0.0
+        var best = 0.0
+        for (rad in doubleArrayOf(0.84, 0.92, 1.0)) {
+            var hit = 0; var edge = 0
+            for (k in 0 until 40) {
+                val ang = k * Math.PI * 2 / 40
+                val c = cos(ang); val s = sin(ang)
+                if (whiteAt(f, x + rad * R * c, y + rad * R * s)) hit++
+                for (e in doubleArrayOf(0.14, 0.22, 0.30)) {
+                    val v = valueAt(f, x + (rad + e) * R * c, y + (rad + e) * R * s)
+                    if (v in 1 until dark) { edge++; break }
+                }
+            }
+            val sc = (hit + edge * 0.5) / 60.0
+            if (sc > best) best = sc
+        }
+        return best
+    }
+
+    private class Ring(val x: Double, val y: Double, val score: Double)
+
+    private fun bestRingNear(f: RgbFrame, g: TableGeom, x: Double, y: Double, span: Double, step: Double): Ring {
+        var bs = -1.0; var bx = x; var by = y
+        var oy = -span
+        while (oy <= span + 1e-9) {
+            var ox = -span
+            while (ox <= span + 1e-9) {
+                val s = ghostRing(f, g, x + ox, y + oy)
+                if (s > bs) { bs = s; bx = x + ox; by = y + oy }
+                ox += step
+            }
+            oy += step
+        }
+        return Ring(bx, by, bs)
+    }
+
+    /**
+     * خط التصويب من الكرة البيضاء. يعمل في الحالات الثلاث:
+     *  1. خط طويل إلى الدائرة الشبحية (الحالة العادية).
+     *  2. خط قصير: الكرة المستهدفة قريبة من البيضاء، فالدائرة الشبحية ملاصقة تقريباً للبيضاء.
+     *  3. لا خط ظاهر (الكرتان متلامستان): يُستخدم اتجاه العصا (detectStick).
+     * يعيد null إذا لم يكن اللاعب يصوّب الآن.
+     */
+    fun detectAim(f: RgbFrame, g: TableGeom, cue: SeenBall, hint: Double = Double.NaN): SeenAim? {
+        val R = g.ballR
+        val r0 = R * 1.08
+        // مسار سريع أثناء التصويب: الاتجاه يتغير قليلاً بين إطار وآخر، فنبحث حول الاتجاه السابق أولاً (أرخص بكثير للبطارية)
+        if (!hint.isNaN()) {
+            var bestA = hint; var bestRun = -1.0
+            var a = hint - rad(6.0)
+            while (a <= hint + rad(6.0)) {
+                val run = whiteRun(f, cue.x, cue.y, a, r0, r0 + R * 14, 1, R * 0.6, R * 0.4)
+                if (run > bestRun) { bestRun = run; bestA = a }
+                a += rad(0.5)
+            }
+            if (bestRun >= R * 5.0) {
+                val c = longAim(f, g, cue, bestA)
+                if (c != null && c.quality >= 0.8) return c
+            }
+        }
+        // 1) طول الخط الأبيض المتصل في كل اتجاه (كل نصف درجة)
+        val nA = 720
+        val runs = DoubleArray(nA)
+        // فجوة حتى 0.6 نصف قطر داخل الخط مسموحة: خطوطنا الملوّنة (مسارات كرات أخرى) قد تعبر خط اللعبة
+        for (i in 0 until nA) runs[i] = whiteRun(f, cue.x, cue.y, i * Math.PI * 2 / nA, r0, r0 + R * 14, 1, R * 0.6, R * 0.4)
+        val cands = ArrayList<Int>()
+        for (i in 0 until nA) {
+            val v = runs[i]
+            if (v >= R * 0.45 && v >= runs[(i + 1) % nA] && v > runs[(i + nA - 1) % nA]) cands.add(i)
+        }
+        cands.sortByDescending { runs[it] }
+        aimDebug?.invoke("cands " + cands.take(6).joinToString { "%.1f°:%.0f".format(it * 0.5, runs[it]) })
+        var best: SeenAim? = null
+        for (i in cands.take(4)) {
+            val a = i * Math.PI * 2 / nA
+            val c = if (runs[i] >= R * 5.0) longAim(f, g, cue, a) else shortAim(f, g, cue, a, runs[i])
+            if (c != null && (best == null || c.quality > best.quality)) best = c
+        }
+        if (best != null && best.quality >= 0.5) return best
+        // 2) لا خط واضح: الكرتان متلامستان أو الخط مختفٍ تحت الكرة المستهدفة؛ نأخذ اتجاه العصا
+        return detectStick(f, g, cue) ?: best
+    }
+
+    /** الخط الطويل: تحسين الزاوية، تتبع الخط حتى نهايته، ثم الدائرة الشبحية لتحسين النهاية والاتجاه. */
+    private fun longAim(f: RgbFrame, g: TableGeom, cue: SeenBall, bestA: Double): SeenAim? {
+        val R = g.ballR
+        if (rayScore(f, cue.x, cue.y, bestA, R * 1.25, R * 1.25 + R * 5, 1) < 0.6) return null
         var fineA = bestA; var fineS = -1.0
-        var b = bestA - Math.toRadians(0.8)
-        while (b <= bestA + Math.toRadians(0.8)) {
+        var b = bestA - rad(0.8)
+        while (b <= bestA + rad(0.8)) {
             val s = rayScore(f, cue.x, cue.y, b, R * 1.25, R * 14, 0)
             if (s > fineS) { fineS = s; fineA = b }
-            b += Math.toRadians(0.04)
+            b += rad(0.04)
         }
         // تتبع الخط حتى نهايته (فجوة أطول من 1.6 نصف قطر = النهاية)
         val ca = cos(fineA); val sa = sin(fineA); val nx = -sa; val ny = ca
@@ -476,66 +629,212 @@ object TableVision {
             r += 1.0
         }
         var ex = cue.x + end * ca; var ey = cue.y + end * sa
-        // الدائرة الشبحية: مركزها قرب نهاية الخط؛ ملاءمة حلقة بيضاء لتحسين المركز والاتجاه
-        var bestRing = 0.0; var rx = ex; var ry = ey
-        val sr = R * 0.6
-        var oy = -sr
-        while (oy <= sr) {
-            var ox = -sr
-            while (ox <= sr) {
-                for (rad in doubleArrayOf(R * 0.8, R * 0.88, R * 0.96)) {
-                    var hit = 0
-                    for (k in 0 until 48) {
-                        val ang = k * Math.PI * 2 / 48
-                        if (whiteAt(f, ex + ox + rad * cos(ang), ey + oy + rad * sin(ang))) hit++
-                    }
-                    val sc = hit / 48.0
-                    if (sc > bestRing) { bestRing = sc; rx = ex + ox; ry = ey + oy }
-                }
-                ox += 1.0
-            }
-            oy += 1.0
-        }
-        // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم ملاءمة خط مستقيم يمر بمركز البيضاء.
-        // (الخط عرضه عدة بكسلات، فأخذ أول زاوية «بيضاء» يعطي انحرافاً؛ المركز هو الصحيح)
-        var angle = fineA
+        // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم خط يمر بمركز البيضاء
+        var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3)
+        // الدائرة الشبحية: مركزها على خط التصويب نفسه (الخط يدخلها حتى مركزها). في الضربة الممتلئة يكمل خط الكرة المستهدفة
+        // على نفس الاستقامة، فنهاية الخط الأبيض ليست بالضرورة الدائرة: نبحث على طول الخط كله عن أقوى حلقة.
+        // البحث على الخط فقط: إن تداخلت الحلقة مع الكرة المستهدفة قد تنحرف ملاءمة حرة عدة بكسلات، أما الخط فدقيق جداً
+        var gx = Double.NaN; var gy = Double.NaN
         run {
-            var sw = 0.0; var swr = 0.0; var swo = 0.0; var swrr = 0.0; var swro = 0.0
-            var rr = R * 1.6
-            val stopR = end - R * 1.3
-            while (rr < stopR) {
-                var cnt = 0; var sum = 0.0
-                for (o10 in -40..40) {
-                    val o = o10 / 10.0
-                    if (whiteAt(f, cue.x + rr * ca + o * nx, cue.y + rr * sa + o * ny)) { cnt++; sum += o }
+            val ua = cos(angle); val va = sin(angle)
+            var bestS = -1.0; var bestR = end
+            var rr = R * 2.5
+            while (rr <= end + R * 0.6) {
+                val x = cue.x + rr * ua; val y = cue.y + rr * va
+                // فحص سريع (8 نقاط) قبل الفحص الكامل: يوفر معظم الحساب على طول الخط
+                var quick = 0
+                for (k in 0 until 8) {
+                    val ang = k * Math.PI / 4 + 0.2
+                    if (whiteAt(f, x + 0.96 * R * cos(ang), y + 0.96 * R * sin(ang))) quick++
                 }
-                // عرض الخط الحقيقي بضعة بكسلات؛ أعرض من ذلك يعني تقاطعاً مع شيء آخر فنتجاهله
-                if (cnt in 6..60) {
-                    val off = sum / cnt
-                    sw += 1.0; swr += rr; swo += off; swrr += rr * rr; swro += rr * off
+                if (quick >= 4) {
+                    val s = ghostRing(f, g, x, y)
+                    if (s > bestS) { bestS = s; bestR = rr }
                 }
-                rr += 3.0
+                rr += 1.0
             }
-            if (sw >= 8) {
-                // خط يمر بمركز البيضاء: الإزاحة = k × المسافة (بدون ثابت)
-                val k = swro / swrr
-                angle = fineA + kotlin.math.atan(k)
-            }
-        }
-        // الدائرة الشبحية (إن وجدت): مركزها على امتداد الخط؛ نستخدمها للتحقق ولتحسين نقطة النهاية
-        if (bestRing >= 0.55) {
-            val d = hypot(rx - cue.x, ry - cue.y)
-            if (d > R * 2.5) {
-                val ringAngle = atan2(ry - cue.y, rx - cue.x)
-                if (abs(angDiff(ringAngle, angle)) < Math.toRadians(0.6)) {
-                    // متوسط مرجّح: الحلقة البعيدة دقيقة جداً في الزاوية
-                    val wRing = min(1.0, d / (R * 20))
-                    angle += angDiff(ringAngle, angle) * 0.5 * wRing
-                    ex = rx; ey = ry
+            val c0 = bestR
+            rr = c0 - 1.5
+            while (rr <= c0 + 1.5) {
+                for (o in doubleArrayOf(-0.5, 0.0, 0.5)) {
+                    val s = ghostRing(f, g, cue.x + rr * ua - o * va, cue.y + rr * va + o * ua)
+                    if (s > bestS) { bestS = s; bestR = rr }
                 }
+                rr += 0.25
+            }
+            aimDebug?.invoke("long end=%.1f ringOnLine r=%.2f score %.2f".format(end, bestR, bestS))
+            if (bestS >= 0.5 && bestR > R * 2.5) {
+                ex = cue.x + bestR * ua; ey = cue.y + bestR * va
+                gx = ex; gy = ey
             }
         }
-        return SeenAim(angle, ex, ey, hypot(ex - cue.x, ey - cue.y), fineS)
+        return SeenAim(angle, ex, ey, hypot(ex - cue.x, ey - cue.y), fineS, gx, gy)
+    }
+
+    /** الخط القصير: الدائرة الشبحية قريبة من البيضاء؛ نجدها على امتداد الخط ونأخذ الاتجاه من مركزها. */
+    private fun shortAim(f: RgbFrame, g: TableGeom, cue: SeenBall, a: Double, run: Double): SeenAim? {
+        val R = g.ballR
+        val ca = cos(a); val sa = sin(a)
+        var bs = -1.0; var bx = 0.0; var by = 0.0
+        var r = max(R * 1.5, R * 1.08 + run - R * 1.4)
+        val rEnd = R * 1.08 + run + R * 1.4
+        while (r <= rEnd) {
+            for (o in -2..2) {
+                val x = cue.x + r * ca - o * sa; val y = cue.y + r * sa + o * ca
+                val s = ghostRing(f, g, x, y)
+                if (s > bs) { bs = s; bx = x; by = y }
+            }
+            r += 1.0
+        }
+        if (bs < 0.55) return null
+        val rg = bestRingNear(f, g, bx, by, 1.5, 0.25)
+        if (rg.score < 0.6) return null
+        val d = hypot(rg.x - cue.x, rg.y - cue.y)
+        if (d < R * 1.5) return null
+        val ang = atan2(rg.y - cue.y, rg.x - cue.x)
+        if (abs(angDiff(ang, a)) > rad(6.0)) return null
+        return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y)
+    }
+
+    /**
+     * عصا اللعبة على الطاولة (لون خشبي فاتح، عصا المبتدئين): اتجاه التصويب = من العصا نحو مركز البيضاء.
+     * يُستخدم حين لا يظهر خط اللعبة (الكرة المستهدفة ملاصقة للبيضاء).
+     */
+    fun detectStick(f: RgbFrame, g: TableGeom, cue: SeenBall): SeenAim? {
+        val R = g.ballR
+        fun wood(x: Double, y: Double): Boolean {
+            val ix = x.roundToInt(); val iy = y.roundToInt()
+            if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return false
+            val c = f.px[iy * f.w + ix]
+            val v = value(c); if (v < 150) return false
+            val s = sat(c); if (s < 60 || s > 215) return false
+            return hue(c) in 7..26
+        }
+        val xmin = g.left - R * 6; val xmax = g.right + R * 6; val ymin = g.top - R * 6; val ymax = g.bottom + R * 6
+        val r0 = R * 1.3; val r1 = R * 22
+        val nA = 720
+        val cnt = IntArray(nA)
+        val samples = ((r1 - r0) / 1.5).toInt()
+        for (i in 0 until nA) {
+            val a = i * Math.PI * 2 / nA; val ca = cos(a); val sa = sin(a)
+            var r = r0; var c = 0
+            while (r < r1) {
+                val x = cue.x + r * ca; val y = cue.y + r * sa
+                if (x in xmin..xmax && y in ymin..ymax && wood(x, y)) c++
+                r += 1.5
+            }
+            cnt[i] = c
+        }
+        var bi = 0; var bc = -1
+        for (i in 0 until nA) {
+            val c = cnt[i] * 2 + cnt[(i + 1) % nA] + cnt[(i + nA - 1) % nA]
+            if (c > bc) { bc = c; bi = i }
+        }
+        if (cnt[bi] < samples * 0.25) return null
+        // تحسين: مركز العصا عرضياً على طولها، ثم خط يمر بمركز البيضاء
+        val a0 = bi * Math.PI * 2 / nA
+        val ca = cos(a0); val sa = sin(a0); val nx = -sa; val ny = ca
+        var swrr = 0.0; var swro = 0.0; var swr = 0.0; var swo = 0.0; var used = 0
+        var r = r0
+        while (r < r1) {
+            var c = 0; var sum = 0.0
+            var o = -R * 0.7
+            while (o <= R * 0.7) {
+                if (wood(cue.x + r * ca + o * nx, cue.y + r * sa + o * ny)) { c++; sum += o }
+                o += 0.5
+            }
+            if (c >= 3) { val off = sum / c; swrr += r * r; swro += r * off; swr += r; swo += off; used++ }
+            r += 2.0
+        }
+        if (used < 8 || swrr <= 0.0) return null
+        // محور العصا يمر بمركز البيضاء: إن لم يمر (كرة بيضاء أخرى قرب العصا) فليست هذه البيضاء
+        val den = used * swrr - swr * swr
+        if (den > 0.0) {
+            val b0 = (swo * swrr - swr * swro) / den
+            if (abs(b0) > R * 0.35) return null
+        }
+        val stickA = a0 + kotlin.math.atan(swro / swrr)
+        var aim = stickA + Math.PI
+        while (aim > Math.PI) aim -= 2 * Math.PI
+        // جودة العصا أقل من الخط عمداً: تُستخدم فقط إن لم يوجد خط
+        return SeenAim(aim, Double.NaN, Double.NaN, 0.0, min(0.6, cnt[bi].toDouble() / samples), Double.NaN, Double.NaN, true)
+    }
+
+    // ---------- أول تصادم كما ترسمه اللعبة ----------
+
+    /**
+     * أول تصادم: الكرة المستهدفة (obj) واتجاه انطلاقها (nx,ny) كما يرسمه خط اللعبة نفسها.
+     * objLen: طول خط اللعبة من مركز الكرة المستهدفة، cueLen: طول خط انحراف البيضاء من مركز الدائرة الشبحية (لا نرسم فوقهما).
+     * measured: الاتجاه مقروء من خطوط اللعبة (وإلا فهو محسوب من المواضع).
+     */
+    class Contact(val obj: Int, val nx: Double, val ny: Double, val objLen: Double, val cueLen: Double, val measured: Boolean)
+
+    /**
+     * الضربات الرفيعة حساسة جداً: بكسل واحد في موضع الكرة يغيّر اتجاهها عدة درجات.
+     * اللعبة ترسم الاتجاه الصحيح بنفسها: خط يخرج من الكرة المستهدفة، وخط انحراف البيضاء من الدائرة الشبحية (عمودي عليه).
+     * نقرأ الخطين ونعتمدهما بدل الحساب.
+     */
+    fun measureContact(f: RgbFrame, g: TableGeom, aim: SeenAim, balls: List<SeenBall>, cueIdx: Int): Contact? {
+        if (aim.ghostX.isNaN()) return null
+        val R = g.ballR
+        val gx = aim.ghostX; val gy = aim.ghostY
+        val ux = cos(aim.angle); val uy = sin(aim.angle)
+        var obj = -1; var bestErr = R * 0.45
+        for ((i, b) in balls.withIndex()) {
+            if (i == cueIdx) continue
+            val dx = b.x - gx; val dy = b.y - gy
+            if (dx * ux + dy * uy < -R * 0.2) continue // خلف نقطة التلامس
+            val e = abs(hypot(dx, dy) - 2 * R)
+            if (e < bestErr) { bestErr = e; obj = i }
+        }
+        if (obj < 0) return null
+        val o = balls[obj]
+        val n0 = atan2(o.y - gy, o.x - gx)
+        // خط الكرة المستهدفة: يبدأ من مركزها، والظاهر منه ما بعد حافتها
+        var objA = n0; var objRun = 0.0
+        run {
+            var a = n0 - rad(25.0)
+            while (a <= n0 + rad(25.0)) {
+                val r = whiteRun(f, o.x, o.y, a, R * 1.1, R * 1.1 + R * 12, 0, 1.0, R * 0.25)
+                if (r > objRun) { objRun = r; objA = a }
+                a += rad(0.25)
+            }
+        }
+        if (objRun >= R * 0.6) objA = refineThrough(f, o.x, o.y, objA, R * 1.2, R * 1.1 + objRun - 1.0)
+        // خط انحراف البيضاء من مركز الدائرة الشبحية: عمودي على اتجاه الكرة المستهدفة وفي جهة الضربة (لا للخلف)
+        val side = if (cos(n0 + Math.PI / 2 - aim.angle) >= 0) Math.PI / 2 else -Math.PI / 2
+        var cueA = n0 + side; var cueRun = 0.0
+        run {
+            var a = n0 + side - rad(25.0)
+            while (a <= n0 + side + rad(25.0)) {
+                // نتجاهل خط التصويب القادم نفسه
+                if (abs(angDiff(a, aim.angle + Math.PI)) > rad(8.0)) {
+                    val r = whiteRun(f, gx, gy, a, R * 1.25, R * 1.25 + R * 12, 0, 1.0, R * 0.25)
+                    if (r > cueRun) { cueRun = r; cueA = a }
+                }
+                a += rad(0.25)
+            }
+        }
+        if (cueRun >= R * 0.6) cueA = refineThrough(f, gx, gy, cueA, R * 1.3, R * 1.25 + cueRun - 1.0)
+        val wObj = if (objRun >= R * 0.6) objRun else 0.0
+        val wCue = if (cueRun >= R * 0.6) cueRun else 0.0
+        var nAng = n0
+        var measured = false
+        if (wObj + wCue > 0.0) {
+            val fromCue = cueA - side
+            val m = when {
+                wCue == 0.0 -> objA
+                wObj == 0.0 -> fromCue
+                else -> objA + angDiff(fromCue, objA) * wCue / (wObj + wCue)
+            }
+            if (abs(angDiff(m, n0)) <= rad(20.0)) { nAng = m; measured = true }
+        }
+        return Contact(
+            obj, cos(nAng), sin(nAng),
+            if (objRun > 0) R * 1.1 + objRun else 0.0,
+            if (cueRun > 0) R * 1.25 + cueRun else 0.0,
+            measured
+        )
     }
 
     private fun angDiff(a: Double, b: Double): Double {
@@ -543,6 +842,13 @@ object TableVision {
         while (d > Math.PI) d -= 2 * Math.PI
         while (d < -Math.PI) d += 2 * Math.PI
         return d
+    }
+
+    /** الدائرة الشبحية ليست كرة: نحذف أي «كرة» مكتشفة في موضعها. */
+    fun withoutGhost(balls: List<SeenBall>, aim: SeenAim?, cue: SeenBall?, g: TableGeom): List<SeenBall> {
+        if (aim == null || aim.ghostX.isNaN()) return balls
+        val lim = g.ballR * 0.75
+        return balls.filter { it === cue || hypot(it.x - aim.ghostX, it.y - aim.ghostY) > lim }
     }
 
     /** تحليل إطار كامل. geomHint: آخر معايرة ناجحة (تُعاد المعايرة إن تغيرت الطاولة). */
@@ -558,6 +864,6 @@ object TableVision {
             val a = detectAim(f, g, c) ?: continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
         }
-        return Scene(g, balls, cue, aim)
+        return Scene(g, withoutGhost(balls, aim, cue, g), cue, aim)
     }
 }
