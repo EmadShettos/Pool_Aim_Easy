@@ -59,6 +59,8 @@ class ChetoService : Service() {
         private const val PREF_CUE_POWER = "cheto_cue_power_v2"
         /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
         private const val PREF_POWER_MODE = "cheto_power_mode"
+        /** إغلاق تلقائي بعد هذه المدة بلا طاولة */
+        private const val AUTO_STOP_MS = 15 * 60_000L
         /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
         private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
         /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
@@ -134,8 +136,17 @@ class ChetoService : Service() {
         return START_NOT_STICKY
     }
 
+    /** حذف التطبيق من قائمة التطبيقات الأخيرة = إغلاق شيتو بالكامل (الخطوط والأيقونة والإشعار) */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         running = false
+        // الإشعار يُحذف دائماً عند الإغلاق
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) }
         main.removeCallbacks(rotationWatch)
         runCatching { vdisplay?.release() }
         vdisplay = null
@@ -380,9 +391,9 @@ class ChetoService : Service() {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (!moved && hypot(dx, dy) > dp(8f)) {
                         moved = true
+                        // لا نعيد ترتيب العناصر أثناء اللمس (كان يُغلق شيتو): نخفي القائمة فقط، فتبقى الأيقونة وحدها
                         panel?.visibility = View.GONE
                         p.gravity = Gravity.TOP or Gravity.START
-                        arrangeChildren(false)
                     }
                     if (moved) {
                         p.x = (startX + dx.roundToInt()).coerceIn(0, real.x - dp(46f))
@@ -397,10 +408,11 @@ class ChetoService : Service() {
                         fabYFrac = if (real.y > dp(46f)) p.y.toFloat() / (real.y - dp(46f)) else 0.5f
                         getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
                             .putBoolean(PREF_FAB_RIGHT, fabRight).putFloat(PREF_FAB_YF, fabYFrac).apply()
-                        arrangeFab()
+                        // بعد انتهاء اللمس (لا أثناءه): الالتصاق بالحافة
+                        main.post { arrangeFab() }
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
-                        togglePanel()
+                        main.post { togglePanel() }
                     }
                     true
                 }
@@ -418,6 +430,8 @@ class ChetoService : Service() {
         val root = fab ?: return
         val icon = fabIcon ?: return
         val pnl = panel ?: return
+        // الترتيب الصحيح موجود: لا نلمس العناصر
+        if (root.childCount == 2 && root.getChildAt(if (right) 1 else 0) === icon) return
         root.removeAllViews()
         if (right) { root.addView(pnl); root.addView(icon) } else { root.addView(icon); root.addView(pnl) }
     }
@@ -538,6 +552,8 @@ class ChetoService : Service() {
     private val rotationWatch = object : Runnable {
         override fun run() {
             if (!running) return
+            // لا طاولة 15 دقيقة (خرج من اللعبة ونسي شيتو يعمل): نغلقه تلقائياً توفيراً للبطارية
+            if (SystemClock.uptimeMillis() - lastTableAt > AUTO_STOP_MS) { stopSelf(); return }
             val p = realSize()
             if (p.x != realW || p.y != realH) {
                 // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
@@ -610,9 +626,12 @@ class ChetoService : Service() {
 
     private var tableSeen = false
 
+    @Volatile private var lastTableAt = SystemClock.uptimeMillis()
+
     private fun process(f: RgbFrame, now: Long, frameTime: Double) {
         val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
+        if (tableSeen) lastTableAt = now
         when (r.kind) {
             ChetoEngine.Kind.KEEP -> Unit
             ChetoEngine.Kind.HIDE -> main.post { overlay?.show(null, realW, realH) }

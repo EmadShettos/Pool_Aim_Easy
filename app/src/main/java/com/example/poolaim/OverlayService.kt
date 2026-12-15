@@ -324,6 +324,12 @@ class HowToDiagram(ctx: Context, private val kind: String) : View(ctx) {
 }
 
 class OverlayService : Service() {
+
+    /** حذف التطبيق من قائمة التطبيقات الأخيرة = إغلاق الأداة وإشعارها */
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
     private lateinit var wm: WindowManager
     private lateinit var view: OverlayView
     private lateinit var controls: LinearLayout
