@@ -8,6 +8,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Outline
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -24,9 +27,11 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.text.util.Linkify
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -325,6 +330,9 @@ class MainActivity : Activity() {
     private var isUpdateRequired = false
     private var isDownloading = false
     private var pendingStart = false
+    /** زر اللعبة ضُغط قبل منح إذن الظهور فوق التطبيقات: نكمل بعد العودة */
+    private var pendingGame = false
+    private var gamesBox: LinearLayout? = null
     private var pendingUpdate = false
     private var pendingManual = false
     private var autoTried = false
@@ -792,6 +800,7 @@ class MainActivity : Activity() {
 
     private fun applyDeviceState(s: DeviceState) {
         renderNotices(s)
+        renderGames()
         idChip?.text = s.shownId()
         subscribeBtn?.text = if (s.isFreeForAllOnly()) {
             if (ar()) "احترافي مفعّل للجميع" else "Pro free for all"
@@ -870,6 +879,108 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER; maxLines = 2
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         return t
+    }
+
+    // ---------- زر اللعبة (الألعاب المدعومة) ----------
+
+    private fun renderGames() {
+        val box = gamesBox ?: return
+        val st = GameLauncher.status(this, DeviceRepository.state, isUpdateRequired)
+        box.removeAllViews()
+        box.addView(tileGrid(listOf(gameTile(st))))
+    }
+
+    private fun gameTile(st: GameLauncher.Status): LinearLayout {
+        val ready = st.state == GameLauncher.State.READY
+        val t = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(8), dp(6), dp(10))
+            background = roundBg(HomeTheme.TILE, 16)
+            setOnClickListener { onGamePressed() }
+            contentDescription = GameLauncher.GAME_NAME
+        }
+        val art = FrameLayout(this).apply {
+            background = roundBg(0xFF31313A.toInt(), 14)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        val icon = st.icon
+        if (icon != null) {
+            art.addView(ImageView(this).apply {
+                setImageDrawable(icon)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                if (!ready) colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+                if (!ready) alpha = 0.75f
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        } else {
+            art.addView(IconView(this, "ball8"), FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+        }
+        when (st.state) {
+            GameLauncher.State.NOT_INSTALLED, GameLauncher.State.NO_CONFIG, GameLauncher.State.DISABLED, GameLauncher.State.UNSUPPORTED ->
+                art.addView(IconView(this, "warn"), FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
+            GameLauncher.State.NO_SUBSCRIPTION, GameLauncher.State.SUSPENDED, GameLauncher.State.UPDATE_REQUIRED ->
+                art.addView(IconView(this, "lock"), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(4); marginEnd = dp(4)
+                })
+            GameLauncher.State.READY -> {}
+        }
+        val v = st.installedVersion
+        if (!v.isNullOrBlank()) {
+            val bad = st.state == GameLauncher.State.UNSUPPORTED
+            art.addView(TextView(this).apply {
+                text = v; textSize = 11f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER; maxLines = 1
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                background = roundBg(if (bad) HomeTheme.RED else HomeTheme.PURPLE, 10)
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(5) })
+        }
+        t.addView(art, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(86)))
+        t.addView(TextView(this).apply {
+            text = GameLauncher.GAME_NAME; textSize = 12f; setTextColor(HomeTheme.TEXT)
+            gravity = Gravity.CENTER; maxLines = 2
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        return t
+    }
+
+    private fun onGamePressed() {
+        val isAr = ar()
+        val st = GameLauncher.status(this, DeviceRepository.state, isUpdateRequired)
+        fun toast(a: String, e: String) = Toast.makeText(this, if (isAr) a else e, Toast.LENGTH_LONG).show()
+        when (st.state) {
+            GameLauncher.State.NOT_INSTALLED -> {
+                toast("ثبّت لعبة 8 Ball Pool أولاً", "Install 8 Ball Pool first")
+                GameLauncher.openStore(this)
+            }
+            GameLauncher.State.NO_CONFIG -> {
+                toast("تحقق من اتصالك بالإنترنت ثم حاول مرة أخرى", "Check your internet connection and try again")
+                GameLauncher.refresh(this, force = true) { runOnUiThread { renderGames() } }
+            }
+            GameLauncher.State.DISABLED ->
+                toast("اللعبة متوقفة مؤقتاً لتحديث الدعم. تابع قناة التليجرام للتحديثات",
+                    "This game is paused while support is updated. Follow the Telegram channel for news")
+            GameLauncher.State.UNSUPPORTED ->
+                toast("إصدار اللعبة عندك (${st.installedVersion}) غير مدعوم حالياً. سيُدعم قريباً، تابع قناة التليجرام",
+                    "Your game version (${st.installedVersion}) isn't supported yet. Support is coming soon — follow the Telegram channel")
+            GameLauncher.State.UPDATE_REQUIRED ->
+                toast("جارٍ تحديث التطبيق، انتظر اكتمال التثبيت", "Updating, please wait for the install to finish")
+            GameLauncher.State.SUSPENDED ->
+                toast("هذا الجهاز موقوف. تواصل مع المطور", "This device is suspended. Contact the developer")
+            GameLauncher.State.NO_SUBSCRIPTION -> ProfileUi.showSubscribe(this)
+            GameLauncher.State.READY -> {
+                if (!Settings.canDrawOverlays(this)) {
+                    pendingGame = true
+                    Toast.makeText(this, T("grant_first"), Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    return
+                }
+                launchOverlay()
+                if (!GameLauncher.launchGame(this)) toast("تعذر فتح اللعبة", "Could not open the game")
+            }
+        }
     }
 
     private fun tileGrid(items: List<View>): LinearLayout {
@@ -1075,6 +1186,7 @@ class MainActivity : Activity() {
     private fun build(restoreY: Int) {
         val isAr = isArSafe()
         if (splashActive) return
+        gamesBox = null
         videoSlider?.release()
         videoSlider = null
         statusView = null
@@ -1152,6 +1264,13 @@ class MainActivity : Activity() {
                 videoSlider = slider
                 content.addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 if (isUpdateRequired) content.addView(updateBox(isAr), lp())
+                // الألعاب المدعومة: زر اللعبة بأيقونتها وإصدارها (مثل تطبيقات المنافسين)
+                content.addView(sectionHeader(if (isAr) "الألعاب المدعومة" else "Supported Games", 1), lp())
+                val games = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                gamesBox = games
+                content.addView(games, lp())
+                renderGames()
+                GameLauncher.refresh(this) { changed -> if (changed) runOnUiThread { renderGames() } }
                 val tools = listOf(
                     tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
                     tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
@@ -1210,6 +1329,13 @@ class MainActivity : Activity() {
                 launchOverlay()
             }
         }
+        if (pendingGame) {
+            pendingGame = false
+            if (Settings.canDrawOverlays(this)) onGamePressed()
+        }
+        // قد يكون المستخدم ثبّت اللعبة أو حدّثها أثناء غيابه
+        renderGames()
+        GameLauncher.refresh(this) { changed -> if (changed) runOnUiThread { renderGames() } }
         if (awaitingInstall) {
             // عدنا من شاشة التثبيت والنسخة الحالية ما زالت تعمل: التثبيت لم يكتمل (أُلغي أو حُظر)
             awaitingInstall = false

@@ -84,7 +84,7 @@ object DeviceRepository {
     @Volatile var state: DeviceState? = null
         private set
 
-    private const val PREFS = "pool_aim_device_state"
+    internal const val PREFS = "pool_aim_device_state"
 
     /** نفس قاعدة الخادم: 3 إلى 20 حرفاً، حروف إنجليزية أو عربية أو أرقام أو _ . - ومسافة */
     private val NAME_RULE = Regex("^[A-Za-z0-9\\u0621-\\u064A\\u0660-\\u0669_ .-]{3,20}$")
@@ -324,7 +324,7 @@ object DeviceRepository {
     }
 
     @Throws(IOException::class)
-    private fun rpc(fn: String, body: JSONObject): String {
+    internal fun rpc(fn: String, body: JSONObject): String {
         val url = URL(AppConfig.SUPABASE_URL.trimEnd('/') + "/rest/v1/rpc/" + fn)
         val c = url.openConnection() as HttpURLConnection
         try {

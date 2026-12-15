@@ -74,6 +74,23 @@ class IconView(ctx: Context, var kind: String, var tint: Int = HomeTheme.TEXT) :
                 path.moveTo(cx - s * 0.12f, cy - s * 0.2f); path.lineTo(cx + s * 0.22f, cy); path.lineTo(cx - s * 0.12f, cy + s * 0.2f); path.close()
                 c.drawPath(path, p)
             }
+            "warn" -> {
+                // مثلث تحذير أصفر داخل مربع داكن (زر اللعبة المطفأ)
+                fill(); p.color = 0xE61B1B20.toInt()
+                r.set(cx - s * 0.46f, cy - s * 0.46f, cx + s * 0.46f, cy + s * 0.46f); c.drawRoundRect(r, s * 0.16f, s * 0.16f, p)
+                stroke(); p.color = HomeTheme.GOLD; p.strokeWidth = s * 0.07f
+                path.moveTo(cx, cy - s * 0.27f); path.lineTo(cx + s * 0.29f, cy + s * 0.24f); path.lineTo(cx - s * 0.29f, cy + s * 0.24f); path.close()
+                c.drawPath(path, p)
+                c.drawLine(cx, cy - s * 0.1f, cx, cy + s * 0.07f, p)
+                fill(); c.drawCircle(cx, cy + s * 0.16f, s * 0.04f, p)
+            }
+            "ball8" -> {
+                // كرة 8 بسيطة مرسومة بالكود (بديل أيقونة اللعبة عندما لا تكون مثبتة)
+                fill(); p.color = 0xFF111114.toInt(); c.drawCircle(cx, cy, s * 0.42f, p)
+                p.color = Color.WHITE; c.drawCircle(cx - s * 0.06f, cy - s * 0.06f, s * 0.17f, p)
+                p.color = 0xFF111114.toInt(); p.textAlign = Paint.Align.CENTER; p.textSize = s * 0.22f; p.isFakeBoldText = true
+                c.drawText("8", cx - s * 0.06f, cy - s * 0.06f + s * 0.08f, p)
+            }
             "lock" -> {
                 fill(); p.color = 0xFF6B7280.toInt(); c.drawCircle(cx, cy, s * 0.42f, p)
                 p.color = Color.WHITE; r.set(cx - s * 0.17f, cy - s * 0.02f, cx + s * 0.17f, cy + s * 0.22f); c.drawRoundRect(r, s * 0.04f, s * 0.04f, p)
