@@ -273,7 +273,9 @@ object TableVision {
             sm[i] = acc[i - rw - 1] + acc[i - rw] + acc[i - rw + 1] + acc[i - 1] + acc[i] + acc[i + 1] + acc[i + rw - 1] + acc[i + rw] + acc[i + rw + 1]
         }
         val circum = (2 * Math.PI * R).toFloat()
-        val minVotes = circum * 0.5f
+        // كرة زرقاء/بنفسجية على القماش الأزرق، أو ملاصقة للوسادة، أو صورة مضغوطة: حوافها أضعف (0.36–0.5 من المحيط).
+        // ما دون 0.3 لم يكن كرة في التسجيلات (داخلها قماش)، وفحص «ما ليس قماشاً» بعده يرفض الدوائر والحلقات
+        val minVotes = circum * 0.3f
         data class Peak(val x: Int, val y: Int, val v: Float)
         val peaks = ArrayList<Peak>()
         for (y in 2 until rh - 2) for (x in 2 until rw - 2) {
@@ -299,7 +301,16 @@ object TableVision {
             }
             val cx = l + p.x + 0.5 + (if (sw > 0) sx / sw else 0.0)
             val cy = t + p.y + 0.5 + (if (sw > 0) sy / sw else 0.0)
-            if (cx < g.left + R * 0.6 || cx > g.right - R * 0.6 || cy < g.top + R * 0.6 || cy > g.bottom - R * 0.6) continue
+            // داخل خطوط الوسائد، أو عند فوهة جيب (الكرة هناك قد تتجاوز خط الوسادة): بيضاء بجانب الجيب كانت تُهمل فتختفي الخطوط
+            val inside = cx >= g.left + R * 0.6 && cx <= g.right - R * 0.6 && cy >= g.top + R * 0.6 && cy <= g.bottom - R * 0.6
+            var atMouth = false
+            if (!inside) {
+                val within = cx >= g.left - R * 0.3 && cx <= g.right + R * 0.3 && cy >= g.top - R * 0.3 && cy <= g.bottom + R * 0.3
+                val corner = min(cx - g.left, g.right - cx) < R * 3 && min(cy - g.top, g.bottom - cy) < R * 3
+                val side = abs(cx - (g.left + g.right) / 2) < R * 2 && min(cy - g.top, g.bottom - cy) < R
+                atMouth = within && (corner || side)
+                if (!atMouth) continue
+            }
             if (out.any { hypot(it.x - cx, it.y - cy) < minSep }) continue
             // داخل الدائرة: نسبة ما ليس قماشاً، ونسبة البياض، واللون الغالب
             var n = 0; var notFelt = 0; var white = 0; var rs = 0L; var gs = 0L; var bs = 0L
@@ -327,6 +338,8 @@ object TableVision {
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
             // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
+            // عند فوهة الجيب: الدائرة الداكنة قد تكون الجيب نفسه، فلا نقبل هناك إلا كرة بيضاء أو ملونة واضحة
+            if (atMouth && white < n * 0.3 && nSat < n * 0.18) continue
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
             out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs)))
             if (out.size >= 16) break
