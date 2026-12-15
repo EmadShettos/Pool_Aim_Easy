@@ -223,6 +223,14 @@ class ChetoEngine {
         } else {
             quickFrames = 0
             val hint = if (shown) lastAim?.angle ?: Double.NaN else Double.NaN
+            // مركز البيضاء المحفوظ قد يكون من لحظة وضعها (آخر إطار من سحبها باليد): نصححه من الصورة الحالية بدقة أقل من بكسل.
+            // بكسل واحد خطأ = درجة كاملة على خط تصويب قصير نحو الوسادة. لا نغيّره لأقل من 0.2 بكسل (لا ارتعاش)
+            balls.getOrNull(cueIdx)?.let { c ->
+                val rc = TableVision.refineCueCenter(f, geo, c)
+                if (rc !== c && hypot(rc.x - c.x, rc.y - c.y) > 0.2) {
+                    val nb = balls.toMutableList(); nb[cueIdx] = rc; balls = nb
+                }
+            }
             aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
             if (debugPull) trackDebug?.invoke("det " + (aim?.let { "%.3f q%.2f len %.0f st=%s".format(Math.toDegrees(it.angle), it.quality, it.length, it.fromStick) } ?: "null") + " hint %.3f sAng %.3f".format(Math.toDegrees(hint), Math.toDegrees(sAng)))
             // أي قراءة (حتى الأضعف) تعني أن اللاعب ما زال يصوّب
