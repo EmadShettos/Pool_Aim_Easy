@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -561,6 +563,8 @@ class MainActivity : Activity() {
         }
 
     private fun launchOverlay() {
+        // وضع واحد فقط في نفس الوقت: تشغيل الأداة اليدوية يوقف شيتو
+        ChetoService.stop(this)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         startForegroundService(Intent(this, OverlayService::class.java))
     }
@@ -883,6 +887,17 @@ class MainActivity : Activity() {
 
     // ---------- زر اللعبة (الألعاب المدعومة) ----------
 
+    /** تحديث دوري لقائمة الإصدارات أثناء ظهور الشاشة الرئيسية، فيصل تعديل المدير خلال ثوانٍ */
+    private val gamesTicker = object : Runnable {
+        override fun run() {
+            if (gamesBox != null && resumed) {
+                GameLauncher.refresh(this@MainActivity) { changed -> if (changed) runOnUiThread { renderGames() } }
+            }
+            gamesHandler.postDelayed(this, 20_000L)
+        }
+    }
+    private val gamesHandler = Handler(Looper.getMainLooper())
+
     private fun renderGames() {
         val box = gamesBox ?: return
         val st = GameLauncher.status(this, DeviceRepository.state, isUpdateRequired)
@@ -946,7 +961,28 @@ class MainActivity : Activity() {
         return t
     }
 
+    private var gameCheckPending = false
+
     private fun onGamePressed() {
+        if (GameLauncher.isStale(this) && !gameCheckPending) {
+            // نتأكد من آخر قائمة إصدارات قبل القرار، ثم نكمل تلقائياً (بدون انتظار إن كان الخادم بطيئاً)
+            gameCheckPending = true
+            var done = false
+            val finish = Runnable {
+                if (done) return@Runnable
+                done = true
+                gameCheckPending = false
+                renderGames()
+                onGamePressedNow()
+            }
+            GameLauncher.refresh(this, force = true) { runOnUiThread(finish) }
+            gamesHandler.postDelayed(finish, 2_000L)
+            return
+        }
+        onGamePressedNow()
+    }
+
+    private fun onGamePressedNow() {
         val isAr = ar()
         val st = GameLauncher.status(this, DeviceRepository.state, isUpdateRequired)
         fun toast(a: String, e: String) = Toast.makeText(this, if (isAr) a else e, Toast.LENGTH_LONG).show()
@@ -977,9 +1013,61 @@ class MainActivity : Activity() {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     return
                 }
-                launchOverlay()
-                if (!GameLauncher.launchGame(this)) toast("تعذر فتح اللعبة", "Could not open the game")
+                if (ChetoService.running) {
+                    if (!GameLauncher.launchGame(this)) toast("تعذر فتح اللعبة", "Could not open the game")
+                    return
+                }
+                requestCheto()
             }
+        }
+    }
+
+    // ---------- شيتو: إذن تسجيل الشاشة ثم تشغيل الخدمة وفتح اللعبة ----------
+
+    private val reqCheto = 4711
+
+    private fun requestCheto() {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        // أندرويد 14+: نطلب الشاشة كاملة مباشرة (بدل اختيار تطبيق واحد) لأن اللعبة لم تُفتح بعد
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        Toast.makeText(this,
+            if (ar()) "شيتو يحتاج إذن تسجيل الشاشة ليرى الطاولة فقط (لا يُحفظ ولا يُرسل أي شيء). اضغط «ابدأ الآن»"
+            else "Cheto needs screen capture only to see the table (nothing is saved or sent). Tap Start now",
+            Toast.LENGTH_LONG).show()
+        try {
+            startActivityForResult(intent, reqCheto)
+        } catch (e: Exception) {
+            Toast.makeText(this, if (ar()) "تعذر طلب إذن تسجيل الشاشة" else "Could not request screen capture", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqCheto) return
+        val isAr = ar()
+        if (resultCode != RESULT_OK || data == null) {
+            Toast.makeText(this,
+                if (isAr) "لم يُسمح بتسجيل الشاشة، وشيتو يحتاجه ليرى الطاولة" else "Screen capture wasn't allowed; Cheto needs it to see the table",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        // وضع واحد فقط في نفس الوقت: نوقف أداة التصويب اليدوية
+        stopService(Intent(this, OverlayService::class.java))
+        val i = Intent(this, ChetoService::class.java)
+            .putExtra(ChetoService.EXTRA_CODE, resultCode)
+            .putExtra(ChetoService.EXTRA_DATA, data)
+        try {
+            startForegroundService(i)
+        } catch (e: Exception) {
+            Toast.makeText(this, if (isAr) "تعذر تشغيل شيتو" else "Could not start Cheto", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!GameLauncher.launchGame(this)) {
+            Toast.makeText(this, if (isAr) "تعذر فتح اللعبة" else "Could not open the game", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1249,6 +1337,7 @@ class MainActivity : Activity() {
                 content.addView(settingsRow("whatsapp", T("dev"), T("whatsapp")) { ProfileUi.openWhatsApp(this, null) }, lp())
                 content.addView(settingsRow("exit", T("exit"), null) {
                     stopService(Intent(this, OverlayService::class.java))
+                    ChetoService.stop(this)
                     finishAndRemoveTask()
                 }, lp())
                 content.addView(TextView(this).apply {
@@ -1264,8 +1353,8 @@ class MainActivity : Activity() {
                 videoSlider = slider
                 content.addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 if (isUpdateRequired) content.addView(updateBox(isAr), lp())
-                // الألعاب المدعومة: زر اللعبة بأيقونتها وإصدارها (مثل تطبيقات المنافسين)
-                content.addView(sectionHeader(if (isAr) "الألعاب المدعومة" else "Supported Games", 1), lp())
+                // الألعاب المدعومة بالتنبؤ التلقائي (شيتو): زر اللعبة بأيقونتها وإصدارها
+                content.addView(sectionHeader(if (isAr) "الألعاب المدعومة بالتنبؤ التلقائي (شيتو)" else "Auto-Prediction Games (Cheto)", 1), lp())
                 val games = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 gamesBox = games
                 content.addView(games, lp())
@@ -1273,7 +1362,7 @@ class MainActivity : Activity() {
                 GameLauncher.refresh(this) { changed -> if (changed) runOnUiThread { renderGames() } }
                 val tools = listOf(
                     tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
-                    tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)) },
+                    tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)); ChetoService.stop(this) },
                     tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
                     tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
                 )
@@ -1335,7 +1424,8 @@ class MainActivity : Activity() {
         }
         // قد يكون المستخدم ثبّت اللعبة أو حدّثها أثناء غيابه
         renderGames()
-        GameLauncher.refresh(this) { changed -> if (changed) runOnUiThread { renderGames() } }
+        gamesHandler.removeCallbacks(gamesTicker)
+        gamesHandler.post(gamesTicker)
         if (awaitingInstall) {
             // عدنا من شاشة التثبيت والنسخة الحالية ما زالت تعمل: التثبيت لم يكتمل (أُلغي أو حُظر)
             awaitingInstall = false
@@ -1358,6 +1448,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        gamesHandler.removeCallbacks(gamesTicker)
         super.onPause()
         resumed = false
         videoSlider?.pause()

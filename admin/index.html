@@ -241,6 +241,23 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
         <button id="proSwitch" class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="proTitle" disabled></button>
       </div>
 
+      <h3 class="font-bold text-[16px] mt-6 mb-2">🎮 الألعاب المدعومة بالتنبؤ التلقائي (شيتو)</h3>
+      <div id="gameBox" class="rounded-2xl p-4 border space-y-3" style="border-color:var(--line);background:var(--card2)">
+        <div class="flex items-center gap-4">
+          <div class="flex-1">
+            <div id="gameTitle" class="font-bold text-[17px]">8 Ball Pool</div>
+            <div id="gameSub" class="text-[13px] text-[var(--mute)] mt-1">جارٍ التحميل…</div>
+          </div>
+          <button id="gameSwitch" class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="gameTitle" disabled></button>
+        </div>
+        <form id="gameForm" class="space-y-2" novalidate>
+          <label class="lbl" for="gameVersions">الإصدارات المدعومة (افصل بفاصلة)</label>
+          <input id="gameVersions" class="inp mono" type="text" maxlength="400" dir="ltr" placeholder="56.36.3, 56.*" autocomplete="off" spellcheck="false">
+          <p class="text-[13px] text-[var(--mute)]"><span class="mono">56.36.3</span> = هذا الإصدار فقط • <span class="mono">56.*</span> = أي إصدار يبدأ بـ 56 • <span class="mono">*</span> = أي إصدار. زر اللعبة في التطبيق يكون مطفأً إذا كان إصدار اللعبة عند المستخدم غير موجود هنا. يصل التعديل للتطبيقات خلال ثوانٍ.</p>
+          <button id="gameBtn" class="btn btn-main w-full" type="submit" disabled>حفظ الإصدارات</button>
+        </form>
+      </div>
+
       <h3 class="font-bold text-[16px] mt-6 mb-3">إضافة أيام للجميع (تراكمياً)</h3>
       <form id="bulkForm" class="space-y-3" novalidate>
         <div class="flex flex-wrap gap-2" id="bulkPresets">
@@ -724,7 +741,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
   document.addEventListener("visibilitychange", () => { if (!document.hidden && tOnline) { loadOnline(); loadStats(); } });
 
   async function refreshAll() {
-    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit(), loadPolicies()]);
+    await Promise.allSettled([loadStats(), loadOnline(), loadSettings(), loadGames(), loadDevices(), loadKeys(), loadDaily(), loadAnns(), loadAudit(), loadPolicies()]);
     $("lastSync").textContent = "آخر تحديث " + new Date().toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
@@ -790,6 +807,64 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       toast(next ? "تم فتح «احترافي» للجميع" : "تم قصر «احترافي» على المشتركين");
       loadStats(); loadDevices();
     } catch (e) { toast(errMsg(e), "err"); } finally { sw.disabled = false; }
+  });
+
+  // ---------- الألعاب المدعومة بالتنبؤ التلقائي (شيتو) ----------
+  const GAME_ID = "8bp";
+  const GAME_VERSION_RE = /^(\*|\d{1,4}(\.(\d{1,6}|\*)){0,3})$/;
+  let game = null, gameDirty = false;
+  function renderGame(g) {
+    game = g;
+    const on = !!g.enabled;
+    $("gameSwitch").setAttribute("aria-checked", String(on));
+    $("gameSwitch").disabled = false;
+    $("gameBox").style.borderColor = on ? "var(--felt)" : "var(--line)";
+    $("gameTitle").textContent = (g.name || "8 Ball Pool") + (on ? " — الزر مفعّل" : " — الزر متوقف مؤقتاً");
+    const by = g.updated_by === "dashboard" ? "اللوحة" : (String(g.updated_by || "").startsWith("admin:") ? "البوت" : (g.updated_by || "—"));
+    $("gameSub").textContent = "آخر تعديل: " + fmtDate(g.updated_at) + " (" + by + ")";
+    if (!gameDirty) $("gameVersions").value = (g.versions || []).join(", ");
+    $("gameBtn").disabled = false;
+  }
+  async function loadGames() {
+    try {
+      const list = await rpc("admin_games");
+      const g = (Array.isArray(list) ? list : []).find((x) => x && x.id === GAME_ID);
+      if (!g) { $("gameSub").textContent = "جدول الألعاب غير موجود: شغّل phase16-supported-games.sql"; return; }
+      renderGame(g);
+    } catch (e) { $("gameSub").textContent = errMsg(e); toast(errMsg(e), "err"); }
+  }
+  $("gameVersions").addEventListener("input", () => { gameDirty = true; });
+  $("gameSwitch").addEventListener("click", async () => {
+    if (!game) return;
+    const next = !game.enabled;
+    const ok = await openModal({
+      title: next ? "تشغيل زر اللعبة؟" : "إيقاف زر اللعبة مؤقتاً؟",
+      body: next ? "يعود الزر للعمل عند كل من إصداره مدعوم واشتراكه مفعّل، خلال ثوانٍ." : "يصبح الزر مطفأً عند جميع المستخدمين خلال ثوانٍ حتى تعيد تشغيله.",
+      ok: next ? "شغّل" : "أوقف", danger: !next
+    });
+    if (!ok) return;
+    const sw = $("gameSwitch"); sw.disabled = true;
+    try {
+      renderGame(await rpc("admin_game_save", { p_game: GAME_ID, p_versions: null, p_enabled: next }));
+      toast(next ? "تم تشغيل زر اللعبة" : "تم إيقاف زر اللعبة مؤقتاً");
+      loadAudit();
+    } catch (e) { toast(errMsg(e), "err"); } finally { sw.disabled = false; }
+  });
+  $("gameForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const parts = $("gameVersions").value.split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean);
+    const bad = parts.find((v) => !GAME_VERSION_RE.test(v) || /\*./.test(v));
+    if (!parts.length || parts.length > 20 || bad) {
+      toast(bad ? "صيغة غير صحيحة: " + bad : "أدخل من 1 إلى 20 إصداراً", "warn");
+      return;
+    }
+    const btn = $("gameBtn"); btn.disabled = true;
+    try {
+      gameDirty = false;
+      renderGame(await rpc("admin_game_save", { p_game: GAME_ID, p_versions: parts, p_enabled: null }));
+      toast("تم حفظ الإصدارات: " + parts.join("، "));
+      loadAudit();
+    } catch (err) { gameDirty = true; toast(errMsg(err), "err"); } finally { btn.disabled = false; }
   });
 
   // ---------- إضافة أيام للجميع ----------
@@ -1311,7 +1386,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
     bot_user_banned: ["حظر عميل في البوت", "var(--red)"], bot_user_unbanned: ["رفع حظر عميل في البوت", "var(--felt)"],
     bot_setting: ["إعداد في البوت", "var(--blue)"], shop_config: ["تعديل الأسعار/الإعدادات", "var(--gold)"],
     bot_stars_refund_needed: ["نجوم تحتاج استرجاع", "var(--red)"], bot_stars_refunded: ["استرجاع نجوم", "var(--mute)"],
-    bot_channel_post: ["منشور في القناة", "var(--blue)"]
+    bot_channel_post: ["منشور في القناة", "var(--blue)"],
+    game_versions: ["إصدارات اللعبة (شيتو)", "var(--gold)"]
   };
   const BOT_METHODS = { binance: "Binance Pay", stars: "نجوم تليجرام", paypal: "PayPal", redotpay: "RedotPay", vodafone: "فودافون كاش" };
   const SHOP_KEYS = { plans: "الباقات والأسعار", custom: "المدة المخصصة", discounts: "أكواد الخصم", methods: "وسائل الدفع", links: "روابط التواصل", texts: "نصوص البوت" };
@@ -1345,6 +1421,8 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;f
       case "bot_stars_refunded":
         return esc(r.target) + " • " + fmtInt(d.stars) + " ⭐ • " + (d.by === "auto" ? "تلقائي" : "يدوي");
       case "bot_channel_post": return esc(r.target) + (d.message ? " • رسالة #" + esc(d.message) : "");
+      case "game_versions":
+        return "8 Ball Pool • " + (d.enabled ? "مفعّل" : "متوقف") + " • " + esc((d.versions || []).join("، ")) + " • " + (d.by === "dashboard" ? "اللوحة" : "البوت");
       default: return esc(r.target);
     }
   }

@@ -27,7 +27,8 @@ object GameLauncher {
 
     private const val PREFS_KEY = "games_cfg"
     private const val PREFS_AT = "games_cfg_at"
-    private const val FRESH_MS = 5 * 60_000L
+    /** عمر القائمة المحفوظة قبل إعادة السؤال: قصير حتى يصل تعديل المدير خلال ثوانٍ */
+    const val FRESH_MS = 15_000L
 
     enum class State { READY, NOT_INSTALLED, NO_CONFIG, DISABLED, UNSUPPORTED, NO_SUBSCRIPTION, SUSPENDED, UPDATE_REQUIRED }
 
@@ -132,13 +133,19 @@ object GameLauncher {
         null
     }
 
-    /** يحدّث القائمة من الخادم إن كانت قديمة (أكثر من 5 دقائق) أو عند الطلب. onDone على خيط خلفي. */
+    fun isStale(ctx: Context): Boolean {
+        val sp = ctx.getSharedPreferences(DeviceRepository.PREFS, Context.MODE_PRIVATE)
+        val age = System.currentTimeMillis() - sp.getLong(PREFS_AT, 0L)
+        return !sp.contains(PREFS_KEY) || age !in 0 until FRESH_MS
+    }
+
+    /** يحدّث القائمة من الخادم إن كانت أقدم من 15 ثانية أو عند الطلب. onDone على خيط خلفي (true = تغيّرت). */
     fun refresh(ctx: Context, force: Boolean = false, onDone: (Boolean) -> Unit = {}) {
         val app = ctx.applicationContext
         val sp = app.getSharedPreferences(DeviceRepository.PREFS, Context.MODE_PRIVATE)
         val age = System.currentTimeMillis() - sp.getLong(PREFS_AT, 0L)
         if (!force && age in 0 until FRESH_MS && sp.contains(PREFS_KEY)) return
-        if (!inFlight.compareAndSet(false, true)) return
+        if (!inFlight.compareAndSet(false, true)) { runCatching { onDone(false) }; return }
         io.execute {
             var changed = false
             try {
