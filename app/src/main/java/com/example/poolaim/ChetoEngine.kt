@@ -50,9 +50,9 @@ class ChetoEngine {
     companion object {
         /**
          * القيمة قبل أول قياس (أول تشغيل على الإطلاق): القوة الفعلية لعصا المبتدئين كما قيست من ضربات حقيقية
-         * (الوسيط ≈ 705–712، لا 666 من جدول المستويات). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
+         * (الوسيط ≈ 700 من 14 ضربة على 4 تسجيلات، لا 666 من جدول المستويات). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
          */
-        const val DEFAULT_CUE_POWER = 708.0
+        const val DEFAULT_CUE_POWER = 700.0
     }
 
     /** هل قيست قوة العصا الحالية من ضربة حقيقية بعد (وإلا فهي القيمة المحفوظة أو الافتراضية) */
@@ -217,6 +217,10 @@ class ChetoEngine {
             }
         }
         val cue = balls.getOrNull(cueIdx) ?: return keep
+        if (!quick && shown && now - recheckAt > 700L) {
+            recheckAt = now
+            recheckBalls(f, geo, aim!!, cue)
+        }
         if (!quick) {
             lastAimAt = now
             // 4) أول تصادم كما ترسمه اللعبة، ثم تثبيت القراءة إذا كان التصويب ساكناً
@@ -263,7 +267,9 @@ class ChetoEngine {
         val gameObj = R * 4.8 * cos(cut).coerceAtLeast(0.0)
         val gameCue = R * 4.8 * sin(cut).coerceAtLeast(0.0)
         if (sStick) {
-            skips[cueIdx] = R * 1.1
+            // من العصا (لا دائرة ظاهرة): لا نرسم قرب البيضاء مباشرة، فقد تكون دائرة اللعبة القريبة هناك
+            // ولو غطيناها لبقينا على العصا ولما قرأنا خطوط اللعبة أبداً
+            skips[cueIdx] = R * 3.5
         } else if (sGx.isNaN()) {
             // الدائرة الشبحية لم تُقرأ هذه المرة: لا نغطي خط التصويب الظاهر إطلاقاً (وإلا غطيناها فلا تُقرأ بعدها)
             skips[cueIdx] = max(R * 1.1, sAimLen + R * 1.6)
@@ -273,6 +279,32 @@ class ChetoEngine {
         if (sObj in 0 until n) skips[sObj] = max(R * 1.1, max(if (sObjLen > 0) sObjLen + R * 0.6 else 0.0, gameObj))
         shown = true
         return Result(Kind.SHOW, Frame(geo, pr, cueIdx, f.w, f.h, colors, skips))
+    }
+
+    // ---------- إعادة التحقق من الكرات أثناء التصويب ----------
+
+    private var recheckAt = 0L
+    private var pendingAdd: List<SeenBall> = emptyList()
+
+    /**
+     * الكرات تُقرأ مرة عند بداية الدور؛ إن صادف ذلك إطاراً انتقالياً (بداية اللعبة، إشعار، رسالة) نقصت الكرات طوال الدور.
+     * كل 0.7 ثانية نقرأ الطاولة من جديد: أي كرة جديدة تظهر في قراءتين متتاليتين بنفس المكان تُضاف للمحاكاة.
+     */
+    private fun recheckBalls(f: RgbFrame, g: TableGeom, aim: SeenAim, cue: SeenBall) {
+        val R = g.ballR
+        val fresh = TableVision.detectBalls(f, g)
+        val add = fresh.filter { b ->
+            balls.none { hypot(it.x - b.x, it.y - b.y) < R * 1.5 } &&
+                hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
+                (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2)
+        }
+        if (add.isEmpty()) { pendingAdd = emptyList(); return }
+        val confirmed = add.filter { b -> pendingAdd.any { hypot(it.x - b.x, it.y - b.y) <= 2.0 } }
+        pendingAdd = add
+        if (confirmed.isNotEmpty()) {
+            balls = balls + confirmed
+            forceSim = true
+        }
     }
 
     // ---------- تثبيت القراءة ----------
@@ -316,8 +348,9 @@ class ChetoEngine {
      */
     private fun stabilize(aim: SeenAim, c: TableVision.Contact?, cue: SeenBall) {
         val obj = c?.obj ?: -1
+        // قراءة فاشلة واحدة للتصادم (c == null) لا تُلغي ما قيس من قبل ما دام التصويب ساكناً
         val still = !sAng.isNaN() && abs(angDiff(aim.angle, sAng)) < rad(0.05) &&
-            cue.x == sCueX && cue.y == sCueY && obj == sObj && aim.fromStick == sStick
+            cue.x == sCueX && cue.y == sCueY && (obj == sObj || c == null) && aim.fromStick == sStick
         if (!still) {
             sAng = aim.angle; sGx = aim.ghostX; sGy = aim.ghostY; sAimLen = aim.length; sStick = aim.fromStick
             sObj = obj

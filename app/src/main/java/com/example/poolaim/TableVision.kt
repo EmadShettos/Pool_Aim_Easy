@@ -638,8 +638,28 @@ object TableVision {
             if (c != null && (best == null || c.quality > best.quality)) best = c
         }
         if (best != null && best.quality >= 0.5) return best
-        // 2) لا خط واضح: الكرتان متلامستان أو الخط مختفٍ تحت الكرة المستهدفة؛ نأخذ اتجاه العصا
-        return detectStick(f, g, cue) ?: best
+        // 2) لا خط واضح: الكرتان متلامستان أو الخط مختفٍ تحت الكرة المستهدفة؛ نأخذ اتجاه العصا،
+        //    ثم نبحث على امتداده عن الدائرة الشبحية القريبة (لنقرأ أول تصادم من خطوط اللعبة)
+        val st = detectStick(f, g, cue) ?: return best
+        val ca = cos(st.angle); val sa = sin(st.angle)
+        var bs = -1.0; var br = 0.0; var bo = 0.0
+        var r = R * 1.5
+        while (r <= R * 10) {
+            for (o in -3..3) {
+                val s0 = ghostRing(f, g, cue.x + r * ca - o * sa, cue.y + r * sa + o * ca)
+                if (s0 > bs) { bs = s0; br = r; bo = o.toDouble() }
+            }
+            r += 1.0
+        }
+        if (bs >= 0.55) {
+            val rg = bestRingNear(f, g, cue.x + br * ca - bo * sa, cue.y + br * sa + bo * ca, 1.5, 0.25)
+            val d = hypot(rg.x - cue.x, rg.y - cue.y)
+            val ang = atan2(rg.y - cue.y, rg.x - cue.x)
+            if (rg.score >= 0.6 && d >= R * 1.5 && abs(angDiff(ang, st.angle)) < rad(4.0)) {
+                return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y)
+            }
+        }
+        return st
     }
 
     /** الخط الطويل: تحسين الزاوية، تتبع الخط حتى نهايته، ثم الدائرة الشبحية لتحسين النهاية والاتجاه. */
