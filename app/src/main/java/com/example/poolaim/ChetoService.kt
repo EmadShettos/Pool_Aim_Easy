@@ -58,6 +58,8 @@ class ChetoService : Service() {
         private const val PREF_CUE_POWER = "cheto_cue_power"
         /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
         private const val PREF_POWER_MODE = "cheto_power_mode"
+        /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
+        private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
         private const val PREF_FAB_X = "cheto_fab_x"
         private const val PREF_FAB_Y = "cheto_fab_y"
 
@@ -240,6 +242,10 @@ class ChetoService : Service() {
     private var linesOn = true
     private var powerMode = 0
     private var fabX = 0
+    private var autoChipV: TextView? = null
+    private var manualChipV: TextView? = null
+    private var levelRowV: LinearLayout? = null
+    private var autoInfoV: TextView? = null
 
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
@@ -281,21 +287,37 @@ class ChetoService : Service() {
             visibility = View.GONE
         }
         val title = TextView(this).apply {
-            text = if (isAr) "قوة العصا" else "Cue power"
+            text = if (isAr) "قوة العصا (اختيار واحد فقط)" else "Cue power (one choice)"
             setTextColor(0xFFD1D5DB.toInt())
             textSize = 12f
         }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // اختيار واحد فقط: تلقائي أو يدوي، والمختار مضاء
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val autoChip = chip(if (isAr) "تلقائي" else "Auto") { setPowerMode(0) }
+        val manualChip = chip(if (isAr) "يدوي" else "Manual") {
+            if (powerMode == 0) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+                .getInt(PREF_MANUAL_LEVEL, PoolPhysics.cueLevelOf(engine.cuePower)).coerceIn(1, 10))
+        }
+        modeRow.addView(autoChip)
+        modeRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6f), 1) })
+        modeRow.addView(manualChip)
+        // يدوي: المستوى 1..10 بزرّي − و +
+        val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val value = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 15f
             gravity = Gravity.CENTER
-            minWidth = dp(96f)
+            minWidth = dp(80f)
         }
-        row.addView(chip("−") { setPowerMode(if (powerMode == 0) 10 else powerMode - 1) })
-        row.addView(value)
-        row.addView(chip("+") { setPowerMode(if (powerMode >= 10) 0 else powerMode + 1) })
-        val auto = chip(if (isAr) "تلقائي (يقيسها من ضرباتك)" else "Auto (measured from your shots)") { setPowerMode(0) }
+        levelRow.addView(chip("−") { if (powerMode in 2..10) setPowerMode(powerMode - 1) })
+        levelRow.addView(value)
+        levelRow.addView(chip("+") { if (powerMode in 1..9) setPowerMode(powerMode + 1) })
+        // تلقائي: المستوى المقاس من ضرباتك (للعرض فقط)
+        val autoInfo = TextView(this).apply {
+            setTextColor(0xFFA7F3D0.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+        }
         val lines = chip("") {
             linesOn = !linesOn
             overlay?.visibility = if (linesOn) View.VISIBLE else View.INVISIBLE
@@ -304,10 +326,11 @@ class ChetoService : Service() {
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
         fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
         pnl.addView(title)
-        pnl.addView(row)
-        pnl.addView(gap()); pnl.addView(auto)
+        pnl.addView(gap()); pnl.addView(modeRow)
+        pnl.addView(gap()); pnl.addView(levelRow); pnl.addView(autoInfo)
         pnl.addView(gap()); pnl.addView(lines)
         pnl.addView(gap()); pnl.addView(stop)
+        autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         root.addView(btn)
         root.addView(pnl)
         val lp = WindowManager.LayoutParams(
@@ -388,7 +411,9 @@ class ChetoService : Service() {
 
     private fun setPowerMode(m: Int) {
         powerMode = m.coerceIn(0, 10)
-        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_MODE, powerMode).apply()
+        val ed = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_MODE, powerMode)
+        if (powerMode in 1..10) ed.putInt(PREF_MANUAL_LEVEL, powerMode)
+        ed.apply()
         applyPowerMode()
         refreshFab()
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
@@ -403,11 +428,22 @@ class ChetoService : Service() {
 
     private fun refreshFab() {
         val isAr = Lang.isAr(this)
-        powerText?.text = if (powerMode in 1..10) {
-            "$powerMode / 10"
-        } else {
-            val lv = PoolPhysics.cueLevelOf(engine.cuePower)
-            if (isAr) "تلقائي ($lv)" else "Auto ($lv)"
+        val manual = powerMode in 1..10
+        fun paint(v: TextView?, on: Boolean) {
+            (v?.background as? GradientDrawable)?.setColor(if (on) 0xFF7C3AED.toInt() else 0xFF374151.toInt())
+            v?.alpha = if (on) 1f else 0.75f
+        }
+        paint(autoChipV, !manual)
+        paint(manualChipV, manual)
+        levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
+        autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
+        powerText?.text = if (manual) "$powerMode / 10" else ""
+        val lv = PoolPhysics.cueLevelOf(engine.cuePower)
+        autoInfoV?.text = when {
+            engine.cuePowerMeasured && isAr -> "المقاسة من ضرباتك: $lv / 10"
+            engine.cuePowerMeasured -> "Measured from your shots: $lv / 10"
+            isAr -> "تُقاس من أول ضربة (الآن: $lv / 10)"
+            else -> "Measured on the first shot (now: $lv / 10)"
         }
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
