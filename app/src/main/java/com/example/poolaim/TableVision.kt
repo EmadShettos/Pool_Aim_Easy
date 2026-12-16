@@ -168,7 +168,7 @@ object TableVision {
                 if (n > bn) { bn = n; bv = vv }
             }
             debug?.invoke("felt achromatic v $bv share ${bn * 100 / max(1, all)}%")
-            if (bn < all * 0.4 || bv >= 190) return null
+            if (bn < all * 0.4 || bv >= 175) return null  // قماش فاتح جداً: خطوط اللعبة البيضاء لا تتميز عنه، فلا نخمّن
             val sats = ArrayList<Int>(); val vals = ArrayList<Int>()
             for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
                 val c = f.px[y * w + x]

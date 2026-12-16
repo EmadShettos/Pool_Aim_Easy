@@ -82,12 +82,43 @@ class ChetoEngine {
     private var savedGeom: TableGeom? = null
     private var savedW = 0
     private var savedH = 0
-    var onGeomSaved: ((Int, Int, TableGeom) -> Unit)? = null
+    /** عدد المعايرات من الحواف التي طابقت الأبعاد المحفوظة (تأكيدها). أبعاد مؤكدة لا تستبدلها طاولة واحدة مقروءة خطأ */
+    private var savedHits = 0
+    /** معايرات متتالية متطابقة فيما بينها تخالف المحفوظة (مرشح بديل) */
+    private var altGeom: TableGeom? = null
+    private var altHits = 0
+    var onGeomSaved: ((Int, Int, TableGeom, Int) -> Unit)? = null
 
-    fun restoreGeom(w: Int, h: Int, cx: Double, cy: Double, scale: Double) {
+    fun restoreGeom(w: Int, h: Int, cx: Double, cy: Double, scale: Double, hits: Int) {
         if (w <= 0 || h <= 0 || scale <= 0.0 || cx.isNaN() || cy.isNaN()) return
         savedW = w; savedH = h
         savedGeom = TableGeom(cx, cy, scale, 0, 0, 0)
+        savedHits = hits.coerceIn(0, 1000)
+    }
+
+    private fun sameLayout(a: TableGeom, b: TableGeom) =
+        abs(a.cx - b.cx) <= 1.5 && abs(a.cy - b.cy) <= 1.5 && abs(a.scale / b.scale - 1.0) <= 0.004
+
+    /** معايرة جديدة من حواف الطاولة: تؤكد المحفوظة، أو تستبدلها فقط إن تكررت طويلاً (تغيّر الشاشة أو تخطيط اللعبة) */
+    private fun noteEdgeGeom(w: Int, h: Int, ng: TableGeom) {
+        val sg = if (savedW == w && savedH == h) savedGeom else null
+        if (sg != null && sameLayout(sg, ng)) {
+            altGeom = null; altHits = 0
+            if (savedHits < 1000) {
+                savedHits++
+                // نحفظ التأكيد أحياناً فقط (لا كتابة كل 3 ثوانٍ)
+                if (savedHits <= 10 || savedHits % 20 == 0) onGeomSaved?.invoke(w, h, sg, savedHits)
+            }
+            return
+        }
+        val alt = altGeom
+        if (alt != null && sameLayout(alt, ng)) altHits++ else { altGeom = ng; altHits = 1 }
+        // أبعاد غير مؤكدة (أول تشغيل) تُستبدل بسرعة؛ المؤكدة لا تُستبدل إلا بعد ~5 دقائق متواصلة من الأبعاد الجديدة
+        if (sg == null || (savedHits < 5 && altHits >= 10) || altHits >= 100) {
+            savedGeom = ng; savedW = w; savedH = h; savedHits = 1
+            altGeom = null; altHits = 0
+            onGeomSaved?.invoke(w, h, ng, 1)
+        }
     }
 
     /** معامل السرعة (1 = ثوابت اللعبة). للمعايرة على تسجيلات حقيقية فقط */
@@ -213,15 +244,10 @@ class ChetoEngine {
         // 1) الطاولة (يُعاد التحقق منها كل 3 ثوانٍ)
         var g = geom
         if (g == null || now - geomAt > 3000L) {
-            val sg = if (savedW == f.w && savedH == f.h) savedGeom else null
+            // الأبعاد المحفوظة احتياطاً للطاولات التي لا تُقرأ حوافها، بعد تأكيدها على طاولة مقروءة عدة مرات
+            val sg = if (savedW == f.w && savedH == f.h && savedHits >= 3) savedGeom else null
             val ng = TableVision.calibrate(f, null, sg)
-            if (ng != null && !ng.fromSaved) {
-                // معايرة من حواف هذه الطاولة: نحفظها احتياطاً للطاولات الأخرى (فقط إن تغيّرت بقدر يُذكر)
-                if (sg == null || abs(sg.cx - ng.cx) > 0.6 || abs(sg.cy - ng.cy) > 0.6 || abs(sg.scale / ng.scale - 1.0) > 0.0015) {
-                    savedGeom = ng; savedW = f.w; savedH = f.h
-                    onGeomSaved?.invoke(f.w, f.h, ng)
-                }
-            }
+            if (ng != null && !ng.fromSaved) noteEdgeGeom(f.w, f.h, ng)
             if (ng != null) {
                 if (g == null || !g.similar(ng)) {
                     balls = emptyList(); cueIdx = -1
@@ -682,9 +708,8 @@ class ChetoEngine {
         // القياس بوحدات الطاولة: أبعاد خاطئة قليلاً (طاولة لم تُقرأ حوافها جيداً) تعطي قوة خاطئة بنفس النسبة.
         // نقيس فقط على طاولة مقروءة من حوافها وتطابق الأبعاد المحفوظة (كل الطاولات بنفس الأبعاد)
         if (g.fromSaved) return
-        savedGeom?.let { sg ->
-            if (savedW > 0 && (abs(sg.cx - g.cx) > 1.5 || abs(sg.cy - g.cy) > 1.5 || abs(sg.scale / g.scale - 1.0) > 0.004)) return
-        }
+        val sg = savedGeom ?: return
+        if (savedHits < 5 || !sameLayout(sg, g)) return
         val aim = lastAim ?: return
         val cue = balls.getOrNull(cueIdx) ?: return
         // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط (قوة خاطئة = قياس خاطئ لقوة العصا).
