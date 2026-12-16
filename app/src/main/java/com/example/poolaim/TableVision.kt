@@ -272,10 +272,18 @@ object TableVision {
         // حواف هذه الطاولة لم تُقرأ (زخارف أو إضاءة مختلفة): كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة،
         // فنأخذ أبعاداً محفوظة من معايرة سابقة على نفس الشاشة، بشرط أن يطابقها القماش الظاهر وأن تكون الجيوب الستة ثقوباً داكنة
         val sg = saved ?: return null
-        val inL = sg.left - boxL; val inR = boxR - sg.right; val inT = sg.top - boxT; val inB = boxB - sg.bottom
-        val boxOk = inL in -0.015 * boxW..0.08 * boxW && inR in -0.015 * boxW..0.08 * boxW &&
-            inT in -0.03 * boxH..0.12 * boxH && inB in -0.03 * boxH..0.12 * boxH
-        if (!boxOk) { debug?.invoke("saved geom does not match felt box"); return null }
+        // القماش يغطي مساحة اللعب المحفوظة كلها، ومنطقته ليست أصغر منها (منطقة أكبر = إطار بلون قريب من القماش، لا بأس)
+        val pw = sg.right - sg.left; val ph = sg.bottom - sg.top
+        val boxOk = boxL <= sg.left + 0.02 * pw && boxR >= sg.right - 0.02 * pw && boxT <= sg.top + 0.04 * ph && boxB >= sg.bottom - 0.04 * ph
+        var feltPts = 0; var allPts = 0
+        for (iy in 0 until 12) for (ix in 0 until 24) {
+            val x = (sg.left + pw * (0.03 + 0.94 * ix / 23.0)).roundToInt(); val y = (sg.top + ph * (0.05 + 0.90 * iy / 11.0)).roundToInt()
+            if (x !in 0 until w || y !in 0 until h) continue
+            allPts++
+            if (isFelt(f.px[y * w + x], proto)) feltPts++
+        }
+        debug?.invoke("saved geom: box ok $boxOk, felt inside $feltPts/$allPts")
+        if (!boxOk || allPts == 0 || feltPts < allPts * 0.6) return null
         val pk = doubleArrayOf(-130.8, -67.3, 0.0, -72.0, 130.8, -67.3, 130.8, 67.3, 0.0, 72.0, -130.8, 67.3)
         var darkPockets = 0
         for (p in 0 until 6) {
@@ -377,9 +385,27 @@ object TableVision {
                 if (!atMouth) continue
             }
             if (out.any { hypot(it.x - cx, it.y - cy) < minSep }) continue
+            // لون القماش حول الدائرة (مرجع محلي): كرة بلون القماش نفسه (خضراء على أخضر، حمراء على أحمر، بنفسجية على بنفسجي)
+            // يصنّفها التدرج اللوني قماشاً، لكنها تختلف عن القماش المجاور بالسطوع والتشبع. نأخذ الوسيط لتجاهل كرة ملاصقة
+            val lr = IntArray(36); val lg = IntArray(36); val lb = IntArray(36); var ln = 0
+            for (k in 0 until 18) for (rf in doubleArrayOf(1.45, 1.6)) {
+                val a = k * Math.PI / 9
+                val x = (cx + rf * R * cos(a)).roundToInt(); val y = (cy + rf * R * sin(a)).roundToInt()
+                if (x < 0 || y < 0 || x >= f.w || y >= f.h) continue
+                val c = f.px[y * w + x]
+                if (isFelt(c, g, 12)) { lr[ln] = (c shr 16) and 255; lg[ln] = (c shr 8) and 255; lb[ln] = c and 255; ln++ }
+            }
+            val hasLocal = ln >= 8
+            var mr = 0; var mg = 0; var mb = 0
+            if (hasLocal) {
+                val a1 = lr.copyOf(ln); a1.sort(); mr = a1[ln / 2]
+                val a2 = lg.copyOf(ln); a2.sort(); mg = a2[ln / 2]
+                val a3 = lb.copyOf(ln); a3.sort(); mb = a3[ln / 2]
+            }
             // داخل الدائرة: نسبة ما ليس قماشاً، ونسبة البياض، واللون الغالب
             var n = 0; var notFelt = 0; var white = 0; var rs = 0L; var gs = 0L; var bs = 0L
             var nSat = 0; var srs = 0L; var sgs = 0L; var sbs = 0L; var dark = 0
+            var far = 0; var farSat = 0; var frs = 0L; var fgs = 0L; var fbs = 0L
             val rr = R * 0.72
             val r2 = rr * rr
             for (yy in (cy - rr).toInt()..(cy + rr).toInt()) for (xx in (cx - rr).toInt()..(cx + rr).toInt()) {
@@ -394,12 +420,32 @@ object TableVision {
                 if (sat(c) >= 90 && value(c) >= 60 && !isFelt(c, g, 7)) {
                     nSat++; srs += (c shr 16) and 255; sgs += (c shr 8) and 255; sbs += c and 255
                 }
+                if (hasLocal) {
+                    val dr = ((c shr 16) and 255) - mr; val dg = ((c shr 8) and 255) - mg; val db = (c and 255) - mb
+                    if (dr * dr + dg * dg + db * db > 28 * 28) {
+                        far++
+                        if (sat(c) >= 90 && value(c) >= 60) { farSat++; frs += (c shr 16) and 255; fgs += (c shr 8) and 255; fbs += c and 255 }
+                    }
+                }
                 rs += (c shr 16) and 255; gs += (c shr 8) and 255; bs += c and 255
             }
             if (n == 0) continue
             val nf = notFelt.toDouble() / n
-            debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f white %.2f".format(cx, cy, p.v / circum, nf, white.toDouble() / n))
-            if (nf < 0.45) continue // دائرة شبحية أو حلقة: داخلها قماش
+            val nfLocal = if (hasLocal) far.toDouble() / n else 0.0
+            debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f local %.2f white %.2f".format(cx, cy, p.v / circum, nf, nfLocal, white.toDouble() / n))
+            // دائرة شبحية أو حلقة: داخلها قماش. الكرة بلون القماش: داخلها يختلف بوضوح عن القماش المجاور (لا يكفي التدرج)
+            // شروط صارمة (لا كرات وهمية على الطاولة الزرقاء): دائرة حادة، بعيدة عن الوسائد، القماش حولها متجانس،
+            // وداخلها مختلف عنه بمعظمه وبإزاحة لونية واضحة (لا ظل ولا انعكاس)
+            val awayFromCushion = cx >= g.left + R * 1.3 && cx <= g.right - R * 1.3 && cy >= g.top + R * 1.3 && cy <= g.bottom - R * 1.3
+            val meanShift = if (hasLocal) {
+                val dr = rs.toDouble() / n - mr; val dg = gs.toDouble() / n - mg; val db = bs.toDouble() / n - mb
+                sqrt(dr * dr + dg * dg + db * db)
+            } else 0.0
+            val sameHueBall = nf < 0.45 && awayFromCushion && ln >= 28 && p.v >= circum * 0.55 &&
+                nfLocal >= 0.75 && farSat >= n * 0.4 && meanShift >= 30.0 &&
+                ghostRing(f, g, cx, cy) < 0.4 && redRing(f, g, cx, cy) < 0.4  // الدائرة الشبحية داخلها قماش أغمق قليلاً
+            if (nf < 0.45 && !sameHueBall) continue
+            if (sameHueBall && nSat < farSat) { nSat = farSat; srs = frs; sgs = fgs; sbs = fbs }
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
             // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
@@ -1216,7 +1262,10 @@ object TableVision {
                 // ضربة شبه ممتلئة: خط الكرة المستهدفة يكمل بعد الدائرة بزاوية صغيرة فيحني الملاءمة؛ نعيدها حتى الدائرة فقط
                 if (!fixX.isNaN() && end > along + R * 1.5) {
                     val f2 = fitLineFree(f, ox, oy, angle, R * 1.6, along - R * 1.3, g.darkVal)
-                    if (f2 != null && f2[2] >= 15 && abs(f2[1]) <= 1.5 && abs(angDiff(f2[0], angle)) < rad(0.5)) {
+                    aimDebug?.invoke("long refit to ghost %.1f: %s".format(along, f2?.let { "%.3f off %.2f n %.0f rms %.2f".format(Math.toDegrees(it[0]), it[1], it[2], it[3]) } ?: "-"))
+                    // قطعة خط التصويب وحدها (من البيضاء حتى الدائرة) أصدق من ملاءمة شملت خط الكرة المستهدفة بعدها:
+                    // في ضربة شبه مستقيمة كان ذلك يحرف الاتجاه حتى 0.8 درجة
+                    if (f2 != null && f2[2] >= 15 && f2[3] <= 0.3 && abs(f2[1]) <= R * 0.45 && abs(angDiff(f2[0], angle)) < rad(2.0)) {
                         angle = f2[0]
                         fixX = ox - va * f2[1]; fixY = oy + ua * f2[1]
                         ex = fixX + along * cos(angle); ey = fixY + along * sin(angle)
