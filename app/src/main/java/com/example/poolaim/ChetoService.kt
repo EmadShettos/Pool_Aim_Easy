@@ -57,6 +57,8 @@ class ChetoService : Service() {
         /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
         // مفتاح جديد: القيم المحفوظة من النسخ السابقة قيست بقراءة شريط قوة خاطئة، فلا نستعيدها
         private const val PREF_CUE_POWER = "cheto_cue_power_v3"
+        /** أبعاد الطاولة من آخر معايرة ناجحة: "عرض,ارتفاع,cx,cy,scale" بأبعاد صورة الالتقاط */
+        private const val PREF_TABLE_GEOM = "cheto_table_geom_v1"
         /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
         private const val PREF_POWER_MODE = "cheto_power_mode"
         /** إغلاق تلقائي بعد هذه المدة بلا طاولة */
@@ -128,6 +130,14 @@ class ChetoService : Service() {
         // قوة العصا من آخر قياس (إن وُجد)، ثم تُقاس من جديد تلقائياً مع كل ضربة
         engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
         engine.onCuePower = { onCuePowerMeasured(it) }
+        runCatching {
+            val t = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getString(PREF_TABLE_GEOM, null)?.split(',')
+            if (t != null && t.size == 5) engine.restoreGeom(t[0].toInt(), t[1].toInt(), t[2].toDouble(), t[3].toDouble(), t[4].toDouble())
+        }
+        engine.onGeomSaved = { w, h, g ->
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
+                .putString(PREF_TABLE_GEOM, "$w,$h,${g.cx},${g.cy},${g.scale}").apply()
+        }
         val t = HandlerThread("cheto-vision").apply { start() }
         worker = t
         workerH = Handler(t.looper)

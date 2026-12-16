@@ -75,6 +75,21 @@ class ChetoEngine {
     /** يُستدعى (على نفس الخيط) عند تغيّر قوة العصا المقاسة، لحفظها وعرضها */
     var onCuePower: ((Double) -> Unit)? = null
 
+    /**
+     * أبعاد الطاولة من آخر معايرة ناجحة على نفس حجم الالتقاط. كل طاولات اللعبة بنفس الأبعاد وفي نفس مكان الشاشة؛
+     * إن لم تُقرأ حواف طاولة (زخارف أو ألوان مختلفة) نستعملها بعد التحقق من القماش والجيوب.
+     */
+    private var savedGeom: TableGeom? = null
+    private var savedW = 0
+    private var savedH = 0
+    var onGeomSaved: ((Int, Int, TableGeom) -> Unit)? = null
+
+    fun restoreGeom(w: Int, h: Int, cx: Double, cy: Double, scale: Double) {
+        if (w <= 0 || h <= 0 || scale <= 0.0 || cx.isNaN() || cy.isNaN()) return
+        savedW = w; savedH = h
+        savedGeom = TableGeom(cx, cy, scale, 0, 0, 0)
+    }
+
     /** معامل السرعة (1 = ثوابت اللعبة). للمعايرة على تسجيلات حقيقية فقط */
     var speedScale = 1.0
 
@@ -197,7 +212,15 @@ class ChetoEngine {
         // 1) الطاولة (يُعاد التحقق منها كل 3 ثوانٍ)
         var g = geom
         if (g == null || now - geomAt > 3000L) {
-            val ng = TableVision.calibrate(f)
+            val sg = if (savedW == f.w && savedH == f.h) savedGeom else null
+            val ng = TableVision.calibrate(f, null, sg)
+            if (ng != null && !ng.fromSaved) {
+                // معايرة من حواف هذه الطاولة: نحفظها احتياطاً للطاولات الأخرى (فقط إن تغيّرت بقدر يُذكر)
+                if (sg == null || abs(sg.cx - ng.cx) > 0.6 || abs(sg.cy - ng.cy) > 0.6 || abs(sg.scale / ng.scale - 1.0) > 0.0015) {
+                    savedGeom = ng; savedW = f.w; savedH = f.h
+                    onGeomSaved?.invoke(f.w, f.h, ng)
+                }
+            }
             if (ng != null) {
                 if (g == null || !g.similar(ng)) {
                     balls = emptyList(); cueIdx = -1
@@ -282,6 +305,11 @@ class ChetoEngine {
                     lastAimAt = now
                     return keep
                 }
+            }
+            // أثناء سحب القوة لا يمكن تغيير التصويب في اللعبة: قراءة تبتعد عنه أكثر من 0.3 درجة خاطئة
+            // (دائرة شبحية ملاصقة للبيضاء تكاد تختفي، أو خطوطنا تعبر خط اللعبة). نبقي التصويب ونحدّث القوة فقط
+            if (pullingNow && shown && aim != null && lastAim != null && !sAng.isNaN() && abs(angDiff(aim.angle, sAng)) > rad(0.3)) {
+                aim = lastAim
             }
             if (aim != null && !(aim.fromStick && !sStick) && !(aim.ghostX.isNaN() && !sGx.isNaN())) { worseFrames = 0; reversedFrames = 0 }
             // شبكة أمان: تغيّرت الطاولة (تحركت معظم الكرات) والخطوط ما زالت ظاهرة = خطوط قديمة: نخفيها ونقرأ من جديد

@@ -30,8 +30,14 @@ class TableGeom(
     val scale: Double,
     val feltHue: Int,
     val feltSat: Int,
-    val feltVal: Int
+    val feltVal: Int,
+    /** الأبعاد مأخوذة من معايرة محفوظة سابقة (حواف هذه الطاولة لم تُقرأ)؛ لا تُحفظ مرة أخرى */
+    val fromSaved: Boolean = false
 ) {
+    /** أغمق من القماش بوضوح (حواف خطوط اللعبة والحلقة): نسبة من سطوع القماش، فتعمل على القماش الفاتح والداكن */
+    val darkVal: Int get() = max((feltVal * 0.6).toInt(), feltVal - 35)
+    /** قماش بلا لون واضح (رمادي/أسود): يُميَّز بالسطوع لا بالتدرج اللوني */
+    val achromatic: Boolean get() = feltSat < 60
     fun pxX(x: Double) = cx + x * scale
     fun pxY(y: Double) = cy + y * scale
     fun tX(px: Double) = (px - cx) / scale
@@ -61,7 +67,9 @@ class SeenAim(
     val angle: Double, val endX: Double, val endY: Double, val length: Double, val quality: Double,
     val ghostX: Double = Double.NaN, val ghostY: Double = Double.NaN, val fromStick: Boolean = false,
     /** مركز البيضاء مصححاً على خط اللعبة نفسه (الخط يمر بمركزها الحقيقي)، أو NaN إن لم يُقس */
-    val cueFixX: Double = Double.NaN, val cueFixY: Double = Double.NaN
+    val cueFixX: Double = Double.NaN, val cueFixY: Double = Double.NaN,
+    /** اللعبة رسمت دائرة «ممنوع» الحمراء: أول كرة على الخط غير مسموح ضربها (الضربة خطأ، لكن الكرات تتحرك فعلاً) */
+    val forbidden: Boolean = false
 )
 
 class Scene(val geom: TableGeom, val balls: List<SeenBall>, val cue: SeenBall?, val aim: SeenAim?)
@@ -95,8 +103,13 @@ object TableVision {
 
     private fun isFelt(c: Int, g: TableGeom, hueTol: Int = 12): Boolean {
         val v = value(c)
-        if (v < 50) return false
         val s = sat(c)
+        if (g.achromatic) {
+            // قماش رمادي/أسود: تشبع منخفض وسطوع قريب من سطوع القماش (الكرة البيضاء أسطع بكثير، والثقوب أغمق)
+            if (s > g.feltSat + 45) return false
+            return abs(v - g.feltVal) <= max(30, (g.feltVal * 0.35).toInt())
+        }
+        if (v < min(50, g.feltVal / 3)) return false
         if (s < max(35, g.feltSat - 100)) return false
         return hueDist(hue(c), g.feltHue) <= hueTol
     }
@@ -109,33 +122,59 @@ object TableVision {
      * يجد الطاولة: لون القماش من وسط الصورة، ثم المنطقة المتصلة بنفس اللون، ثم حواف الوسائد الأربع بدقة.
      * يعيد null إذا لم تكن طاولة لعب واضحة في الصورة (قائمة، تحميل، إلخ).
      */
-    fun calibrate(f: RgbFrame, debug: ((String) -> Unit)? = null): TableGeom? {
+    fun calibrate(f: RgbFrame, debug: ((String) -> Unit)? = null, saved: TableGeom? = null): TableGeom? {
         val w = f.w; val h = f.h
         if (w < 200 || h < 100) return null
         // 1) لون القماش: أكثر تدرج لوني تكراراً في وسط الصورة
+        // كل طاولات اللعبة بنفس الأبعاد، ويختلف اللون والزخارف: القماش ملوّن (أزرق، أخضر، أحمر...) أو داكن أو رمادي/أسود
         val hist = IntArray(181)
         val x0 = (w * 0.3).toInt(); val x1 = (w * 0.7).toInt(); val y0 = (h * 0.35).toInt(); val y1 = (h * 0.65).toInt()
-        var samples = 0
+        var samples = 0; var all = 0
         for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
             val c = f.px[y * w + x]
-            if (sat(c) >= 60 && value(c) >= 60) { hist[hue(c)]++; samples++ }
+            all++
+            if (sat(c) >= 60 && value(c) >= 35) { hist[hue(c)]++; samples++ }
         }
-        if (samples < 200) return null
         var bestH = 0; var bestN = -1
         for (hh in 0 until 180) {
             var n = 0
             for (d in -3..3) n += hist[(hh + d + 180) % 180]
             if (n > bestN) { bestN = n; bestH = hh }
         }
-        debug?.invoke("felt hue $bestH share ${bestN * 100 / samples}%")
-        if (bestN < samples * 0.45) return null
-        val sats = ArrayList<Int>(); val vals = ArrayList<Int>()
-        for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
-            val c = f.px[y * w + x]
-            if (sat(c) >= 60 && value(c) >= 60 && hueDist(hue(c), bestH) <= 4) { sats.add(sat(c)); vals.add(value(c)) }
+        debug?.invoke("felt hue $bestH share ${if (samples > 0) bestN * 100 / samples else 0}% of $samples/$all")
+        val proto: TableGeom
+        if (samples >= 200 && bestN >= samples * 0.4 && bestN >= all * 0.28) {
+            val sats = ArrayList<Int>(); val vals = ArrayList<Int>()
+            for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
+                val c = f.px[y * w + x]
+                if (sat(c) >= 60 && value(c) >= 35 && hueDist(hue(c), bestH) <= 4) { sats.add(sat(c)); vals.add(value(c)) }
+            }
+            sats.sort(); vals.sort()
+            proto = TableGeom(w / 2.0, h / 2.0, 1.0, bestH, sats[sats.size / 2], vals[vals.size / 2])
+        } else {
+            // قماش بلا لون واضح: أكثر سطوع تكراراً بين البكسلات قليلة التشبع
+            val vh = IntArray(256); var low = 0
+            for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
+                val c = f.px[y * w + x]
+                if (sat(c) < 60) { vh[value(c)]++; low++ }
+            }
+            if (low < 200) return null
+            var bv = 0; var bn = -1
+            for (vv in 20 until 236) {
+                var n = 0
+                for (d in -12..12) n += vh[(vv + d).coerceIn(0, 255)]
+                if (n > bn) { bn = n; bv = vv }
+            }
+            debug?.invoke("felt achromatic v $bv share ${bn * 100 / max(1, all)}%")
+            if (bn < all * 0.4 || bv >= 190) return null
+            val sats = ArrayList<Int>(); val vals = ArrayList<Int>()
+            for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
+                val c = f.px[y * w + x]
+                if (sat(c) < 60 && abs(value(c) - bv) <= 12) { sats.add(sat(c)); vals.add(value(c)) }
+            }
+            sats.sort(); vals.sort()
+            proto = TableGeom(w / 2.0, h / 2.0, 1.0, 0, min(59, sats[sats.size / 2]), vals[vals.size / 2])
         }
-        sats.sort(); vals.sort()
-        val proto = TableGeom(w / 2.0, h / 2.0, 1.0, bestH, sats[sats.size / 2], vals[vals.size / 2])
 
         // 2) المنطقة المتصلة بلون القماش (على شبكة مخفّضة) لمعرفة حدود الطاولة التقريبية
         val step = 4
@@ -173,13 +212,16 @@ object TableVision {
         fun v(x: Int, y: Int): Int = if (x in 0 until w && y in 0 until h) value(f.px[y * w + x]) else 0
         // من خارج الطاولة نحو الداخل: أول بكسل لامع يليه ظل داكن = شفة الوسادة.
         // البحث من الخارج يجعل أي خط مرسوم على القماش (خط التصويب أو خطوطنا) لا يؤثر، لأنه داخل الشفة.
-        val dark = proto.feltVal - 40
+        // العتبات نسبة إلى سطوع القماش (الطاولة الزرقاء: قماش 204 → شفة ≥175، ظل ≤164، قفزة ≥55 كما كانت)
+        val dark = max((proto.feltVal * 0.55).toInt(), proto.feltVal - 40)
+        val lipMin = min(175, (proto.feltVal * 0.86).toInt())
+        val jump = min(55, (proto.feltVal * 0.27).toInt())
         fun edge(fromOut: Int, toIn: Int, fixed: Int, horizontalScan: Boolean): Double? {
             val dir = if (toIn > fromOut) 1 else -1
             var i = fromOut
             while (i != toIn) {
                 val cur = if (horizontalScan) v(i, fixed) else v(fixed, i)
-                if (cur >= 175) {
+                if (cur >= lipMin) {
                     val in1 = if (horizontalScan) v(i + dir, fixed) else v(fixed, i + dir)
                     val in2 = if (horizontalScan) v(i + 2 * dir, fixed) else v(fixed, i + 2 * dir)
                     // بعد الشفة ظل يبقى أغمق بوضوح من القماش لعدة بكسلات؛
@@ -187,8 +229,8 @@ object TableVision {
                     var shade = 0
                     for (k in 3..6) shade += if (horizontalScan) v(i + k * dir, fixed) else v(fixed, i + k * dir)
                     if (shade / 4 <= dark) {
-                        if (cur - in1 >= 55 && in1 <= dark) return i + dir * 0.5
-                        if (cur - in2 >= 55 && in2 <= dark && in1 < cur) return i + dir * 1.0
+                        if (cur - in1 >= jump && in1 <= dark) return i + dir * 0.5
+                        if (cur - in2 >= jump && in2 <= dark && in1 < cur) return i + dir * 1.0
                     }
                 }
                 i += dir
@@ -218,15 +260,36 @@ object TableVision {
             edge(boxR + 6, boxR - depthX, y, true)?.let { rights.add(it) }
         }
         debug?.invoke("edges top=$tops bottom=$bots left=$lefts right=$rights")
-        val t = median(tops) ?: return null
-        val b = median(bots) ?: return null
-        val l = median(lefts) ?: return null
-        val r = median(rights) ?: return null
-        val sx = (r - l) / 254.0
-        val sy = (b - t) / 127.0
-        if (sx <= 0 || sy <= 0 || abs(sx - sy) / sx > 0.025) return null
-        val scale = (sx * 254.0 + sy * 127.0) / (254.0 + 127.0)
-        return TableGeom((l + r) / 2.0, (t + b) / 2.0, scale, proto.feltHue, proto.feltSat, proto.feltVal)
+        val t = median(tops); val b = median(bots); val l = median(lefts); val r = median(rights)
+        if (t != null && b != null && l != null && r != null) {
+            val sx = (r - l) / 254.0
+            val sy = (b - t) / 127.0
+            if (sx > 0 && sy > 0 && abs(sx - sy) / sx <= 0.025) {
+                val scale = (sx * 254.0 + sy * 127.0) / (254.0 + 127.0)
+                return TableGeom((l + r) / 2.0, (t + b) / 2.0, scale, proto.feltHue, proto.feltSat, proto.feltVal)
+            }
+        }
+        // حواف هذه الطاولة لم تُقرأ (زخارف أو إضاءة مختلفة): كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة،
+        // فنأخذ أبعاداً محفوظة من معايرة سابقة على نفس الشاشة، بشرط أن يطابقها القماش الظاهر وأن تكون الجيوب الستة ثقوباً داكنة
+        val sg = saved ?: return null
+        val inL = sg.left - boxL; val inR = boxR - sg.right; val inT = sg.top - boxT; val inB = boxB - sg.bottom
+        val boxOk = inL in -0.015 * boxW..0.08 * boxW && inR in -0.015 * boxW..0.08 * boxW &&
+            inT in -0.03 * boxH..0.12 * boxH && inB in -0.03 * boxH..0.12 * boxH
+        if (!boxOk) { debug?.invoke("saved geom does not match felt box"); return null }
+        val pk = doubleArrayOf(-130.8, -67.3, 0.0, -72.0, 130.8, -67.3, 130.8, 67.3, 0.0, 72.0, -130.8, 67.3)
+        var darkPockets = 0
+        for (p in 0 until 6) {
+            val px = sg.pxX(pk[p * 2]).roundToInt(); val py = sg.pxY(pk[p * 2 + 1]).roundToInt()
+            var sum = 0; var n = 0
+            for (dy in -3..3) for (dx in -3..3) {
+                val x = px + dx; val y = py + dy
+                if (x in 0 until w && y in 0 until h) { sum += value(f.px[y * w + x]); n++ }
+            }
+            if (n > 0 && sum / n < max(70, (proto.feltVal * 0.45).toInt())) darkPockets++
+        }
+        debug?.invoke("saved geom: box ok, dark pockets $darkPockets/6")
+        if (darkPockets < 5) return null
+        return TableGeom(sg.cx, sg.cy, sg.scale, proto.feltHue, proto.feltSat, proto.feltVal, fromSaved = true)
     }
 
     // ---------- الكرات ----------
@@ -563,7 +626,7 @@ object TableVision {
 
     private fun gameLineRun(f: RgbFrame, g: TableGeom, cx: Double, cy: Double, a: Double, r0: Double, rMax: Double, maxGap: Double, lead: Double): Double {
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
-        val dark = g.feltVal - 35
+        val dark = g.darkVal
         var r = r0
         var first = -1.0; var end = r0; var gap = 0.0
         while (r < rMax) {
@@ -716,7 +779,7 @@ object TableVision {
      */
     private fun ghostRing(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
         val R = g.ballR
-        val dark = g.feltVal - 35
+        val dark = g.darkVal
         // داخل الحلقة قماش (تعبره خطوط اللعبة فقط): إن كان أبيض في معظمه فهذه كرة بيضاء لا حلقة
         var inner = 0
         for (k in 0 until 24) {
@@ -740,6 +803,57 @@ object TableVision {
             if (sc > best) best = sc
         }
         return best
+    }
+
+    /**
+     * دائرة «ممنوع» الحمراء (⊘): ترسمها اللعبة بدل الدائرة البيضاء حين تكون أول كرة على خط التصويب غير مسموحة
+     * (الكرة السوداء مبكراً أو كرة الخصم). حلقة حمراء بنصف قطر الكرة وداخلها قماش يعبره خط مائل،
+     * لا قرص أحمر ممتلئ (الكرة الحمراء). لا خطوط بعدها (لا خط للكرة المستهدفة ولا لانحراف البيضاء).
+     */
+    private fun redRing(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
+        val R = g.ballR
+        fun red(px: Double, py: Double): Boolean {
+            val ix = px.roundToInt(); val iy = py.roundToInt()
+            if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return false
+            val c = f.px[iy * f.w + ix]
+            val r = (c shr 16) and 255; val gg = (c shr 8) and 255; val b = c and 255
+            return r >= 120 && r - max(gg, b) >= 80
+        }
+        var inner = 0
+        for (k in 0 until 16) { val a = k * Math.PI / 8 + 0.1; if (red(x + 0.5 * R * cos(a), y + 0.5 * R * sin(a))) inner++ }
+        if (inner > 6) return 0.0
+        var best = 0.0
+        for (rad in doubleArrayOf(0.9, 0.97, 1.04)) {
+            var hit = 0
+            for (k in 0 until 40) { val a = k * Math.PI / 20; if (red(x + rad * R * cos(a), y + rad * R * sin(a))) hit++ }
+            best = max(best, hit / 40.0)
+        }
+        return best
+    }
+
+    /** أفضل مركز لدائرة «ممنوع» حمراء على خط التصويب قرب نهايته (rA..rB من الأصل) */
+    private fun redRingOnLine(f: RgbFrame, g: TableGeom, ox: Double, oy: Double, a: Double, rA: Double, rB: Double): Ring? {
+        val ua = cos(a); val va = sin(a)
+        // مسح خشن أولاً (أرخص بكثير): أغلب الحالات لا دائرة حمراء فيها
+        var cs = 0.0; var cr = 0.0
+        var rr = max(rA, g.ballR * 1.5)
+        while (rr <= rB) {
+            val sc = redRing(f, g, ox + rr * ua, oy + rr * va)
+            if (sc > cs) { cs = sc; cr = rr }
+            rr += 2.0
+        }
+        if (cs < 0.35) return null
+        var bs = 0.0; var bx = 0.0; var by = 0.0
+        rr = max(max(rA, g.ballR * 1.5), cr - 2.5)
+        while (rr <= min(rB, cr + 2.5)) {
+            for (o in doubleArrayOf(-1.5, -0.75, 0.0, 0.75, 1.5)) {
+                val x = ox + rr * ua - o * va; val y = oy + rr * va + o * ua
+                val sc = redRing(f, g, x, y)
+                if (sc > bs) { bs = sc; bx = x; by = y }
+            }
+            rr += 0.5
+        }
+        return if (bs >= 0.6) Ring(bx, by, bs) else null
     }
 
     private class Ring(val x: Double, val y: Double, val score: Double)
@@ -1041,10 +1155,10 @@ object TableVision {
         }
         var end = trackEnd(cue.x, cue.y, fineA)
         // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم خط يمر بمركز البيضاء
-        var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
+        var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.darkVal)
         // الاتجاه من الخط نفسه (ملاءمة حرة) لا من مركزنا للبيضاء؛ ومركز البيضاء الحقيقي على هذا الخط
         var fixX = Double.NaN; var fixY = Double.NaN
-        val fl = fitLineFree(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
+        val fl = fitLineFree(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.darkVal)
         if (fl != null && fl[2] >= 15 && abs(fl[1]) <= R * 0.45 && abs(angDiff(fl[0], angle)) < rad(2.0)) {
             angle = fl[0]
             fixX = cue.x - sin(fineA) * fl[1]; fixY = cue.y + cos(fineA) * fl[1]
@@ -1101,7 +1215,7 @@ object TableVision {
                 gx = ex; gy = ey
                 // ضربة شبه ممتلئة: خط الكرة المستهدفة يكمل بعد الدائرة بزاوية صغيرة فيحني الملاءمة؛ نعيدها حتى الدائرة فقط
                 if (!fixX.isNaN() && end > along + R * 1.5) {
-                    val f2 = fitLineFree(f, ox, oy, angle, R * 1.6, along - R * 1.3, g.feltVal - 35)
+                    val f2 = fitLineFree(f, ox, oy, angle, R * 1.6, along - R * 1.3, g.darkVal)
                     if (f2 != null && f2[2] >= 15 && abs(f2[1]) <= 1.5 && abs(angDiff(f2[0], angle)) < rad(0.5)) {
                         angle = f2[0]
                         fixX = ox - va * f2[1]; fixY = oy + ua * f2[1]
@@ -1112,7 +1226,18 @@ object TableVision {
                 }
             }
         }
-        return SeenAim(angle, ex, ey, hypot(ex - ox, ey - oy), fineS, gx, gy, cueFixX = fixX, cueFixY = fixY)
+        // لا دائرة بيضاء: هل تنتهي الخط بدائرة «ممنوع» الحمراء؟ الخط القصير المنتهي بها دليل قوي على التصويب
+        if (gx.isNaN()) {
+            redRingOnLine(f, g, ox, oy, angle, end - R * 0.5, end + R * 2.2)?.let { rg ->
+                val along = (rg.x - ox) * cos(angle) + (rg.y - oy) * sin(angle)
+                val ux = ox + along * cos(angle); val uy = oy + along * sin(angle)
+                aimDebug?.invoke("long red ring at %.1f score %.2f".format(along, rg.score))
+                return SeenAim(angle, ux, uy, along, max(fineS, 0.85), ux, uy, cueFixX = fixX, cueFixY = fixY, forbidden = true)
+            }
+        }
+        // خط بلا حافتين داكنتين ليس خط اللعبة (قد يكون خطنا الأبيض المرسوم): نخفض ثقته كي يغلبه خط اللعبة الحقيقي
+        val q = if (fl == null) fineS * 0.75 else fineS
+        return SeenAim(angle, ex, ey, hypot(ex - ox, ey - oy), q, gx, gy, cueFixX = fixX, cueFixY = fixY)
     }
 
     /** الخط القصير: الدائرة الشبحية قريبة من البيضاء؛ نجدها على امتداد الخط ونأخذ الاتجاه من مركزها. */
@@ -1130,12 +1255,18 @@ object TableVision {
             }
             r += 1.0
         }
-        if (bs < 0.55) return null
-        val rg0 = bestRingNear(f, g, bx, by, 1.5, 0.25)
-        if (rg0.score < 0.6) return null
-        val rc = refineRingCenter(f, g, rg0.x, rg0.y)
-        val rg = if (rc != null) Ring(rc[0], rc[1], rg0.score) else rg0
-        aimDebug?.invoke("shortAim a %.3f ring (%.2f,%.2f) -> (%.2f,%.2f) s %.2f".format(Math.toDegrees(a), rg0.x, rg0.y, rg.x, rg.y, rg.score))
+        var forbidden = false
+        val rg: Ring
+        val rg0 = if (bs >= 0.55) bestRingNear(f, g, bx, by, 1.5, 0.25) else null
+        if (rg0 != null && rg0.score >= 0.6) {
+            val rc = refineRingCenter(f, g, rg0.x, rg0.y)
+            rg = if (rc != null) Ring(rc[0], rc[1], rg0.score) else rg0
+        } else {
+            // دائرة «ممنوع» الحمراء بدل البيضاء (أول كرة غير مسموحة)
+            rg = redRingOnLine(f, g, cue.x, cue.y, a, max(R * 1.5, R * 1.08 + run - R * 0.5), R * 1.08 + run + R * 2.2) ?: return null
+            forbidden = true
+        }
+        aimDebug?.invoke("shortAim a %.3f ring (%.2f,%.2f) s %.2f%s".format(Math.toDegrees(a), rg.x, rg.y, rg.score, if (forbidden) " red" else ""))
         val d = hypot(rg.x - cue.x, rg.y - cue.y)
         if (d < R * 1.5) return null
         var ang = atan2(rg.y - cue.y, rg.x - cue.x)
@@ -1143,7 +1274,7 @@ object TableVision {
         // الخط القصير الظاهر بين البيضاء والدائرة يمر بمركز البيضاء الحقيقي: نصحح به موضعها عمودياً ثم نأخذ الاتجاه
         // من المركز المصحح إلى مركز الدائرة (نقطتان دقيقتان) بدل مركز الدائرة المرسومة حول البيضاء (خطؤه حتى بكسل)
         var fixX = Double.NaN; var fixY = Double.NaN
-        val fl = fitLineFree(f, cue.x, cue.y, ang, R * 1.5, d - R * 1.35, g.feltVal - 35, 4.0)
+        val fl = fitLineFree(f, cue.x, cue.y, ang, R * 1.5, d - R * 1.35, g.darkVal, 4.0)
         if (fl != null) {
             val nx = -sin(ang); val ny = cos(ang)
             val offAtRing = fl[1] + kotlin.math.tan(fl[0] - ang) * d
@@ -1152,7 +1283,7 @@ object TableVision {
                 ang = atan2(rg.y - fixY, rg.x - fixX)
             }
         }
-        return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y, cueFixX = fixX, cueFixY = fixY)
+        return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y, cueFixX = fixX, cueFixY = fixY, forbidden = forbidden)
     }
 
     /**
@@ -1309,7 +1440,7 @@ object TableVision {
         // اتجاه الكرة المستهدفة من خطوط اللعبة: كل تقدير بوزن عكس مربع خطئه المتوقع (درجات، مقيس على ضربات حقيقية).
         // الملاءمة الحرة للخط أدق بكثير من خط يُجبر على المرور بمركز كرة مكتشفة (مركز الكرة الملونة يخطئ حتى 1.5 بكسل).
         // خط الكرة المستهدفة على استقامة مركز الدائرة الشبحية (خط المراكز)، وخط انحراف البيضاء يبدأ منه أيضاً
-        val dark = g.feltVal - 35
+        val dark = g.darkVal
         var sumW = 0.0; var sumD = 0.0
         fun add(a: Double, sigmaDeg: Double) { val w = 1.0 / (sigmaDeg * sigmaDeg); sumW += w; sumD += w * angDiff(a, n0) }
         var objFree = false; var cueFree = false
