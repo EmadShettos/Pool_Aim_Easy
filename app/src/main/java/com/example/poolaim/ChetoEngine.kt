@@ -134,6 +134,8 @@ class ChetoEngine {
     // الكرات (تُكتشف على صورة نظيفة، وتبقى ثابتة أثناء التصويب)
     private var balls: List<SeenBall> = emptyList()
     private var cueIdx = -1
+    /** مركز البيضاء الحالي مأخوذ من خط اللعبة (أدق من ملاءمة دائرتها) */
+    private var cueOnLine = false
     private var ballsAt = 0L
 
     // حالة العرض
@@ -176,7 +178,7 @@ class ChetoEngine {
 
     fun reset() {
         trk = false
-        geom = null; balls = emptyList(); cueIdx = -1; shown = false; forceSim = true; sAng = Double.NaN
+        geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; forceSim = true; sAng = Double.NaN
         barX = -1; restN = 0; restPos = 0; barBottom = Double.NaN; prevRaw = Double.NaN
     }
 
@@ -242,11 +244,28 @@ class ChetoEngine {
             // بكسل واحد خطأ = درجة كاملة على خط تصويب قصير نحو الوسادة. لا نغيّره لأقل من 0.2 بكسل (لا ارتعاش)
             balls.getOrNull(cueIdx)?.let { c ->
                 val rc = TableVision.refineCueCenter(f, geo, c)
-                if (rc !== c && hypot(rc.x - c.x, rc.y - c.y) > 0.2) {
+                // مركز وُضع على خط اللعبة نفسه أدق من ملاءمة الدائرة (خطؤها حتى بكسل): لا تعيده إلا حركة حقيقية للكرة
+                if (rc !== c && hypot(rc.x - c.x, rc.y - c.y) > (if (cueOnLine) 1.2 else 0.2)) {
                     val nb = balls.toMutableList(); nb[cueIdx] = rc; balls = nb
+                    cueOnLine = false
                 }
             }
             aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
+            // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه (إسقاط عمودي). مع تغيّر اتجاه التصويب تتقاطع الخطوط في المركز الحقيقي
+            aim?.let { a ->
+                val c = balls.getOrNull(cueIdx)
+                if (c != null && !a.cueFixX.isNaN()) {
+                    val d = hypot(a.cueFixX - c.x, a.cueFixY - c.y)
+                    if (d <= geo.ballR * 0.25) {
+                        if (d > 0.12) {
+                            val nb = balls.toMutableList()
+                            nb[cueIdx] = SeenBall(a.cueFixX, a.cueFixY, c.color, c.white, c.score, c.lineColor)
+                            balls = nb
+                        }
+                        cueOnLine = true
+                    }
+                }
+            }
             if (debugPull) trackDebug?.invoke("det " + (aim?.let { "%.3f q%.2f len %.0f st=%s".format(Math.toDegrees(it.angle), it.quality, it.length, it.fromStick) } ?: "null") + " hint %.3f sAng %.3f".format(Math.toDegrees(hint), Math.toDegrees(sAng)))
             // أي قراءة (حتى الأضعف) تعني أن اللاعب ما زال يصوّب
             if (aim == null) aimMiss++ else aimMiss = 0
@@ -624,6 +643,7 @@ class ChetoEngine {
         tableChanged = false
         misses.clear(); pendingAdd = emptyList(); pendingSeen = 0
         cueIdx = if (sc.cue != null) nb.indexOf(sc.cue) else -1
+        cueOnLine = sc.aim != null && !sc.aim.cueFixX.isNaN()
     }
 
     // ---------- قوة العصا تلقائياً ----------

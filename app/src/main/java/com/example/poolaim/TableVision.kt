@@ -59,7 +59,9 @@ class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: 
  */
 class SeenAim(
     val angle: Double, val endX: Double, val endY: Double, val length: Double, val quality: Double,
-    val ghostX: Double = Double.NaN, val ghostY: Double = Double.NaN, val fromStick: Boolean = false
+    val ghostX: Double = Double.NaN, val ghostY: Double = Double.NaN, val fromStick: Boolean = false,
+    /** مركز البيضاء مصححاً على خط اللعبة نفسه (الخط يمر بمركزها الحقيقي)، أو NaN إن لم يُقس */
+    val cueFixX: Double = Double.NaN, val cueFixY: Double = Double.NaN
 )
 
 class Scene(val geom: TableGeom, val balls: List<SeenBall>, val cue: SeenBall?, val aim: SeenAim?)
@@ -581,6 +583,83 @@ object TableVision {
         return if (first < 0) 0.0 else end - r0
     }
 
+    /**
+     * خط اللعبة الأبيض بملاءمة حرة (ميل + إزاحة)، دون افتراض أنه يمر بمركزنا للبيضاء.
+     * الخط هو مسار مركز البيضاء الحقيقي، ودقته (مئات العينات، انحراف ~0.05 بكسل) أعلى بكثير من مركز أي دائرة نقيسها:
+     * خطأ أقل من بكسل في مركز البيضاء كان يحرف التصويب حتى 0.4 درجة (قيس على تسجيلات حقيقية: 19 من 54 ضربة > 0.1 درجة).
+     * العينة = منتصف القلب الأبيض بين عبورين مستكملين لنصف المسافة بين قمته والحافة الداكنة، ويُشترط وجود الحافتين الداكنتين
+     * (خطوطنا المرسومة بلا حواف داكنة فلا تُحتسب). ثم ملاءمة بالمربعات الصغرى مع إسقاط الشواذ.
+     * يعيد [الزاوية، إزاحة الخط عمودياً على a عند r=0، عدد العينات، جذر متوسط مربع البواقي] أو null.
+     */
+    private fun fitLineFree(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double, dark: Int, win: Double = 6.0): DoubleArray? {
+        if (rB - rA < 24.0) return null
+        val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+        val cap = ((rB - rA) / 1.5).toInt() + 2
+        val rrs = DoubleArray(cap); val offs = DoubleArray(cap); var m = 0
+        val nK = (win * 4).toInt()
+        val vals = DoubleArray(2 * nK + 1)
+        var rr = rA
+        while (rr < rB && m < cap) {
+            val bx = cx + rr * ca; val by = cy + rr * sa
+            var peak = -1; var pv = -1.0
+            for (k in 0..2 * nK) {
+                val o = (k - nK) * 0.25
+                val v = minChannelAt(f, bx + o * nx, by + o * ny)
+                vals[k] = v
+                if (v > pv) { pv = v; peak = k }
+            }
+            if (pv >= 170.0 && peak > 4 && peak < 2 * nK - 4 &&
+                whiteAt(f, bx + (peak - nK) * 0.25 * nx, by + (peak - nK) * 0.25 * ny)) {
+                // أدنى قيمة على كل جانب قرب القلب (الحافة الداكنة)
+                var loK = peak; while (loK > 0 && vals[loK - 1] < vals[loK] + 0.01) loK--
+                var hiK = peak; while (hiK < 2 * nK && vals[hiK + 1] < vals[hiK] + 0.01) hiK++
+                val vLo = vals[loK]; val vHi = vals[hiK]
+                val oLo = (loK - nK) * 0.25; val oHi = (hiK - nK) * 0.25
+                // الحافتان داكنتان فعلاً (سطوع أقل من القماش): خط اللعبة، لا خطوطنا المرسومة ولا حافة كرة
+                val okEdges = loK > 0 && hiK < 2 * nK && oHi - oLo <= 9.0 &&
+                    valueAt(f, bx + oLo * nx, by + oLo * ny) in 1 until dark &&
+                    valueAt(f, bx + oHi * nx, by + oHi * ny) in 1 until dark
+                if (okEdges) {
+                    val tL = (pv + vLo) / 2; val tH = (pv + vHi) / 2
+                    var k1 = peak; while (k1 > loK && vals[k1 - 1] >= tL) k1--
+                    var k2 = peak; while (k2 < hiK && vals[k2 + 1] >= tH) k2++
+                    if (k1 > loK && k2 < hiK) {
+                        val eL = (k1 - nK) * 0.25 - 0.25 * (vals[k1] - tL) / (vals[k1] - vals[k1 - 1])
+                        val eH = (k2 - nK) * 0.25 + 0.25 * (vals[k2] - tH) / (vals[k2] - vals[k2 + 1])
+                        val width = eH - eL
+                        if (width in 0.75..5.0) { rrs[m] = rr; offs[m] = (eL + eH) / 2; m++ }
+                    }
+                }
+            }
+            rr += 1.5
+        }
+        if (m < 12) return null
+        val use = BooleanArray(m) { true }
+        var s = 0.0; var c0 = 0.0; var rms = 0.0; var used = m
+        for (iter in 0 until 4) {
+            var n = 0.0; var sr = 0.0; var srr = 0.0; var so = 0.0; var sro = 0.0
+            for (i in 0 until m) if (use[i]) { n += 1; sr += rrs[i]; srr += rrs[i] * rrs[i]; so += offs[i]; sro += rrs[i] * offs[i] }
+            val den = n * srr - sr * sr
+            if (n < 12 || abs(den) < 1e-9) return null
+            s = (n * sro - sr * so) / den
+            c0 = (so - s * sr) / n
+            var ss = 0.0
+            for (i in 0 until m) if (use[i]) { val r = offs[i] - c0 - s * rrs[i]; ss += r * r }
+            rms = sqrt(ss / n)
+            val lim = max(0.3, 3 * rms)
+            var changed = false; used = 0
+            for (i in 0 until m) {
+                val r = abs(offs[i] - c0 - s * rrs[i])
+                val u = r <= lim
+                if (u != use[i]) { use[i] = u; changed = true }
+                if (u) used++
+            }
+            if (!changed) break
+        }
+        if (used < max(12, (m * 0.6).toInt())) return null
+        return doubleArrayOf(a + kotlin.math.atan(s), c0, used.toDouble(), rms)
+    }
+
     /** يحسّن زاوية خط أبيض يمر بالنقطة (cx,cy): مركز الخط عرضياً على طوله، ثم ملاءمة خط مستقيم يمر بالنقطة. */
     private fun refineThrough(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double, dark: Int = -1): Double {
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
@@ -673,26 +752,42 @@ object TableVision {
         var cx = b.x; var cy = b.y
         val n = 48
         val rs = DoubleArray(n); val ok = BooleanArray(n)
-        repeat(3) {
-            // عتبة الحافة: منتصف ما بين داخل الكرة وخارجها
-            val inner = DoubleArray(n); val outer = DoubleArray(n)
-            for (k in 0 until n) {
-                val a = k * Math.PI * 2 / n
-                inner[k] = minChannelAt(f, cx + 0.45 * R * cos(a), cy + 0.45 * R * sin(a))
-                outer[k] = minChannelAt(f, cx + 1.45 * R * cos(a), cy + 1.45 * R * sin(a))
+        var rFit = R
+        // مراحل خشنة بعتبة واحدة للكرة كلها (تجد الحافة حتى من مركز بعيد نسبياً)، ثم مراحل دقيقة بعتبة لكل شعاع:
+        // أسفل الكرة أغمق (ظلال اللعبة ثلاثية الأبعاد)، فالعتبة الواحدة تعبر داخل الحافة هناك وتنقل المركز للأعلى ~0.75 بكسل
+        for (pass in 0 until 6) {
+            val local = pass >= 3
+            var thrG = 0.0
+            if (!local) {
+                val inner = DoubleArray(n); val outer = DoubleArray(n)
+                for (k in 0 until n) {
+                    val a = k * Math.PI * 2 / n
+                    inner[k] = minChannelAt(f, cx + 0.45 * R * cos(a), cy + 0.45 * R * sin(a))
+                    outer[k] = minChannelAt(f, cx + 1.45 * R * cos(a), cy + 1.45 * R * sin(a))
+                }
+                val inS = inner.sortedArray(); val outS = outer.sortedArray()
+                val vin = inS[n / 2]; val vout = outS[n / 2]
+                if (vin - vout < 60) return b
+                thrG = (vin + vout) / 2
             }
-            val inS = inner.sortedArray(); val outS = outer.sortedArray()
-            val vin = inS[n / 2]; val vout = outS[n / 2]
-            if (vin - vout < 60) return b
-            val thr = (vin + vout) / 2
             var good = 0
             for (k in 0 until n) {
                 val a = k * Math.PI * 2 / n
                 val c = cos(a); val s = sin(a)
                 ok[k] = false
-                var r = R * 0.6
+                var r: Double; val rEnd: Double; val thr: Double
+                if (local) {
+                    // نصف المسافة بين لون الكرة عند حافتها ولون القماش خارجها، على هذا الشعاع نفسه
+                    val vIn = minChannelAt(f, cx + (rFit - 2.0) * c, cy + (rFit - 2.0) * s)
+                    val vOut = minChannelAt(f, cx + (rFit + 2.5) * c, cy + (rFit + 2.5) * s)
+                    if (vIn - vOut < 50) continue
+                    thr = (vIn + vOut) / 2
+                    r = rFit - 2.0; rEnd = rFit + 2.5
+                } else {
+                    thr = thrG; r = R * 0.55; rEnd = R * 1.45
+                }
                 var prev = minChannelAt(f, cx + r * c, cy + r * s)
-                while (r < R * 1.4) {
+                while (r < rEnd) {
                     val r2 = r + 0.25
                     val v = minChannelAt(f, cx + r2 * c, cy + r2 * s)
                     if (prev >= thr && v < thr) {
@@ -703,27 +798,54 @@ object TableVision {
                     prev = v; r = r2
                 }
             }
-            if (good < 24) return b
-            val sorted = DoubleArray(good); var j = 0
-            for (k in 0 until n) if (ok[k]) sorted[j++] = rs[k]
-            sorted.sort()
-            val med = sorted[good / 2]
-            var s11 = 0.0; var s12 = 0.0; var s13 = 0.0; var s22 = 0.0; var s23 = 0.0; var s33 = 0.0
-            var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var m = 0
-            for (k in 0 until n) {
-                if (!ok[k] || abs(rs[k] - med) > R * 0.08) continue
-                val a = k * Math.PI * 2 / n
-                val c = cos(a); val s = sin(a)
-                s11 += 1.0; s12 += c; s13 += s; s22 += c * c; s23 += c * s; s33 += s * s
-                b1 += rs[k]; b2 += rs[k] * c; b3 += rs[k] * s; m++
+            if (good < 24) return if (local && pass > 3) SeenBall(cx, cy, b.color, b.white, b.score, b.lineColor) else b
+            // دائرة بالمربعات الصغرى (نموذج خطي: r = r0 + ex·cos + ey·sin)، ثم إسقاط الأشعة الشاذة بحسب بقاياها
+            // (الخط، العصا، كرة ملاصقة) وإعادة الملاءمة. البقايا لا الوسيط: من مركز بعيد تختلف الأنصاف أقطار كثيراً
+            val use = BooleanArray(n) { ok[it] }
+            if (local) {
+                // قرب المركز الصحيح: البداية من الأشعة القريبة من الوسيط (أقوى أمام كرة ملاصقة أو وسادة قريبة)
+                val sorted = DoubleArray(good); var j = 0
+                for (k in 0 until n) if (ok[k]) sorted[j++] = rs[k]
+                sorted.sort()
+                val med = sorted[good / 2]
+                for (k in 0 until n) if (ok[k] && abs(rs[k] - med) > R * 0.06) use[k] = false
             }
-            if (m < 20) return b
-            val det = s11 * (s22 * s33 - s23 * s23) - s12 * (s12 * s33 - s23 * s13) + s13 * (s12 * s23 - s22 * s13)
-            if (abs(det) < 1e-9) return b
-            val ex = (s11 * (b2 * s33 - s23 * b3) - b1 * (s12 * s33 - s23 * s13) + s13 * (s12 * b3 - b2 * s13)) / det
-            val ey = (s11 * (s22 * b3 - b2 * s23) - s12 * (s12 * b3 - b2 * s13) + b1 * (s12 * s23 - s22 * s13)) / det
+            var r0 = 0.0; var ex = 0.0; var ey = 0.0
+            for (iter in 0 until 3) {
+                var s11 = 0.0; var s12 = 0.0; var s13 = 0.0; var s22 = 0.0; var s23 = 0.0; var s33 = 0.0
+                var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var m = 0
+                for (k in 0 until n) {
+                    if (!use[k]) continue
+                    val a = k * Math.PI * 2 / n
+                    val c = cos(a); val s = sin(a)
+                    s11 += 1.0; s12 += c; s13 += s; s22 += c * c; s23 += c * s; s33 += s * s
+                    b1 += rs[k]; b2 += rs[k] * c; b3 += rs[k] * s; m++
+                }
+                if (m < 20) return b
+                val det = s11 * (s22 * s33 - s23 * s23) - s12 * (s12 * s33 - s23 * s13) + s13 * (s12 * s23 - s22 * s13)
+                if (abs(det) < 1e-9) return b
+                r0 = (b1 * (s22 * s33 - s23 * s23) - s12 * (b2 * s33 - s23 * b3) + s13 * (b2 * s23 - s22 * b3)) / det
+                ex = (s11 * (b2 * s33 - s23 * b3) - b1 * (s12 * s33 - s23 * s13) + s13 * (s12 * b3 - b2 * s13)) / det
+                ey = (s11 * (s22 * b3 - b2 * s23) - s12 * (s12 * b3 - b2 * s13) + b1 * (s12 * s23 - s22 * s13)) / det
+                var ss = 0.0; var cnt = 0
+                for (k in 0 until n) if (use[k]) {
+                    val a = k * Math.PI * 2 / n
+                    val res = rs[k] - r0 - ex * cos(a) - ey * sin(a); ss += res * res; cnt++
+                }
+                val lim = max(R * (if (local) 0.05 else 0.08), 2.5 * sqrt(ss / max(1, cnt)))
+                var changed = false
+                for (k in 0 until n) if (ok[k]) {
+                    val a = k * Math.PI * 2 / n
+                    val u = abs(rs[k] - r0 - ex * cos(a) - ey * sin(a)) <= lim
+                    if (u != use[k]) { use[k] = u; changed = true }
+                }
+                if (!changed) break
+            }
             cx += ex; cy += ey
-            if (hypot(cx - b.x, cy - b.y) > R * 0.2) return b
+            if (r0 in R * 0.8..R * 1.2) rFit = r0
+            // مركز محفوظ قديم (البيضاء نُقلت باليد) قد يبعد عدة بكسلات: نسمح بتصحيح حتى 0.45 نصف قطر
+            if (hypot(cx - b.x, cy - b.y) > R * 0.45) return b
+            if (local && hypot(ex, ey) < 0.01) break
         }
         return SeenBall(cx, cy, b.color, b.white, b.score, b.lineColor)
     }
@@ -902,20 +1024,36 @@ object TableVision {
             b += rad(0.04)
         }
         // تتبع الخط حتى نهايته (فجوة أطول من 1.6 نصف قطر = النهاية)
-        val ca = cos(fineA); val sa = sin(fineA); val nx = -sa; val ny = ca
-        var r = R * 1.25
-        var end = r; var gap = 0.0
         val maxR = hypot(f.w.toDouble(), f.h.toDouble())
-        while (r < maxR) {
-            var any = false
-            for (o in -2..2) if (whiteAt(f, cue.x + r * ca + o * nx, cue.y + r * sa + o * ny)) { any = true; break }
-            if (any) { end = r; gap = 0.0 } else { gap += 1.0; if (gap > R * 2.4) break }
-            r += 1.0
+        fun trackEnd(ox: Double, oy: Double, a: Double): Double {
+            val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
+            var r = R * 1.25
+            var end = r; var gap = 0.0
+            while (r < maxR) {
+                var any = false
+                for (o in -2..2) if (whiteAt(f, ox + r * ca + o * nx, oy + r * sa + o * ny)) { any = true; break }
+                if (any) { end = r; gap = 0.0 } else { gap += 1.0; if (gap > R * 2.4) break }
+                r += 1.0
+            }
+            return end
         }
-        var ex = cue.x + end * ca; var ey = cue.y + end * sa
+        var end = trackEnd(cue.x, cue.y, fineA)
         // الاتجاه الدقيق: مركز الخط الأبيض عرضياً على طوله كله، ثم خط يمر بمركز البيضاء
         var angle = refineThrough(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
-        aimDebug?.invoke("longAim cue(%.2f,%.2f) R %.2f bestA %.3f fineA %.3f fineS %.2f end %.1f -> %.3f".format(cue.x, cue.y, R, Math.toDegrees(bestA), Math.toDegrees(fineA), fineS, end, Math.toDegrees(angle)))
+        // الاتجاه من الخط نفسه (ملاءمة حرة) لا من مركزنا للبيضاء؛ ومركز البيضاء الحقيقي على هذا الخط
+        var fixX = Double.NaN; var fixY = Double.NaN
+        val fl = fitLineFree(f, cue.x, cue.y, fineA, R * 1.6, end - R * 1.3, g.feltVal - 35)
+        if (fl != null && fl[2] >= 15 && abs(fl[1]) <= R * 0.45 && abs(angDiff(fl[0], angle)) < rad(2.0)) {
+            angle = fl[0]
+            fixX = cue.x - sin(fineA) * fl[1]; fixY = cue.y + cos(fineA) * fl[1]
+            // مركز قديم أو منحرف: التتبع من المركز الخاطئ ينقطع قبل نهاية الخط الحقيقية؛ نعيده على الخط المصحح
+            if (abs(angDiff(angle, fineA)) > rad(0.05) || abs(fl[1]) > 0.5) end = max(end, trackEnd(fixX, fixY, angle))
+        }
+        val ox = if (fixX.isNaN()) cue.x else fixX
+        val oy = if (fixX.isNaN()) cue.y else fixY
+        var ex = ox + end * cos(angle); var ey = oy + end * sin(angle)
+        aimDebug?.invoke("longAim cue(%.2f,%.2f) R %.2f bestA %.3f fineA %.3f fineS %.2f end %.1f -> %.3f free %s".format(cue.x, cue.y, R, Math.toDegrees(bestA), Math.toDegrees(fineA), fineS, end, Math.toDegrees(angle),
+            fl?.let { "%.3f off %.2f n %.0f rms %.2f".format(Math.toDegrees(it[0]), it[1], it[2], it[3]) } ?: "-"))
         // الدائرة الشبحية: مركزها على خط التصويب نفسه (الخط يدخلها حتى مركزها). في الضربة الممتلئة يكمل خط الكرة المستهدفة
         // على نفس الاستقامة، فنهاية الخط الأبيض ليست بالضرورة الدائرة: نبحث على طول الخط كله عن أقوى حلقة.
         // البحث على الخط فقط: إن تداخلت الحلقة مع الكرة المستهدفة قد تنحرف ملاءمة حرة عدة بكسلات، أما الخط فدقيق جداً
@@ -925,7 +1063,7 @@ object TableVision {
             var bestS = -1.0; var bestR = end
             var rr = R * 2.5
             while (rr <= end + R * 3.0) {
-                val x = cue.x + rr * ua; val y = cue.y + rr * va
+                val x = ox + rr * ua; val y = oy + rr * va
                 // فحص سريع (8 نقاط) قبل الفحص الكامل: يوفر معظم الحساب على طول الخط
                 var quick = 0
                 for (k in 0 until 8) {
@@ -942,18 +1080,26 @@ object TableVision {
             rr = c0 - 1.5
             while (rr <= c0 + 1.5) {
                 for (o in doubleArrayOf(-0.5, 0.0, 0.5)) {
-                    val s = ghostRing(f, g, cue.x + rr * ua - o * va, cue.y + rr * va + o * ua)
+                    val s = ghostRing(f, g, ox + rr * ua - o * va, oy + rr * va + o * ua)
                     if (s > bestS) { bestS = s; bestR = rr }
                 }
                 rr += 0.25
             }
             aimDebug?.invoke("long end=%.1f ringOnLine r=%.2f score %.2f".format(end, bestR, bestS))
             if (bestS >= 0.5 && bestR > R * 2.5) {
-                ex = cue.x + bestR * ua; ey = cue.y + bestR * va
+                // درجة الحلقة مشبعة ±1.5 بكسل على طول الخط: نأخذ موضعها على الخط من ملاءمة الدائرة الدقيقة
+                // (نقطة التلامس، ومنها موضع الكرة المستهدفة وخط انحراف البيضاء، تعتمد عليه)
+                var along = bestR
+                refineRingCenter(f, g, ox + bestR * ua, oy + bestR * va)?.let { rc ->
+                    val a2 = (rc[0] - ox) * ua + (rc[1] - oy) * va
+                    val perp = -(rc[0] - ox) * va + (rc[1] - oy) * ua
+                    if (abs(a2 - bestR) <= 2.5 && abs(perp) <= 2.0) along = a2
+                }
+                ex = ox + along * ua; ey = oy + along * va
                 gx = ex; gy = ey
             }
         }
-        return SeenAim(angle, ex, ey, hypot(ex - cue.x, ey - cue.y), fineS, gx, gy)
+        return SeenAim(angle, ex, ey, hypot(ex - ox, ey - oy), fineS, gx, gy, cueFixX = fixX, cueFixY = fixY)
     }
 
     /** الخط القصير: الدائرة الشبحية قريبة من البيضاء؛ نجدها على امتداد الخط ونأخذ الاتجاه من مركزها. */
@@ -979,9 +1125,21 @@ object TableVision {
         aimDebug?.invoke("shortAim a %.3f ring (%.2f,%.2f) -> (%.2f,%.2f) s %.2f".format(Math.toDegrees(a), rg0.x, rg0.y, rg.x, rg.y, rg.score))
         val d = hypot(rg.x - cue.x, rg.y - cue.y)
         if (d < R * 1.5) return null
-        val ang = atan2(rg.y - cue.y, rg.x - cue.x)
+        var ang = atan2(rg.y - cue.y, rg.x - cue.x)
         if (abs(angDiff(ang, a)) > rad(6.0)) return null
-        return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y)
+        // الخط القصير الظاهر بين البيضاء والدائرة يمر بمركز البيضاء الحقيقي: نصحح به موضعها عمودياً ثم نأخذ الاتجاه
+        // من المركز المصحح إلى مركز الدائرة (نقطتان دقيقتان) بدل مركز الدائرة المرسومة حول البيضاء (خطؤه حتى بكسل)
+        var fixX = Double.NaN; var fixY = Double.NaN
+        val fl = fitLineFree(f, cue.x, cue.y, ang, R * 1.5, d - R * 1.35, g.feltVal - 35, 4.0)
+        if (fl != null) {
+            val nx = -sin(ang); val ny = cos(ang)
+            val offAtRing = fl[1] + kotlin.math.tan(fl[0] - ang) * d
+            if (abs(fl[1]) <= R * 0.3 && abs(offAtRing) <= 1.2) {
+                fixX = cue.x + nx * fl[1]; fixY = cue.y + ny * fl[1]
+                ang = atan2(rg.y - fixY, rg.x - fixX)
+            }
+        }
+        return SeenAim(ang, rg.x, rg.y, d, min(1.0, rg.score), rg.x, rg.y, cueFixX = fixX, cueFixY = fixY)
     }
 
     /**
@@ -1135,19 +1293,38 @@ object TableVision {
             }
         }
         if (cueRun >= R * 0.6) cueA = refineThrough(f, gx, gy, cueA, R * 1.3, R * 1.25 + cueRun - 1.0)
-        val wObj = if (objRun >= R * 0.6) objRun else 0.0
-        val wCue = if (cueRun >= R * 0.6) cueRun else 0.0
+        // اتجاه الكرة المستهدفة من خطوط اللعبة: كل تقدير بوزن عكس مربع خطئه المتوقع (درجات، مقيس على ضربات حقيقية).
+        // الملاءمة الحرة للخط أدق بكثير من خط يُجبر على المرور بمركز كرة مكتشفة (مركز الكرة الملونة يخطئ حتى 1.5 بكسل).
+        // خط الكرة المستهدفة على استقامة مركز الدائرة الشبحية (خط المراكز)، وخط انحراف البيضاء يبدأ منه أيضاً
+        val dark = g.feltVal - 35
+        var sumW = 0.0; var sumD = 0.0
+        fun add(a: Double, sigmaDeg: Double) { val w = 1.0 / (sigmaDeg * sigmaDeg); sumW += w; sumD += w * angDiff(a, n0) }
+        var objFree = false; var cueFree = false
+        if (objRun >= R * 1.6) {
+            val rB = R * 1.1 + objRun - 1.0
+            val fo = fitLineFree(f, o.x, o.y, objA, R * 1.2, rB, dark, 4.0)
+            aimDebug?.invoke("contact obj through %.2f free %s".format(Math.toDegrees(objA), fo?.let { "%.2f off %.2f n %.0f rms %.2f".format(Math.toDegrees(it[0]), it[1], it[2], it[3]) } ?: "-"))
+            if (fo != null && fo[2] >= 12 && abs(fo[1]) <= R * 0.2 && abs(angDiff(fo[0], objA)) < rad(4.0) && abs(angDiff(fo[0], n0)) <= rad(20.0)) {
+                add(fo[0], if (rB - R * 1.2 >= 40.0) 0.15 else 0.3); objFree = true
+            }
+        }
+        if (!objFree && objRun >= R * 0.6) {
+            val viaGhost = refineThrough(f, gx, gy, objA, R * 3.2, R * 3.1 + objRun - 1.0)
+            aimDebug?.invoke("contact obj viaGhost %.2f".format(Math.toDegrees(viaGhost)))
+            if (abs(angDiff(viaGhost, n0)) <= rad(20.0)) add(viaGhost, 0.4)
+        }
+        if (cueRun >= R * 1.6) {
+            val rB = R * 1.25 + cueRun - 1.0
+            val fc = fitLineFree(f, gx, gy, cueA, R * 1.3, rB, dark, 4.0)
+            aimDebug?.invoke("contact defl through %.2f free %s".format(Math.toDegrees(cueA - side), fc?.let { "%.2f off %.2f n %.0f rms %.2f".format(Math.toDegrees(it[0] - side), it[1], it[2], it[3]) } ?: "-"))
+            if (fc != null && fc[2] >= 12 && abs(fc[1]) <= R * 0.2 && abs(angDiff(fc[0], cueA)) < rad(4.0) && abs(angDiff(fc[0] - side, n0)) <= rad(20.0)) {
+                add(fc[0] - side, if (rB - R * 1.3 >= 40.0) 0.25 else 0.4); cueFree = true
+            }
+        }
+        if (!cueFree && cueRun >= R * 0.6 && abs(angDiff(cueA - side, n0)) <= rad(20.0)) add(cueA - side, 0.45)
         var nAng = n0
         var measured = false
-        if (wObj + wCue > 0.0) {
-            val fromCue = cueA - side
-            val m = when {
-                wCue == 0.0 -> objA
-                wObj == 0.0 -> fromCue
-                else -> objA + angDiff(fromCue, objA) * wCue / (wObj + wCue)
-            }
-            if (abs(angDiff(m, n0)) <= rad(20.0)) { nAng = m; measured = true }
-        }
+        if (sumW > 0.0) { nAng = n0 + sumD / sumW; measured = true }
         return Contact(
             obj, cos(nAng), sin(nAng),
             if (objRun > 0) R * 1.1 + objRun else 0.0,
@@ -1184,8 +1361,17 @@ object TableVision {
             val a = detectAim(f, g, c) ?: continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
         }
+        // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه إن قيس (أدق من ملاءمة دائرتها)
+        val cue0 = cue
+        val a0 = aim
+        if (cue0 != null && a0 != null && !a0.cueFixX.isNaN() && hypot(a0.cueFixX - cue0.x, a0.cueFixY - cue0.y) <= g.ballR * 0.25) {
+            cue = SeenBall(a0.cueFixX, a0.cueFixY, cue0.color, cue0.white, cue0.score, cue0.lineColor)
+        }
         // البيضاء بمركزها المحسّن داخل قائمة الكرات (نفس الكائن، فالمحرك يجد رقمها)
-        val all = balls.map { b0 -> val i = whites0.indexOfFirst { it === b0 }; if (i >= 0) whites[i] else b0 }
+        val all = balls.map { b0 ->
+            val i = whites0.indexOfFirst { it === b0 }
+            if (i < 0) b0 else if (whites[i] === cue0 && cue != null) cue else whites[i]
+        }
         return Scene(g, withoutGhost(all, aim, cue, g), cue, aim)
     }
 }
