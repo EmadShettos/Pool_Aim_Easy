@@ -84,6 +84,8 @@ class ChetoEngine {
     private var savedH = 0
     /** عدد المعايرات من الحواف التي طابقت الأبعاد المحفوظة (تأكيدها). أبعاد مؤكدة لا تستبدلها طاولة واحدة مقروءة خطأ */
     private var savedHits = 0
+    /** المحفوظة مأخوذة من طاولة حوافها واضحة (لا من زخارف إطار)؛ إن لم تكن، تستبدلها أول قراءة واضحة مطابقة */
+    private var savedClean = true
     /** معايرات متتالية متطابقة فيما بينها تخالف المحفوظة (مرشح بديل) */
     private var altGeom: TableGeom? = null
     private var altHits = 0
@@ -94,6 +96,7 @@ class ChetoEngine {
         savedW = w; savedH = h
         savedGeom = TableGeom(cx, cy, scale, 0, 0, 0)
         savedHits = hits.coerceIn(0, 1000)
+        savedClean = true
     }
 
     private fun sameLayout(a: TableGeom, b: TableGeom) =
@@ -104,18 +107,22 @@ class ChetoEngine {
         val sg = if (savedW == w && savedH == h) savedGeom else null
         if (sg != null && sameLayout(sg, ng)) {
             altGeom = null; altHits = 0
+            var cur: TableGeom = sg; var persist = false
+            // أبعاد مؤكدة من طاولة مزخرفة الإطار: أول قراءة من طاولة حوافها واضحة (التدريب الزرقاء مثلاً) تحل محلها بنفس التأكيد
+            if (!savedClean && !ng.fromClusters) { savedGeom = ng; savedClean = true; cur = ng; persist = true }
             if (savedHits < 1000) {
                 savedHits++
                 // نحفظ التأكيد أحياناً فقط (لا كتابة كل 3 ثوانٍ)
-                if (savedHits <= 10 || savedHits % 20 == 0) onGeomSaved?.invoke(w, h, sg, savedHits)
+                if (savedHits <= 10 || savedHits % 20 == 0) persist = true
             }
+            if (persist) onGeomSaved?.invoke(w, h, cur, savedHits)
             return
         }
         val alt = altGeom
         if (alt != null && sameLayout(alt, ng)) altHits++ else { altGeom = ng; altHits = 1 }
         // أبعاد غير مؤكدة (أول تشغيل) تُستبدل بسرعة؛ المؤكدة لا تُستبدل إلا بعد ~5 دقائق متواصلة من الأبعاد الجديدة
         if (sg == null || (savedHits < 5 && altHits >= 10) || altHits >= 100) {
-            savedGeom = ng; savedW = w; savedH = h; savedHits = 1
+            savedGeom = ng; savedW = w; savedH = h; savedHits = 1; savedClean = !ng.fromClusters
             altGeom = null; altHits = 0
             onGeomSaved?.invoke(w, h, ng, 1)
         }
@@ -246,8 +253,18 @@ class ChetoEngine {
         if (g == null || now - geomAt > 3000L) {
             // الأبعاد المحفوظة احتياطاً للطاولات التي لا تُقرأ حوافها، بعد تأكيدها على طاولة مقروءة عدة مرات
             val sg = if (savedW == f.w && savedH == f.h && savedHits >= 3) savedGeom else null
-            val ng = TableVision.calibrate(f, null, sg)
-            if (ng != null && !ng.fromSaved) noteEdgeGeom(f.w, f.h, ng)
+            var ng = TableVision.calibrate(f, null, sg)
+            if (ng != null && !ng.fromSaved) {
+                noteEdgeGeom(f.w, f.h, ng)
+                // كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة: بعد تأكيد الأبعاد نستعملها هي نفسها على كل طاولة تطابقها (لا اهتزاز
+                // بكسل بين قراءة وأخرى، ولا فرق بين طاولة وأخرى بسبب رسم حافة الوسادة). قراءة عبر زخارف الإطار تخالفها خاطئة على الأرجح:
+                // لا تغيّر الأبعاد فجأة ولا تمسح الكرات أثناء التصويب. أما حواف واضحة تخالفها فتُستعمل كما هي (تغيّر حقيقي في الشاشة)
+                val cg = if (savedW == f.w && savedH == f.h && savedHits >= 5) savedGeom else null
+                if (cg != null) {
+                    if (sameLayout(cg, ng)) ng = TableGeom(cg.cx, cg.cy, cg.scale, ng.feltHue, ng.feltSat, ng.feltVal)
+                    else if (ng.fromClusters) ng = TableGeom(cg.cx, cg.cy, cg.scale, ng.feltHue, ng.feltSat, ng.feltVal, fromSaved = true)
+                }
+            }
             if (ng != null) {
                 if (g == null || !g.similar(ng)) {
                     balls = emptyList(); cueIdx = -1
@@ -523,6 +540,8 @@ class ChetoEngine {
         val hasBlack = balls.any { it.lineColor == 0x101010 }
         val add = fresh.filter { b ->
             balls.none { hypot(it.x - b.x, it.y - b.y) < R * 1.5 } &&
+                // حلقة توقف رسمناها نحن (نهاية مسار، أو حلقة جيب) تظهر في الصورة الملتقطة كدائرة: لا تُضاف كرة في مركزها
+                (drawn == null || !atDrawnRing(drawn, b, R * 0.5)) &&
                 hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
                 (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2) &&
                 !(hasBlack && b.lineColor == 0x101010)
@@ -539,6 +558,16 @@ class ChetoEngine {
     }
 
     private var lastFrame: Frame? = null
+
+    /** هل الكرة المقروءة في مركز إحدى حلقات التوقف التي رسمناها (أي قراءة لرسمنا نحن لا لكرة) */
+    private fun atDrawnRing(fr: Frame, b: SeenBall, lim: Double): Boolean {
+        val g = fr.geom
+        for (p in fr.pred.paths) {
+            if (!p.moved) continue
+            if (hypot(g.pxX(p.endX) - b.x, g.pxY(p.endY) - b.y) < lim) return true
+        }
+        return false
+    }
 
     /** هل يمر أحد مساراتنا المرسومة (أو حلقة توقف) قرب الكرة */
     private fun nearDrawn(fr: Frame, b: SeenBall, lim: Double): Boolean {

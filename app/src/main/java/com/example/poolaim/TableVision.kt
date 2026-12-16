@@ -2,6 +2,7 @@ package com.example.poolaim
 
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -32,7 +33,9 @@ class TableGeom(
     val feltSat: Int,
     val feltVal: Int,
     /** الأبعاد مأخوذة من معايرة محفوظة سابقة (حواف هذه الطاولة لم تُقرأ)؛ لا تُحفظ مرة أخرى */
-    val fromSaved: Boolean = false
+    val fromSaved: Boolean = false,
+    /** الحواف قُرئت عبر زخارف الإطار (تجميع المواضع، لا أول شفة واضحة): صحيحة لكن قد تختلف بكسلاً عن طاولة حوافها واضحة */
+    val fromClusters: Boolean = false
 ) {
     /** أغمق من القماش بوضوح (حواف خطوط اللعبة والحلقة): نسبة من سطوع القماش، فتعمل على القماش الفاتح والداكن */
     val darkVal: Int get() = max((feltVal * 0.6).toInt(), feltVal - 35)
@@ -182,30 +185,46 @@ object TableVision {
         val step = 4
         val gw = w / step; val gh = h / step
         val mask = BooleanArray(gw * gh)
-        for (gy in 0 until gh) for (gx in 0 until gw) mask[gy * gw + gx] = isFelt(f.px[(gy * step) * w + gx * step], proto)
         val seen = BooleanArray(gw * gh)
-        var bestArea = 0; var bl = 0; var bt = 0; var br = 0; var bb = 0
         val queue = IntArray(gw * gh)
-        for (sy in gh / 3 until gh * 2 / 3 step 3) for (sx in gw / 3 until gw * 2 / 3 step 3) {
-            val s0 = sy * gw + sx
-            if (!mask[s0] || seen[s0]) continue
-            var head = 0; var tail = 0
-            queue[tail++] = s0; seen[s0] = true
-            var l = sx; var r = sx; var t = sy; var b = sy; var area = 0
-            while (head < tail) {
-                val i = queue[head++]; area++
-                val qx = i % gw; val qy = i / gw
-                if (qx < l) l = qx; if (qx > r) r = qx; if (qy < t) t = qy; if (qy > b) b = qy
-                if (qx > 0 && mask[i - 1] && !seen[i - 1]) { seen[i - 1] = true; queue[tail++] = i - 1 }
-                if (qx < gw - 1 && mask[i + 1] && !seen[i + 1]) { seen[i + 1] = true; queue[tail++] = i + 1 }
-                if (qy > 0 && mask[i - gw] && !seen[i - gw]) { seen[i - gw] = true; queue[tail++] = i - gw }
-                if (qy < gh - 1 && mask[i + gw] && !seen[i + gw]) { seen[i + gw] = true; queue[tail++] = i + gw }
+        // vFloor: أدنى سطوع يُعد قماشاً (0 = حسب isFelt وحده)
+        fun feltBox(vFloor: Int): IntArray {
+            for (gy in 0 until gh) for (gx in 0 until gw) {
+                val c = f.px[(gy * step) * w + gx * step]
+                mask[gy * gw + gx] = isFelt(c, proto) && value(c) >= vFloor
             }
-            if (area > bestArea) { bestArea = area; bl = l; bt = t; br = r; bb = b }
+            java.util.Arrays.fill(seen, false)
+            var bestArea = 0; var bl = 0; var bt = 0; var br = 0; var bb = 0
+            for (sy in gh / 3 until gh * 2 / 3 step 3) for (sx in gw / 3 until gw * 2 / 3 step 3) {
+                val s0 = sy * gw + sx
+                if (!mask[s0] || seen[s0]) continue
+                var head = 0; var tail = 0
+                queue[tail++] = s0; seen[s0] = true
+                var l = sx; var r = sx; var t = sy; var b = sy; var area = 0
+                while (head < tail) {
+                    val i = queue[head++]; area++
+                    val qx = i % gw; val qy = i / gw
+                    if (qx < l) l = qx; if (qx > r) r = qx; if (qy < t) t = qy; if (qy > b) b = qy
+                    if (qx > 0 && mask[i - 1] && !seen[i - 1]) { seen[i - 1] = true; queue[tail++] = i - 1 }
+                    if (qx < gw - 1 && mask[i + 1] && !seen[i + 1]) { seen[i + 1] = true; queue[tail++] = i + 1 }
+                    if (qy > 0 && mask[i - gw] && !seen[i - gw]) { seen[i - gw] = true; queue[tail++] = i - gw }
+                    if (qy < gh - 1 && mask[i + gw] && !seen[i + gw]) { seen[i + gw] = true; queue[tail++] = i + gw }
+                }
+                if (area > bestArea) { bestArea = area; bl = l; bt = t; br = r; bb = b }
+            }
+            return intArrayOf(bl * step, bt * step, br * step + step, bb * step + step)
         }
-        val boxL = bl * step; val boxR = br * step + step; val boxT = bt * step; val boxB = bb * step + step
+        var box = feltBox(0)
+        var leaked = false
+        debug?.invoke("box ${box[0]},${box[1]} ${box[2] - box[0]}x${box[3] - box[1]}")
+        // القماش «تسرّب» إلى خلفية الشاشة (طاولة لشبونة: خلفية كحلية بنفس تدرج القماش الأزرق وأغمق منه، وإطار مزخرف بالأزرق):
+        // نعيد المنطقة بحد أدنى للسطوع نسبةً إلى القماش، فتقف عند الإطار
+        if (!proto.achromatic && (box[2] - box[0] > w * 0.9 || box[3] - box[1] > h * 0.93)) {
+            box = feltBox((proto.feltVal * 0.42).toInt()); leaked = true
+            debug?.invoke("box (bright felt) ${box[0]},${box[1]} ${box[2] - box[0]}x${box[3] - box[1]}")
+        }
+        val boxL = box[0]; val boxT = box[1]; val boxR = box[2]; val boxB = box[3]
         val boxW = boxR - boxL; val boxH = boxB - boxT
-        debug?.invoke("box $boxL,$boxT ${boxW}x$boxH")
         if (boxW < w * 0.3 || boxH < h * 0.3) return null
         val ratio = boxW.toDouble() / boxH
         if (ratio < 1.5 || ratio > 2.6) return null
@@ -218,12 +237,14 @@ object TableVision {
         val dark = max((proto.feltVal * 0.55).toInt(), proto.feltVal - 40)
         val lipMin = min(175, (proto.feltVal * 0.86).toInt())
         val jump = min(55, (proto.feltVal * 0.27).toInt())
-        fun edge(fromOut: Int, toIn: Int, fixed: Int, horizontalScan: Boolean): Double? {
+        // كل مواضع «شفة» على خط المسح من الخارج للداخل (الأول منها هو المعتاد؛ البقية لحالة الإطار المزخرف)
+        fun edges(fromOut: Int, toIn: Int, fixed: Int, horizontalScan: Boolean, minLip: Int, cap: Int): ArrayList<Double> {
+            val found = ArrayList<Double>(cap)
             val dir = if (toIn > fromOut) 1 else -1
             var i = fromOut
             while (i != toIn) {
                 val cur = if (horizontalScan) v(i, fixed) else v(fixed, i)
-                if (cur >= lipMin) {
+                if (cur >= minLip) {
                     val in1 = if (horizontalScan) v(i + dir, fixed) else v(fixed, i + dir)
                     val in2 = if (horizontalScan) v(i + 2 * dir, fixed) else v(fixed, i + 2 * dir)
                     // بعد الشفة ظل يبقى أغمق بوضوح من القماش لعدة بكسلات؛
@@ -231,13 +252,21 @@ object TableVision {
                     var shade = 0
                     for (k in 3..6) shade += if (horizontalScan) v(i + k * dir, fixed) else v(fixed, i + k * dir)
                     if (shade / 4 <= dark) {
-                        if (cur - in1 >= jump && in1 <= dark) return i + dir * 0.5
-                        if (cur - in2 >= jump && in2 <= dark && in1 < cur) return i + dir * 1.0
+                        var at = Double.NaN
+                        if (cur - in1 >= jump && in1 <= dark) at = i + dir * 0.5
+                        else if (cur - in2 >= jump && in2 <= dark && in1 < cur) at = i + dir * 1.0
+                        if (!at.isNaN()) {
+                            found.add(at)
+                            if (found.size >= cap) return found
+                            i += 3 * dir
+                            if ((toIn - i) * dir <= 0) return found
+                            continue
+                        }
                     }
                 }
                 i += dir
             }
-            return null
+            return found
         }
         fun median(a: ArrayList<Double>): Double? {
             if (a.size < 4) return null
@@ -247,19 +276,59 @@ object TableVision {
             if (near.size < a.size * 0.6) return null
             return near.average()
         }
+        // مواضع الشفة التي تتفق عليها خطوط مسح كثيرة (عنقود ±2 بكسل) مع عدد الخطوط الداعمة لكل منها
+        fun clusters(all: List<ArrayList<Double>>): List<DoubleArray> {
+            val need = max(4, ceil(all.size * 0.6).toInt())
+            val out = ArrayList<DoubleArray>()
+            for (line in all) for (p in line) {
+                if (out.any { abs(it[0] - p) <= 2.0 }) continue
+                var sum = 0.0; var n = 0
+                for (o in all) o.minByOrNull { abs(it - p) }?.let { if (abs(it - p) <= 2.0) { sum += it; n++ } }
+                if (n >= need) out.add(doubleArrayOf(sum / n, n.toDouble()))
+            }
+            return out
+        }
+        // الجيوب الستة ثقوب داكنة في مواضعها المتوقعة لهذه الأبعاد (تحقق مستقل عن الحواف)
+        val pk = doubleArrayOf(-130.8, -67.3, 0.0, -72.0, 130.8, -67.3, 130.8, 67.3, 0.0, 72.0, -130.8, 67.3)
+        fun pocketVal(gcx: Double, gcy: Double, gs: Double, p: Int): Int {
+            val px = (gcx + pk[p * 2] * gs).roundToInt(); val py = (gcy + pk[p * 2 + 1] * gs).roundToInt()
+            var sum = 0; var n = 0
+            for (dy in -3..3) for (dx in -3..3) {
+                val x = px + dx; val y = py + dy
+                if (x in 0 until w && y in 0 until h) { sum += value(f.px[y * w + x]); n++ }
+            }
+            return if (n > 0) sum / n else 255
+        }
+        fun darkPockets(gcx: Double, gcy: Double, gs: Double): Int {
+            var dp = 0
+            for (p in 0 until 6) if (pocketVal(gcx, gcy, gs, p) < max(70, (proto.feltVal * 0.45).toInt())) dp++
+            return dp
+        }
+        // تحقق أقوى للأبعاد المستنتجة من مسح الإطار: الجيوب الزاوية سوداء فعلاً (≤ 35 على كل الطاولات المسجلة)،
+        // أما زوايا مستطيل الإطار المزخرف فتقع على خلفية الشاشة الكحلية (~60–75) فتُرفض
+        fun pocketsOk(gcx: Double, gcy: Double, gs: Double): Boolean {
+            var corners = 0
+            for (p in intArrayOf(0, 2, 3, 5)) if (pocketVal(gcx, gcy, gs, p) <= 35) corners++
+            return corners >= 3 && darkPockets(gcx, gcy, gs) >= 5
+        }
         val depthX = (boxW * 0.09).toInt(); val depthY = (boxH * 0.16).toInt()
-        val tops = ArrayList<Double>(); val bots = ArrayList<Double>(); val lefts = ArrayList<Double>(); val rights = ArrayList<Double>()
+        // خطوط المسح: 12 عموداً للأعلى والأسفل (تجنب الجيب الأوسط) و9 صفوف لليسار واليمين
+        val colsX = ArrayList<Int>(); val rowsY = ArrayList<Int>()
         for (k in 0 until 14) {
             val fx = 0.14 + 0.72 * k / 13.0
             if (abs(fx - 0.5) < 0.07) continue // تجنب الجيب الأوسط
-            val x = (boxL + boxW * fx).toInt()
-            edge(boxT - 6, boxT + depthY, x, false)?.let { tops.add(it) }
-            edge(boxB + 6, boxB - depthY, x, false)?.let { bots.add(it) }
+            colsX.add((boxL + boxW * fx).toInt())
         }
-        for (k in 0 until 9) {
-            val y = (boxT + boxH * (0.22 + 0.56 * k / 8.0)).toInt()
-            edge(boxL - 6, boxL + depthX, y, true)?.let { lefts.add(it) }
-            edge(boxR + 6, boxR - depthX, y, true)?.let { rights.add(it) }
+        for (k in 0 until 9) rowsY.add((boxT + boxH * (0.22 + 0.56 * k / 8.0)).toInt())
+        // الحالة المعتادة: أول شفة من الخارج على كل خط، ثم الوسيط
+        val tops = ArrayList<Double>(); val bots = ArrayList<Double>(); val lefts = ArrayList<Double>(); val rights = ArrayList<Double>()
+        for (x in colsX) {
+            edges(boxT - 6, boxT + depthY, x, false, lipMin, 1).firstOrNull()?.let { tops.add(it) }
+            edges(boxB + 6, boxB - depthY, x, false, lipMin, 1).firstOrNull()?.let { bots.add(it) }
+        }
+        for (y in rowsY) {
+            edges(boxL - 6, boxL + depthX, y, true, lipMin, 1).firstOrNull()?.let { lefts.add(it) }
+            edges(boxR + 6, boxR - depthX, y, true, lipMin, 1).firstOrNull()?.let { rights.add(it) }
         }
         debug?.invoke("edges top=$tops bottom=$bots left=$lefts right=$rights")
         val t = median(tops); val b = median(bots); val l = median(lefts); val r = median(rights)
@@ -268,8 +337,41 @@ object TableVision {
             val sy = (b - t) / 127.0
             if (sx > 0 && sy > 0 && abs(sx - sy) / sx <= 0.025) {
                 val scale = (sx * 254.0 + sy * 127.0) / (254.0 + 127.0)
-                return TableGeom((l + r) / 2.0, (t + b) / 2.0, scale, proto.feltHue, proto.feltSat, proto.feltVal)
+                // منطقة القماش أُعيدت لأنها تسربت للخلفية: أول شفة من الخارج قد تكون حافة الإطار نفسه، فنتحقق بالجيوب
+                if (!leaked || pocketsOk((l + r) / 2.0, (t + b) / 2.0, scale))
+                    return TableGeom((l + r) / 2.0, (t + b) / 2.0, scale, proto.feltHue, proto.feltSat, proto.feltVal)
             }
+        }
+        // الإطار المزخرف يعطي «شفة» كاذبة قبل الحافة الحقيقية في بعض خطوط المسح أو كلها (زخارف الطاولة الخضراء، إطار لشبونة):
+        // الحافة الحقيقية تظهر بعدها في معظم الخطوط. نجرب كل تركيبة من المواضع المتفق عليها لكل جانب، ونقبل فقط ما يطابق
+        // نسبة الطاولة (2:1) وتقع الجيوب الستة في مواضعها ثقوباً داكنة؛ وعند التعدد الأكثر دعماً
+        // الشفة على بعض الطاولات أخفت من عتبة الحالة المعتادة (لشبونة: إضاءة من الوسط تخفت عند الإطار): عتبة أخف هنا،
+        // والتحقق بالنسبة والجيوب يمنع أي شفة كاذبة إضافية
+        val lip2 = min(lipMin, (proto.feltVal * 0.76).toInt())
+        val allT = colsX.map { edges(boxT - 6, boxT + depthY, it, false, lip2, 8) }
+        val allB = colsX.map { edges(boxB + 6, boxB - depthY, it, false, lip2, 8) }
+        val allL = rowsY.map { edges(boxL - 6, boxL + depthX, it, true, lip2, 8) }
+        val allR = rowsY.map { edges(boxR + 6, boxR - depthX, it, true, lip2, 8) }
+        val cT = clusters(allT); val cB = clusters(allB); val cL = clusters(allL); val cR = clusters(allR)
+        debug?.invoke("clusters top=${cT.map { "%.1f/%d".format(it[0], it[1].toInt()) }} bottom=${cB.map { "%.1f/%d".format(it[0], it[1].toInt()) }} left=${cL.map { "%.1f/%d".format(it[0], it[1].toInt()) }} right=${cR.map { "%.1f/%d".format(it[0], it[1].toInt()) }}")
+        // نسبة الطاولة الحقيقية مطابقة بأقل من 0.3% على كل الطاولات المسجلة؛ تركيبة من زخرفة الإطار تخالفها عادة بأكثر من 1%
+        // (الجيوب كبيرة فلا تكشف وحدها إزاحة 15 بكسلاً). الأكثر دعماً، ثم الأدق نسبةً
+        var bestG: TableGeom? = null; var bestSup = -1.0; var bestErr = 1.0
+        for (a in cT) for (bb in cB) for (ll in cL) for (rr in cR) {
+            val sx = (rr[0] - ll[0]) / 254.0; val sy = (bb[0] - a[0]) / 127.0
+            if (sx <= 0 || sy <= 0) continue
+            val err = abs(sx - sy) / sx
+            if (err > 0.01) continue
+            val sup = a[1] + bb[1] + ll[1] + rr[1]
+            if (sup < bestSup || (sup == bestSup && err >= bestErr)) continue
+            val scale = (sx * 254.0 + sy * 127.0) / (254.0 + 127.0)
+            val gx = (ll[0] + rr[0]) / 2.0; val gy = (a[0] + bb[0]) / 2.0
+            if (!pocketsOk(gx, gy, scale)) continue
+            bestSup = sup; bestErr = err; bestG = TableGeom(gx, gy, scale, proto.feltHue, proto.feltSat, proto.feltVal, fromClusters = true)
+        }
+        if (bestG != null) {
+            debug?.invoke("edges from clusters: cx %.2f cy %.2f scale %.4f".format(bestG.cx, bestG.cy, bestG.scale))
+            return bestG
         }
         // حواف هذه الطاولة لم تُقرأ (زخارف أو إضاءة مختلفة): كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة،
         // فنأخذ أبعاداً محفوظة من معايرة سابقة على نفس الشاشة، بشرط أن يطابقها القماش الظاهر وأن تكون الجيوب الستة ثقوباً داكنة
@@ -286,19 +388,9 @@ object TableVision {
         }
         debug?.invoke("saved geom: box ok $boxOk, felt inside $feltPts/$allPts")
         if (!boxOk || allPts == 0 || feltPts < allPts * 0.6) return null
-        val pk = doubleArrayOf(-130.8, -67.3, 0.0, -72.0, 130.8, -67.3, 130.8, 67.3, 0.0, 72.0, -130.8, 67.3)
-        var darkPockets = 0
-        for (p in 0 until 6) {
-            val px = sg.pxX(pk[p * 2]).roundToInt(); val py = sg.pxY(pk[p * 2 + 1]).roundToInt()
-            var sum = 0; var n = 0
-            for (dy in -3..3) for (dx in -3..3) {
-                val x = px + dx; val y = py + dy
-                if (x in 0 until w && y in 0 until h) { sum += value(f.px[y * w + x]); n++ }
-            }
-            if (n > 0 && sum / n < max(70, (proto.feltVal * 0.45).toInt())) darkPockets++
-        }
-        debug?.invoke("saved geom: box ok, dark pockets $darkPockets/6")
-        if (darkPockets < 5) return null
+        val darkPk = darkPockets(sg.cx, sg.cy, sg.scale)
+        debug?.invoke("saved geom: box ok, dark pockets $darkPk/6")
+        if (darkPk < 5) return null
         return TableGeom(sg.cx, sg.cy, sg.scale, proto.feltHue, proto.feltSat, proto.feltVal, fromSaved = true)
     }
 
@@ -434,7 +526,6 @@ object TableVision {
             if (n == 0) continue
             val nf = notFelt.toDouble() / n
             val nfLocal = if (hasLocal) far.toDouble() / n else 0.0
-            debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f local %.2f white %.2f".format(cx, cy, p.v / circum, nf, nfLocal, white.toDouble() / n))
             // دائرة شبحية أو حلقة: داخلها قماش. الكرة بلون القماش: داخلها يختلف بوضوح عن القماش المجاور (لا يكفي التدرج)
             // شروط صارمة (لا كرات وهمية على الطاولة الزرقاء): دائرة حادة، بعيدة عن الوسائد، القماش حولها متجانس،
             // وداخلها مختلف عنه بمعظمه وبإزاحة لونية واضحة (لا ظل ولا انعكاس)
@@ -443,9 +534,16 @@ object TableVision {
                 val dr = rs.toDouble() / n - mr; val dg = gs.toDouble() / n - mg; val db = bs.toDouble() / n - mb
                 sqrt(dr * dr + dg * dg + db * db)
             } else 0.0
+            debug?.invoke("cand (%.1f,%.1f) votes %.2f notFelt %.2f local %.2f white %.2f ln %d farSat %.2f shift %.0f nSat %.2f dark %.2f ghostG %.2f ghostL %.2f red %.2f lv %d thin %.2f".format(cx, cy, p.v / circum, nf, nfLocal, white.toDouble() / n, ln, farSat.toDouble() / n, meanShift, nSat.toDouble() / n, dark.toDouble() / n, ghostRing(f, g, cx, cy), ghostRing(f, g, cx, cy, min(g.darkVal, max(mr, max(mg, mb)) - 35)), redRing(f, g, cx, cy), max(mr, max(mg, mb)), thinRing(f, g, cx, cy)))
+            // الدائرة الشبحية وحلقاتنا المرسومة (نهاية مسار البيضاء): حلقة بيضاء رفيعة حول المحيط كله، أما الكرة بلون القماش
+            // فمحيطها ملوّن، والمخططة بياضها غطاء سميك يمتد للداخل. والدائرة الشبحية داخلها قماش أغمق قليلاً وحولها حافة داكنة؛
+            // «داكن» نسبةً إلى القماش المجاور: القماش المضاء من الوسط (لشبونة، سيدني) أغمق من العتبة العامة قرب الوسائد.
+            // والكرة المخططة (أزرق وأبيض على قماش أزرق) بياضها داخل الدائرة، والدائرة الشبحية مفرغة
             val sameHueBall = nf < 0.45 && awayFromCushion && ln >= 28 && p.v >= circum * 0.55 &&
                 nfLocal >= 0.75 && farSat >= n * 0.4 && meanShift >= 30.0 &&
-                ghostRing(f, g, cx, cy) < 0.4 && redRing(f, g, cx, cy) < 0.4  // الدائرة الشبحية داخلها قماش أغمق قليلاً
+                thinRing(f, g, cx, cy) <= 0.3 &&
+                (white >= n * 0.25 || ghostRing(f, g, cx, cy, min(g.darkVal, max(mr, max(mg, mb)) - 35)) < 0.4) &&
+                redRing(f, g, cx, cy) < 0.4
             if (nf < 0.45 && !sameHueBall) continue
             if (sameHueBall && nSat < farSat) { nSat = farSat; srs = frs; sgs = fgs; sbs = fbs }
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
@@ -453,6 +551,8 @@ object TableVision {
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
             // عند فوهة الجيب: الدائرة الداكنة قد تكون الجيب نفسه، فلا نقبل هناك إلا كرة بيضاء أو ملونة واضحة
             if (atMouth && white < n * 0.3 && nSat < n * 0.18) continue
+            // وداخلها ظلام الجيب في معظمه: حلقة مرسومة فوق الجيب (حلقة نهاية مسار كرة تدخله)، لا كرة
+            if (atMouth && dark >= n * 0.35) continue
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
             out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs)))
             if (out.size >= 16) break
@@ -825,9 +925,27 @@ object TableVision {
      * دائرة اللعبة الشبحية عند (x,y): حلقة بيضاء بنصف قطر الكرة تقريباً، تحيط بها حافة داكنة.
      * الحافة الداكنة تميّزها عن حلقاتنا المرسومة (لا حافة لها). يعيد 0..1.
      */
-    private fun ghostRing(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
+    /**
+     * نسبة البياض «الرفيع» على محيط الدائرة (أفضل نصف قطر قرب R): بياض على المحيط لا يمتد للداخل.
+     * الدائرة الشبحية وحلقاتنا المرسومة حلقة رفيعة حول المحيط (≥ 0.33 في التسجيلات)، أما الكرة بلون القماش فلا بياض على
+     * محيطها إلا لمعة أو خط يمسّها (≤ 0.25)، وغطاء الكرة المخططة الأبيض سميك يمتد للداخل فلا يُعد (≤ 0.10)
+     */
+    private fun thinRing(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
         val R = g.ballR
-        val dark = g.darkVal
+        var best = 0
+        for (rad in doubleArrayOf(0.84, 0.92, 1.0)) {
+            var hit = 0
+            for (k in 0 until 40) {
+                val ang = k * Math.PI * 2 / 40; val c = cos(ang); val s = sin(ang)
+                if (whiteAt(f, x + rad * R * c, y + rad * R * s) && !whiteAt(f, x + (rad - 0.3) * R * c, y + (rad - 0.3) * R * s)) hit++
+            }
+            if (hit > best) best = hit
+        }
+        return best / 40.0
+    }
+
+    private fun ghostRing(f: RgbFrame, g: TableGeom, x: Double, y: Double, dark: Int = g.darkVal): Double {
+        val R = g.ballR
         // داخل الحلقة قماش (تعبره خطوط اللعبة فقط): إن كان أبيض في معظمه فهذه كرة بيضاء لا حلقة
         var inner = 0
         for (k in 0 until 24) {
