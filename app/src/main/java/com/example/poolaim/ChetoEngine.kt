@@ -97,8 +97,8 @@ class ChetoEngine {
     fun restoreCuePower(p: Double) {
         if (p in 600.0..900.0) {
             cuePower = p; cuePowerRestored = true
-            // القيمة المحفوظة تُعامل كثلاثة قياسات: قياس جديد شاذ واحد لا يغيّرها
-            powerHist.clear(); repeat(3) { powerHist.add(p) }
+            // القيمة المحفوظة تُعامل كخمسة قياسات: قياسات جديدة قليلة شاذة لا تغيّرها
+            powerHist.clear(); repeat(5) { powerHist.add(p) }
         }
     }
 
@@ -123,8 +123,9 @@ class ChetoEngine {
     var debugPull = false
 
     /** آخر قياسات قوة العصا (لكل ضربة) */
-    // نبدأ بقوة عصا المبتدئين كثلاثة قياسات: قياس واحد (قد يكون خاطئاً) لا يغيّر القوة وحده
-    private val powerHist = arrayListOf(DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER)
+    // نبدأ بقوة عصا المبتدئين كخمسة قياسات: قياسات قليلة متفرقة (كل قياس يخطئ حتى ±7%) لا تغيّرها،
+    // فلا تتحول عصا المبتدئين إلى مستوى أعلى بالخطأ (حدث: ثبتت على 4 والعصا الحقيقية 1)
+    private val powerHist = arrayListOf(DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER)
 
     // تتبع البيضاء بعد إطلاق الضربة (لقياس قوة العصا)
     private var trk = false
@@ -678,6 +679,12 @@ class ChetoEngine {
 
     /** لحظة إطلاق الضربة: نبدأ تتبع البيضاء من موضعها على خط التصويب حتى قبيل أول تصادم */
     private fun startTracking(g: TableGeom, t: Double) {
+        // القياس بوحدات الطاولة: أبعاد خاطئة قليلاً (طاولة لم تُقرأ حوافها جيداً) تعطي قوة خاطئة بنفس النسبة.
+        // نقيس فقط على طاولة مقروءة من حوافها وتطابق الأبعاد المحفوظة (كل الطاولات بنفس الأبعاد)
+        if (g.fromSaved) return
+        savedGeom?.let { sg ->
+            if (savedW > 0 && (abs(sg.cx - g.cx) > 1.5 || abs(sg.cy - g.cy) > 1.5 || abs(sg.scale / g.scale - 1.0) > 0.004)) return
+        }
         val aim = lastAim ?: return
         val cue = balls.getOrNull(cueIdx) ?: return
         // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط (قوة خاطئة = قياس خاطئ لقوة العصا).
@@ -748,14 +755,14 @@ class ChetoEngine {
     }
 
     /**
-     * قوة العصا = وسيط آخر 7 قياسات (قياس شاذ واحد أو اثنان لا يغيّرانها).
+     * قوة العصا = وسيط آخر 11 قياساً (تبدأ بخمسة قياسات افتراضية؛ قياسات قليلة شاذة لا تغيّرها).
      * تغيير العصا: 3 قياسات متتالية متقاربة فيما بينها وتبعد أكثر من 8% عن الوسيط السابق، فنبدأ منها.
      */
     private fun addPowerSample(m: Double) {
         powerHist.add(m)
-        if (powerHist.size > 9) powerHist.removeAt(0)
+        if (powerHist.size > 11) powerHist.removeAt(0)
         val n = powerHist.size
-        if (n >= 5) {
+        if (n >= 8) {
             val last3 = powerHist.subList(n - 3, n).toList()
             val before = median(powerHist.subList(0, n - 3))
             val m3 = median(last3)

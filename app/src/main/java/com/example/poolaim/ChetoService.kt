@@ -56,7 +56,8 @@ class ChetoService : Service() {
         private const val MAX_LONG_SIDE = 1920
         /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
         // مفتاح جديد: القيم المحفوظة من النسخ السابقة قيست بقراءة شريط قوة خاطئة، فلا نستعيدها
-        private const val PREF_CUE_POWER = "cheto_cue_power_v3"
+        // v4: القيمة المحفوظة سابقاً قد تكون منحرفة (تعلّمها من طاولات بأبعاد مقروءة خطأ)، فنبدأ من عصا المبتدئين
+        private const val PREF_CUE_POWER = "cheto_cue_power_v4"
         /** أبعاد الطاولة من آخر معايرة ناجحة: "عرض,ارتفاع,cx,cy,scale" بأبعاد صورة الالتقاط */
         private const val PREF_TABLE_GEOM = "cheto_table_geom_v1"
         /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
