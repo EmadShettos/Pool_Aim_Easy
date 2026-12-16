@@ -106,8 +106,9 @@ object TableVision {
         val s = sat(c)
         if (g.achromatic) {
             // قماش رمادي/أسود: تشبع منخفض وسطوع قريب من سطوع القماش (الكرة البيضاء أسطع بكثير، والثقوب أغمق)
+            // القماش الداكن مضاء من الوسط (طاولة ضربة الحظ: ~70 في الوسط و~15 قرب الوسائد): مدى سطوع واسع نسبياً
             if (s > g.feltSat + 45) return false
-            return abs(v - g.feltVal) <= max(30, (g.feltVal * 0.35).toInt())
+            return v >= max(10, (g.feltVal * 0.25).toInt()) && v <= g.feltVal * 1.7 + 10
         }
         if (v < min(50, g.feltVal / 3)) return false
         if (s < max(35, g.feltSat - 100)) return false
@@ -162,7 +163,8 @@ object TableVision {
             var bv = 0; var bn = -1
             for (vv in 20 until 236) {
                 var n = 0
-                for (d in -12..12) n += vh[(vv + d).coerceIn(0, 255)]
+                val win = max(12, (vv * 0.3).toInt())
+                for (d in -win..win) n += vh[(vv + d).coerceIn(0, 255)]
                 if (n > bn) { bn = n; bv = vv }
             }
             debug?.invoke("felt achromatic v $bv share ${bn * 100 / max(1, all)}%")
@@ -170,7 +172,7 @@ object TableVision {
             val sats = ArrayList<Int>(); val vals = ArrayList<Int>()
             for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
                 val c = f.px[y * w + x]
-                if (sat(c) < 60 && abs(value(c) - bv) <= 12) { sats.add(sat(c)); vals.add(value(c)) }
+                if (sat(c) < 60 && abs(value(c) - bv) <= max(12, (bv * 0.3).toInt())) { sats.add(sat(c)); vals.add(value(c)) }
             }
             sats.sort(); vals.sort()
             proto = TableGeom(w / 2.0, h / 2.0, 1.0, 0, min(59, sats[sats.size / 2]), vals[vals.size / 2])
