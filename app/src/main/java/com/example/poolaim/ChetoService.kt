@@ -615,8 +615,9 @@ class ChetoService : Service() {
             } finally {
                 busy.set(false)
             }
-        } catch (e: Exception) {
-            // إطار تالف أو تغيّر المقاس أثناء القراءة: نتجاهله
+        } catch (e: Throwable) {
+            // إطار تالف أو تغيّر المقاس أثناء القراءة، أو نفاد ذاكرة لحظي: نتجاهل الإطار ولا تتوقف الخدمة أبداً
+            if (e is OutOfMemoryError) { bytes = ByteArray(0); pixels = IntArray(0) }
         } finally {
             runCatching { img.close() }
         }

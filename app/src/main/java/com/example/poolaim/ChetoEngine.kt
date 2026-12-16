@@ -144,6 +144,9 @@ class ChetoEngine {
         private set
     /** آخر قراءتين للسحب متطابقتان (اليد ثابتة قبل الإفلات) */
     private var pullSteady = false
+    private var steadyPull = Double.NaN
+    private var steadyAt = 0L
+    private var lastNow = 0L
     private var bigJump = 0
     private var pullFrames = 0
 
@@ -177,6 +180,7 @@ class ChetoEngine {
      * now: الوقت بالمللي ثانية. frameTime: وقت التقاط الإطار بالثواني (طابع الصورة الدقيق)؛ إن لم يُعطَ يُستخدم now.
      */
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
+        lastNow = now
         // 1) الطاولة (يُعاد التحقق منها كل 3 ثوانٍ)
         var g = geom
         if (g == null || now - geomAt > 3000L) {
@@ -608,12 +612,15 @@ class ChetoEngine {
         val cue = balls.getOrNull(cueIdx) ?: return
         // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط (قوة خاطئة = قياس خاطئ لقوة العصا).
         // السحب الكامل مقبول: الشريط عند نهايته الثابتة يعني أقصى قوة بالضبط (أغلب ضربات اللاعبين بأقصى قوة)
-        if (!pullSteady || pullFrames < 3 || lastPull < 0.25) return
+        // لحظة الإفلات تنطلق العصا فتُقرأ القوة في الإطار الأخير أعلى من حقيقتها (مثلاً 0.90 ← 1.00):
+        // نعتمد آخر قوة ثابتة خلال ربع الثانية الأخيرة، فهي القوة التي أُطلقت بها الضربة
+        val pullAtRelease = if (!steadyPull.isNaN() && lastNow - steadyAt <= 250L) steadyPull else if (pullSteady) lastPull else Double.NaN
+        if (pullAtRelease.isNaN() || pullFrames < 3 || pullAtRelease < 0.25) return
         trk = true
         trkX = cue.x; trkY = cue.y; trkA = aim.angle
         // قبل أول تصادم فقط (الدائرة الشبحية = موضع البيضاء لحظة التصادم)
         trkMax = if (!aim.fromStick && !aim.ghostX.isNaN()) aim.length - g.ballR * 1.3 else g.ballR * 30
-        trkPull = lastPull
+        trkPull = pullAtRelease
         trkStart = t
         trkMiss = 0
         trkT.clear(); trkS.clear()
@@ -744,9 +751,9 @@ class ChetoEngine {
             bigJump = 0
         }
         if (stable) {
-            // ثابت تماماً (اللاعب ممسك بالعصا دون تحريك): شرط لقياس قوة العصا بدقة بعد الإفلات.
-            // إطار القفزة لحظة الإفلات لا يغيّر هذا الحكم
+            // ثابت تماماً (اللاعب ممسك بالعصا دون تحريك): شرط لقياس قوة العصا بدقة بعد الإفلات
             pullSteady = abs(raw - prevRaw) <= 0.02
+            if (pullSteady) { steadyPull = raw; steadyAt = now }
             lastPull = raw
         } else if (prevRaw.isNaN()) {
             pullSteady = false
