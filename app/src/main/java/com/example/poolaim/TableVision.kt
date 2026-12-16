@@ -594,7 +594,9 @@ object TableVision {
     private fun fitLineFree(f: RgbFrame, cx: Double, cy: Double, a: Double, rA: Double, rB: Double, dark: Int, win: Double = 6.0): DoubleArray? {
         if (rB - rA < 24.0) return null
         val ca = cos(a); val sa = sin(a); val nx = -sa; val ny = ca
-        val cap = ((rB - rA) / 1.5).toInt() + 2
+        // عينة كل 1.5 بكسل، وعلى الخطوط الطويلة ~240 عينة تكفي (الدقة لا تتغير، والحساب أقل على الهاتف)
+        val step = max(1.5, (rB - rA) / 240.0)
+        val cap = ((rB - rA) / step).toInt() + 2
         val rrs = DoubleArray(cap); val offs = DoubleArray(cap); var m = 0
         val nK = (win * 4).toInt()
         val vals = DoubleArray(2 * nK + 1)
@@ -631,7 +633,7 @@ object TableVision {
                     }
                 }
             }
-            rr += 1.5
+            rr += step
         }
         if (m < 12) return null
         val use = BooleanArray(m) { true }
@@ -1097,6 +1099,17 @@ object TableVision {
                 }
                 ex = ox + along * ua; ey = oy + along * va
                 gx = ex; gy = ey
+                // ضربة شبه ممتلئة: خط الكرة المستهدفة يكمل بعد الدائرة بزاوية صغيرة فيحني الملاءمة؛ نعيدها حتى الدائرة فقط
+                if (!fixX.isNaN() && end > along + R * 1.5) {
+                    val f2 = fitLineFree(f, ox, oy, angle, R * 1.6, along - R * 1.3, g.feltVal - 35)
+                    if (f2 != null && f2[2] >= 15 && abs(f2[1]) <= 1.5 && abs(angDiff(f2[0], angle)) < rad(0.5)) {
+                        angle = f2[0]
+                        fixX = ox - va * f2[1]; fixY = oy + ua * f2[1]
+                        ex = fixX + along * cos(angle); ey = fixY + along * sin(angle)
+                        gx = ex; gy = ey
+                        return SeenAim(angle, ex, ey, along, fineS, gx, gy, cueFixX = fixX, cueFixY = fixY)
+                    }
+                }
             }
         }
         return SeenAim(angle, ex, ey, hypot(ex - ox, ey - oy), fineS, gx, gy, cueFixX = fixX, cueFixY = fixY)
