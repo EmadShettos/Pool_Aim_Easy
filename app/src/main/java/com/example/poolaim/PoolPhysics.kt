@@ -3,6 +3,9 @@ package com.example.poolaim
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -578,6 +581,82 @@ object PoolPhysics {
      * firstHit: رقم أول كرة تلمسها البيضاء (-1 = لم تلمس كرة). ghostX/ghostY: موضع البيضاء لحظة أول تلامس (أو أول وسادة).
      */
     class Prediction(val paths: List<BallPath>, val firstHit: Int, val ghostX: Double, val ghostY: Double, val time: Double)
+
+    /** طول المسار (وحدات الطاولة) عبر كل أضلاعه */
+    private fun pathLength(p: BallPath): Double {
+        var len = 0.0
+        for (leg in p.legs) {
+            val n = leg.size / 2
+            for (k in 1 until n) len += hypot(leg[k * 2] - leg[k * 2 - 2], leg[k * 2 + 1] - leg[k * 2 - 1])
+        }
+        return len
+    }
+
+    /** نقطة على المسار عند طول قوس s (أو نهايته إن كان أقصر) */
+    private class Walker(val p: BallPath) {
+        private var leg = 0; private var k = 1; private var acc = 0.0
+        private var lastX = p.endX; private var lastY = p.endY
+        init {
+            val l0 = p.legs.firstOrNull()
+            if (l0 != null && l0.size >= 2) { lastX = l0[0]; lastY = l0[1] }
+        }
+        val out = DoubleArray(2)
+        /** s يجب أن يتزايد بين الاستدعاءات */
+        fun at(s: Double): DoubleArray {
+            while (leg < p.legs.size) {
+                val L = p.legs[leg]
+                val n = L.size / 2
+                while (k < n) {
+                    val ax = L[k * 2 - 2]; val ay = L[k * 2 - 1]; val bx = L[k * 2]; val by = L[k * 2 + 1]
+                    val seg = hypot(bx - ax, by - ay)
+                    if (acc + seg >= s) {
+                        val t = if (seg > 0) (s - acc) / seg else 0.0
+                        out[0] = ax + (bx - ax) * t; out[1] = ay + (by - ay) * t
+                        return out
+                    }
+                    acc += seg; k++
+                    lastX = bx; lastY = by
+                }
+                leg++; k = 1
+            }
+            out[0] = lastX; out[1] = lastY
+            return out
+        }
+    }
+
+    /**
+     * طول الجزء الموثوق من مسار كل كرة: حتى أول نقطة يبتعد عندها مسار أي محاكاة بديلة (تصويب مختلف قليلاً، أي في حدود
+     * دقة قراءة الشاشة) عن المسار الأساسي بأكثر من thr. ما بعدها يتغيّر بفرق لا تراه العين، فلا يُعتمد عليه.
+     * Double.POSITIVE_INFINITY = المسار كله موثوق.
+     */
+    fun trustLengths(base: Prediction, variants: List<Prediction>, thr: Double): DoubleArray {
+        val n = base.paths.size
+        val out = DoubleArray(n) { Double.POSITIVE_INFINITY }
+        for (i in 0 until n) {
+            val bp = base.paths[i]
+            if (!bp.moved) continue
+            val len = pathLength(bp)
+            for (v in variants) {
+                val vp = v.paths.getOrNull(i) ?: continue
+                if (!vp.moved) { out[i] = 0.0; break }
+                if ((bp.pocket >= 0) != (vp.pocket >= 0) || (bp.pocket >= 0 && bp.pocket != vp.pocket)) {
+                    // جيب في أحدهما فقط: على الأقل نهاية المسار غير مضمونة
+                    out[i] = min(out[i], max(0.0, len - 1e-6))
+                }
+                val wb = Walker(bp); val wv = Walker(vp)
+                val vlen = pathLength(vp)
+                var s = 0.0
+                val end = max(len, vlen)
+                while (s <= end) {
+                    val a = wb.at(min(s, len)); val ax = a[0]; val ay = a[1]
+                    val b = wv.at(min(s, vlen))
+                    if (hypot(ax - b[0], ay - b[1]) > thr) { out[i] = min(out[i], min(s, len)); break }
+                    s += 0.5
+                }
+            }
+        }
+        return out
+    }
 
     /**
      * يحاكي الضربة لكل الكرات معاً بنفس فيزياء اللعبة: كل التصادمات بين الكرات، الوسائد وفكوك الجيوب، الاحتكاك، الدوران، الجيوب.

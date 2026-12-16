@@ -66,6 +66,8 @@ class ChetoService : Service() {
         /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
         private const val PREF_FAB_RIGHT = "cheto_fab_right"
         private const val PREF_FAB_YF = "cheto_fab_yf"
+        // تمييز الأجزاء غير المضمونة من المسارات (متقطعة)
+        private const val PREF_MARK_UNCERTAIN = "cheto_mark_uncertain"
 
         @Volatile
         var running = false
@@ -253,6 +255,8 @@ class ChetoService : Service() {
     private var panel: LinearLayout? = null
     private var powerText: TextView? = null
     private var linesText: TextView? = null
+    private var uncertainText: TextView? = null
+    private var markUncertain = true
     private var linesOn = true
     private var powerMode = 0
     private var fabRight = true
@@ -286,6 +290,8 @@ class ChetoService : Service() {
         powerMode = sp.getInt(PREF_POWER_MODE, 0).coerceIn(0, 10)
         fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
         fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
+        markUncertain = sp.getBoolean(PREF_MARK_UNCERTAIN, true)
+        run { val v = markUncertain; workerH?.post { engine.markUncertain = v } }
         applyPowerMode()
         val isAr = Lang.isAr(this)
 
@@ -354,12 +360,21 @@ class ChetoService : Service() {
             overlay?.visibility = if (linesOn) View.VISIBLE else View.INVISIBLE
             refreshFab()
         }
+        // ما يتغيّر بفرق تصويب عُشر درجة (بعد ارتدادات أو تصادمات متتالية) يُرسم متقطعاً: لا تعتمد عليه
+        val uncertain = chip("") {
+            markUncertain = !markUncertain
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_MARK_UNCERTAIN, markUncertain).apply()
+            val v = markUncertain
+            workerH?.post { engine.markUncertain = v }
+            refreshFab()
+        }
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
         fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
         pnl.addView(full(title))
         pnl.addView(gap()); pnl.addView(full(modeRow))
         pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
         pnl.addView(gap()); pnl.addView(full(lines))
+        pnl.addView(gap()); pnl.addView(full(uncertain))
         pnl.addView(gap()); pnl.addView(full(stop))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
@@ -371,7 +386,7 @@ class ChetoService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.title = "ChetoMenu"
-        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain
         autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         arrangeFab()
 
@@ -516,6 +531,12 @@ class ChetoService : Service() {
         } else {
             if (isAr) "الخطوط: مخفية" else "Lines: hidden"
         }
+        uncertainText?.text = if (markUncertain) {
+            if (isAr) "غير المضمون: متقطع" else "Uncertain: dashed"
+        } else {
+            if (isAr) "غير المضمون: كالباقي" else "Uncertain: like the rest"
+        }
+        paint(uncertainText, markUncertain)
     }
 
     // ---------- التقاط الشاشة ----------
@@ -654,7 +675,14 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    // الجزء غير المضمون من المسار (يتغيّر بفرق تصويب عُشر درجة): متقطع وأخف
+    private val lineDash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
+    }
+    private val ringDash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var dashFor = -1f
     private val path = Path()
+    private val pathDash = Path()
     private val keepOut = Path()
 
     fun show(f: ChetoEngine.Frame?, rw: Int, rh: Int) {
@@ -675,6 +703,14 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
         // خطوط سميكة وواضحة بعرض ثابت (مستقلة عن إعدادات الوضع اليدوي): 3.4dp للمسارات و3dp للحلقات
         line.strokeWidth = max(5f, 3.4f * dens)
         ring.strokeWidth = max(4f, 3.0f * dens)
+        if (dashFor != line.strokeWidth) {
+            dashFor = line.strokeWidth
+            val lw = line.strokeWidth
+            lineDash.strokeWidth = lw
+            lineDash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(lw * 2.2f, lw * 1.8f), 0f)
+            ringDash.strokeWidth = ring.strokeWidth
+            ringDash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(ring.strokeWidth * 1.6f, ring.strokeWidth * 1.6f), 0f)
+        }
         val rPx = (g.ballR * sx).toFloat()
         fun px(x: Double) = (g.pxX(x) * sx).toFloat() - loc[0]
         fun py(y: Double) = (g.pxY(y) * sy).toFloat() - loc[1]
@@ -716,36 +752,52 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
             val col = if (p.index == f.cue) 0xFFFFFFFF.toInt() else (0xFF000000.toInt() or (f.colors.getOrNull(p.index) ?: 0xFFFFFF))
             line.color = col
             ring.color = col
+            lineDash.color = (col and 0x00FFFFFF) or 0xC8000000.toInt()
+            ringDash.color = lineDash.color
             // بداية المسار التي ترسمها اللعبة بنفسها (أو تغطيها الكرة) لا نرسم فوقها: نمشي عليها عبر الأضلاع حتى نتجاوزها
             val skip = ((f.skips.getOrNull(p.index) ?: 0.0) * sx).toFloat()
+            // ما بعد الطول الموثوق: متقطع
+            val tu = f.trust.getOrNull(p.index) ?: Double.POSITIVE_INFINITY
+            val trustPx = if (tu.isInfinite()) Float.MAX_VALUE else (tu * g.scale * sx).toFloat()
             var walked = 0f
+            path.reset(); pathDash.reset()
             for (leg in p.legs) {
                 val n = leg.size / 2
                 if (n < 2) continue
-                path.reset()
-                var started = walked >= skip
                 var ax = px(leg[0]); var ay = py(leg[1])
-                if (started) path.moveTo(ax, ay)
+                // خط متصل داخل الضلع الواحد (انحناء سلس وتقطيع منتظم)
+                var solidOpen = false; var dashOpen = false
                 for (k in 1 until n) {
                     val bx = px(leg[k * 2]); val by = py(leg[k * 2 + 1])
                     val seg = hypot(bx - ax, by - ay)
-                    if (!started) {
-                        if (walked + seg > skip) {
-                            val t = if (seg > 0f) (skip - walked) / seg else 0f
-                            path.moveTo(ax + (bx - ax) * t, ay + (by - ay) * t)
-                            path.lineTo(bx, by)
-                            started = true
-                        }
-                    } else {
-                        path.lineTo(bx, by)
+                    if (seg > 0f) {
+                        val e = walked + seg
+                        // جزء ثابت: [max(skip, walked), min(trust, e)]
+                        val s0 = max(skip, walked); val s1 = min(trustPx, e)
+                        if (s1 > s0) {
+                            val t0 = (s0 - walked) / seg; val t1 = (s1 - walked) / seg
+                            if (!solidOpen || s0 > walked) path.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0)
+                            path.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1)
+                            solidOpen = s1 >= e
+                        } else solidOpen = false
+                        // جزء متقطع: [max(skip, trust, walked), e]
+                        val d0 = max(max(skip, trustPx), walked)
+                        if (e > d0) {
+                            val t0 = (d0 - walked) / seg
+                            if (!dashOpen || d0 > walked) pathDash.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0)
+                            pathDash.lineTo(bx, by)
+                            dashOpen = true
+                        } else dashOpen = false
                     }
                     walked += seg
                     ax = bx; ay = by
                 }
-                if (started) c.drawPath(path, line)
             }
-            // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته
-            c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, ring)
+            if (!path.isEmpty) c.drawPath(path, line)
+            if (!pathDash.isEmpty) c.drawPath(pathDash, lineDash)
+            // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته (متقطعة إن لم يكن مضموناً)
+            val sure = trustPx >= walked
+            c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, if (sure) ring else ringDash)
         }
         if (clipped) c.restore()
     }

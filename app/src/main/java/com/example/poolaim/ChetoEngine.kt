@@ -38,7 +38,12 @@ class ChetoEngine {
          */
         val keepSegs: FloatArray = FloatArray(0),
         val keepHalf: Float = 0f,
-        val keepCircles: FloatArray = FloatArray(0)
+        val keepCircles: FloatArray = FloatArray(0),
+        /**
+         * لكل كرة: طول الجزء الموثوق من مسارها (وحدات الطاولة). بعده يتغيّر المسار بفرق تصويب عُشر درجة
+         * (حدود دقة قراءة الشاشة)، فيُرسم متقطعاً. لا نهائي = المسار كله موثوق.
+         */
+        val trust: DoubleArray = DoubleArray(0)
     )
 
     enum class Kind { KEEP, HIDE, SHOW }
@@ -94,6 +99,12 @@ class ChetoEngine {
 
     /** للاختبار فقط */
     var trackDebug: ((String) -> Unit)? = null
+
+    /** تمييز الأجزاء غير المضمونة من المسارات (تُرسم متقطعة) */
+    var markUncertain = true
+        set(v) { if (field != v) { field = v; forceSim = true; trustArr = DoubleArray(0) } }
+    private var trustArr = DoubleArray(0)
+    private var trustAt = 0L
     var debugPull = false
 
     /** آخر قياسات قوة العصا (لكل ضربة) */
@@ -333,6 +344,17 @@ class ChetoEngine {
         }
         val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0)
+        // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
+        // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
+        if (!markUncertain) {
+            trustArr = DoubleArray(0)
+        } else if (trustArr.size != n || !pullingNow || now - trustAt >= 150L) {
+            val d = rad(0.1)
+            val va = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng + d), sin(sAng + d), v0)
+            val vb = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng - d), sin(sAng - d), v0)
+            trustArr = PoolPhysics.trustLengths(pr, listOf(va, vb), 3.0)
+            trustAt = now
+        }
         val colors = IntArray(n) { balls[it].lineColor }
         val R = geo.ballR
         val skips = DoubleArray(n) { R * 1.1 }
@@ -380,7 +402,7 @@ class ChetoEngine {
             }
         }
         shown = true
-        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray())
+        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
     }
