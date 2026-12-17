@@ -541,9 +541,15 @@ object TableVision {
             // والكرة المخططة (أزرق وأبيض على قماش أزرق) بياضها داخل الدائرة، والدائرة الشبحية مفرغة
             val sameHueBall = nf < 0.45 && awayFromCushion && ln >= 28 && p.v >= circum * 0.55 &&
                 nfLocal >= 0.75 && farSat >= n * 0.4 && meanShift >= 30.0 &&
-                thinRing(f, g, cx, cy) <= 0.3 &&
-                (white >= n * 0.25 || ghostRing(f, g, cx, cy, min(g.darkVal, max(mr, max(mg, mb)) - 35)) < 0.4) &&
-                redRing(f, g, cx, cy) < 0.4
+                redRing(f, g, cx, cy) < 0.4 && run {
+                    val thin = thinRing(f, g, cx, cy)
+                    val ghostL = ghostRing(f, g, cx, cy, min(g.darkVal, max(mr, max(mg, mb)) - 35))
+                    (thin <= 0.3 && (white >= n * 0.25 || ghostL < 0.4)) ||
+                        // الكرة المخططة وحزامها الملوّن مواجه للكاميرا: غطاءاها هلالان رفيعان على حافتين متقابلتين (يشبهان حلقة جزئية).
+                        // داخلها لون الحزام بعيد جداً عن القماش (إزاحة ≥ 70 وكل داخلها تقريباً)، أما الدائرة الشبحية (958 حالة مسجلة)
+                        // فداخلها قماش أغمق قليلاً (إزاحة ≤ 76 وحلقتها كاملة ≥ 0.6)، وحلقاتنا المرسومة داخلها قماش (≤ 0.86)
+                        (nfLocal >= 0.9 && meanShift >= 70.0 && thin <= 0.5 && ghostL < 0.6)
+                }
             if (nf < 0.45 && !sameHueBall) continue
             if (sameHueBall && nSat < farSat) { nSat = farSat; srs = frs; sgs = fgs; sbs = fbs }
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية

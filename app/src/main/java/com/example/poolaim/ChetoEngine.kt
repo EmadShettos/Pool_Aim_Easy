@@ -256,13 +256,13 @@ class ChetoEngine {
             var ng = TableVision.calibrate(f, null, sg)
             if (ng != null && !ng.fromSaved) {
                 noteEdgeGeom(f.w, f.h, ng)
-                // كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة: بعد تأكيد الأبعاد نستعملها هي نفسها على كل طاولة تطابقها (لا اهتزاز
-                // بكسل بين قراءة وأخرى، ولا فرق بين طاولة وأخرى بسبب رسم حافة الوسادة). قراءة عبر زخارف الإطار تخالفها خاطئة على الأرجح:
-                // لا تغيّر الأبعاد فجأة ولا تمسح الكرات أثناء التصويب. أما حواف واضحة تخالفها فتُستعمل كما هي (تغيّر حقيقي في الشاشة)
-                val cg = if (savedW == f.w && savedH == f.h && savedHits >= 5) savedGeom else null
-                if (cg != null) {
-                    if (sameLayout(cg, ng)) ng = TableGeom(cg.cx, cg.cy, cg.scale, ng.feltHue, ng.feltSat, ng.feltVal)
-                    else if (ng.fromClusters) ng = TableGeom(cg.cx, cg.cy, cg.scale, ng.feltHue, ng.feltSat, ng.feltVal, fromSaved = true)
+                // طاولة حوافها واضحة (التدريب الزرقاء...): تُستعمل قراءتها كما هي (كما في 260).
+                // طاولة مزخرفة الإطار (لشبونة، سيدني) قُرئت حوافها بتجميع المواضع: نستعمل الأبعاد المؤكدة إن وُجدت (كل الطاولات بنفس
+                // الأبعاد)، فلا تهتز الأبعاد ولا تغيّرها قراءة خاطئة لزخرفة. وتُعلَّم «محفوظة» فلا تُقاس عليها قوة العصا
+                if (ng.fromClusters) {
+                    val cg = if (savedW == f.w && savedH == f.h && savedHits >= 5) savedGeom else null
+                    ng = if (cg != null) TableGeom(cg.cx, cg.cy, cg.scale, ng.feltHue, ng.feltSat, ng.feltVal, fromSaved = true)
+                    else TableGeom(ng.cx, ng.cy, ng.scale, ng.feltHue, ng.feltSat, ng.feltVal, fromSaved = true)
                 }
             }
             if (ng != null) {
@@ -795,11 +795,13 @@ class ChetoEngine {
             val tMid = (trkT[i] + trkT[i + 1]) / 2 - tStart
             v0s.add(v + 196.0 * tMid)
         }
-        if (v0s.isEmpty()) return
+        // ثلاث فترات على الأقل ومتسقة: إطاران أو ثلاثة فقط بتوقيت غير منتظم (إطارات مكررة) تعطي سرعة مضخّمة حتى 20%،
+        // وثلاثة قياسات كهذه متتالية كانت تكفي لتغيير العصا خطأً فتطول كل المسارات
+        if (v0s.size < 3) return
         v0s.sort()
         val v0 = v0s[v0s.size / 2]
-        // فترات متعددة متضاربة = خلط في التتبع
-        if (v0s.size >= 3 && (v0s.last() - v0s.first()) / v0 > 0.12) return
+        // فترات متضاربة = خلط في التتبع
+        if ((v0s.last() - v0s.first()) / v0 > 0.12) return
         val f = PoolPhysics.shotSpeedFromPullPower(1.0, trkPull)
         if (f <= 0.05) return
         val m = v0 / f
@@ -810,18 +812,18 @@ class ChetoEngine {
 
     /**
      * قوة العصا = وسيط آخر 11 قياساً (تبدأ بخمسة قياسات افتراضية؛ قياسات قليلة شاذة لا تغيّرها).
-     * تغيير العصا: 3 قياسات متتالية متقاربة فيما بينها وتبعد أكثر من 8% عن الوسيط السابق، فنبدأ منها.
+     * تغيير العصا: 4 قياسات متتالية متقاربة فيما بينها وتبعد أكثر من 8% عن الوسيط السابق، فنبدأ منها.
      */
     private fun addPowerSample(m: Double) {
         powerHist.add(m)
         if (powerHist.size > 11) powerHist.removeAt(0)
         val n = powerHist.size
         if (n >= 8) {
-            val last3 = powerHist.subList(n - 3, n).toList()
-            val before = median(powerHist.subList(0, n - 3))
-            val m3 = median(last3)
-            if (last3.all { abs(it - before) / before > 0.08 } && last3.all { abs(it - m3) / m3 < 0.05 }) {
-                powerHist.clear(); powerHist.addAll(last3)
+            val last4 = powerHist.subList(n - 4, n).toList()
+            val before = median(powerHist.subList(0, n - 4))
+            val m4 = median(last4)
+            if (last4.all { abs(it - before) / before > 0.08 } && last4.all { abs(it - m4) / m4 < 0.05 }) {
+                powerHist.clear(); powerHist.addAll(last4)
             }
         }
         val med = median(powerHist)
