@@ -59,7 +59,8 @@ class TableGeom(
 class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, val score: Double, val lineColor: Int = 0xFFFFFF)
 
 /** شريط القوة: موضع رأس العصا داخل الشريط (بكسلات)، وهل يسحب اللاعب الآن (خلفية صفراء/برتقالية/حمراء). */
-class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean)
+/** restBottomY: قاعدة العصا الطويلة المتصلة (لمرجع السكون)، أو -1 */
+class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean, val restBottomY: Double = -1.0)
 
 /**
  * خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية.
@@ -608,15 +609,23 @@ object TableVision {
         val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
         val side = max(4, (R * 0.55).toInt())
         val cnt = IntArray(x1)
+        // أطول امتداد متصل (فجوات ≤2) لا مجموع البكسلات: عصا الشريط خط متصل طويل، أما زخارف إطار الطاولة الخشبية
+        // (سيدني، لشبونة) فقطع متفرقة كان مجموعها يتفوق أحياناً فينتقل عمود الشريط إليها وتتجمد القوة
         for (x in 0 until x1) {
-            var c = 0
+            var best = 0; var run = 0; var gap = 0
             var y = y0
             while (y <= y1) {
                 val row = y * f.w
-                if (barStick(f.px[row + x]) && !(x - side >= 0 && barStick(f.px[row + x - side])) && !(x + side < f.w && barStick(f.px[row + x + side]))) c++
+                if (barStick(f.px[row + x]) && !(x - side >= 0 && barStick(f.px[row + x - side])) && !(x + side < f.w && barStick(f.px[row + x + side]))) {
+                    run += 1 + gap; gap = 0
+                    if (run > best) best = run
+                } else if (run > 0) {
+                    gap++
+                    if (gap > 2) { run = 0; gap = 0 }
+                }
                 y++
             }
-            cnt[x] = c
+            cnt[x] = best
         }
         var bx = -1; var bc = 0
         for (x in 0 until x1) if (cnt[x] > bc) { bc = cnt[x]; bx = x }
@@ -642,6 +651,23 @@ object TableVision {
         run {
             var y = y1
             while (y >= y0) { if (stick(f.px[y * f.w + bestX])) { bottom = y; break }; y-- }
+        }
+        // قاعدة العصا لمرجع السكون: أدنى بكسل تعلوه عصا متصلة طويلة (العصا في السكون تملأ الشريط). عصا اللعبة المائلة حين
+        // تعبر هذا العمود تحت الشريط قطعة قصيرة فيه، فلا تُحسب قاعدة (كانت تُطيل الشريط فتُقرأ القوة أقل من الحقيقية)
+        var restBottom = -1
+        if (bottom >= 0) run {
+            val minRun = max(12, (R * 3.0).toInt())
+            var y = bottom
+            while (y >= y0) {
+                if (!stick(f.px[y * f.w + bestX])) { y--; continue }
+                var top = y; var gap = 0; var yy = y - 1
+                while (yy >= y0 && gap <= 2) {
+                    if (stick(f.px[yy * f.w + bestX])) { top = yy; gap = 0 } else gap++
+                    yy--
+                }
+                if (y - top + 1 >= minRun) { restBottom = y; break }
+                y = top - 1
+            }
         }
         if (bottom < 0) return null
         // العصا ضيقة: لونها في العمود ولا يتكرر على جانبيها (الأسهم الفاتحة المرسومة في الشريط عريضة بعرضه)
@@ -702,7 +728,7 @@ object TableVision {
                 yy += 3
             }
         }
-        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), cnt > 0 && hot >= cnt * 0.3)
+        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), cnt > 0 && hot >= cnt * 0.3, restBottom.toDouble())
     }
 
     // ---------- خط التصويب ----------

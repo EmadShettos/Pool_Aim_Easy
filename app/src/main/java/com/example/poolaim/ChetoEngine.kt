@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -199,11 +200,18 @@ class ChetoEngine {
 
     // شريط القوة
     private var barX = -1
-    private val restTips = DoubleArray(31)
-    private val restBottoms = DoubleArray(31)
-    private var restN = 0
-    private var restPos = 0
+    // مرجع الشريط في السكون (رأس العصا وأسفلها): تصويت على قراءات السكون طوال الجلسة، لا أول قراءات فقط.
+    // كان المرجع يُبنى من أول 5 قراءات ثم تُرفض كل قراءة بعيدة عنه؛ فإن بدأت الجلسة (أو أُعيد الضبط) أثناء حركة الشريط أو
+    // مرور عصا اللعبة فوق عموده، ثبت مرجع خاطئ طوال الجلسة فتُقرأ القوة أقل من الحقيقية وتخطئ الارتدادات
+    private val restVoteKey = LongArray(48)
+    private val restVoteCnt = IntArray(48)
+    private var restVoteN = 0
+    private var restRefTip = Double.NaN
     private var barBottom = Double.NaN
+    // الشريط ينزلق من حافة الشاشة عند تبدّل الدور: العمود المرشح من قراءة سابقة، وعدد الإطارات المتتالية بلا قراءة في العمود المعتمد
+    private var barCandX = -1
+    private var barMiss = 0
+    private var barSeekX = -1
     private var prevRaw = Double.NaN
     private var pullingAt = -1_000_000L
     private var pullingNow = false
@@ -233,14 +241,51 @@ class ChetoEngine {
     fun reset() {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; forceSim = true; sAng = Double.NaN
-        barX = -1; restN = 0; restPos = 0; barBottom = Double.NaN; prevRaw = Double.NaN
+        barX = -1; clearRestRef(); prevRaw = Double.NaN
     }
 
-    private fun restTip(): Double {
-        if (restN == 0) return Double.NaN
-        val a = restTips.copyOf(restN)
-        a.sort()
-        return a[restN / 2]
+    private fun clearRestRef() {
+        restVoteN = 0; restRefTip = Double.NaN; barBottom = Double.NaN; barCandX = -1; barMiss = 0; barSeekX = -1
+    }
+
+    /**
+     * قراءة سكون للشريط: طولها (من رأس العصا إلى أسفلها) ثابت بالنسبة لمقياس الطاولة (≈106 وحدة على كل الطاولات)؛
+     * القراءات العابرة (حركة الشريط، لمسة، رسالة، عصا اللعبة فوق العمود) أقصر أو أطول بكثير فلا تُحتسب.
+     * المرجع = أكثر زوج (رأس، أسفل) تكراراً مع جيرانه ±2 بكسل؛ فيصحح نفسه إن بدأ خاطئاً.
+     */
+    private fun voteRest(tip: Double, bottom: Double, g: TableGeom): Boolean {
+        val len = (bottom - tip) / g.scale
+        if (len < 70.0 || len > 150.0) return false
+        val key = tip.roundToInt().toLong() * 100000L + bottom.roundToInt().toLong()
+        var i = 0
+        while (i < restVoteN && restVoteKey[i] != key) i++
+        if (i < restVoteN) {
+            restVoteCnt[i]++
+            if (restVoteCnt[i] >= 1_000_000) for (j in 0 until restVoteN) restVoteCnt[j] = (restVoteCnt[j] + 1) / 2
+        } else {
+            if (restVoteN == restVoteKey.size) {
+                var mi = 0
+                for (j in 1 until restVoteN) if (restVoteCnt[j] < restVoteCnt[mi]) mi = j
+                restVoteN--
+                restVoteKey[mi] = restVoteKey[restVoteN]; restVoteCnt[mi] = restVoteCnt[restVoteN]
+            }
+            restVoteKey[restVoteN] = key; restVoteCnt[restVoteN] = 1; restVoteN++
+        }
+        var best = -1; var bestScore = 0; var bestCnt = 0
+        for (j in 0 until restVoteN) {
+            val tj = restVoteKey[j] / 100000L; val bj = restVoteKey[j] % 100000L
+            var sc = 0
+            for (q in 0 until restVoteN) {
+                val tq = restVoteKey[q] / 100000L; val bq = restVoteKey[q] % 100000L
+                if (abs(tq - tj) <= 2L && abs(bq - bj) <= 2L) sc += restVoteCnt[q]
+            }
+            if (sc > bestScore || (sc == bestScore && restVoteCnt[j] > bestCnt)) { bestScore = sc; bestCnt = restVoteCnt[j]; best = j }
+        }
+        if (best >= 0 && bestScore >= 3) {
+            restRefTip = (restVoteKey[best] / 100000L).toDouble()
+            barBottom = (restVoteKey[best] % 100000L).toDouble()
+        }
+        return true
     }
 
     /**
@@ -268,15 +313,19 @@ class ChetoEngine {
             if (ng != null) {
                 if (g == null || !g.similar(ng)) {
                     balls = emptyList(); cueIdx = -1
-                    barX = -1; restN = 0; restPos = 0; barBottom = Double.NaN
+                    barX = -1; clearRestRef()
                 }
                 g = ng; geom = ng; geomAt = now; geomMissSince = 0L
                 // عمود صورة العصا في شريط القوة ثابت؛ نتحقق منه كل 3 ثوانٍ (خارج السحب) ولا نغيّره إلا إذا تكرر الاختلاف
                 if (!pullingNow && barX >= 0) {
                     val nx = TableVision.findPowerBarX(f, ng)
                     if (nx >= 0 && abs(nx - barX) > 2) {
-                        if (++barMoved >= 2) { barX = nx; barMoved = 0; restN = 0; restPos = 0; barBottom = Double.NaN }
-                    } else barMoved = 0
+                        // لا ينتقل إلا إلى عمود فيه عصا الشريط كاملة في السكون (لا زخرفة إطار الطاولة)
+                        val q = TableVision.readPower(f, ng, nx)
+                        if (q != null && !q.pulling && (q.restBottomY - q.tipY) / ng.scale in 70.0..150.0) {
+                            if (++barMoved >= 2) { barX = nx; barMoved = 0; clearRestRef() }
+                        }
+                    } else if (nx >= 0) barMoved = 0
                 }
             } else if (g == null) {
                 return hideNow(now)
@@ -847,29 +896,43 @@ class ChetoEngine {
      */
     private fun readPull(f: RgbFrame, g: TableGeom, now: Long): Double {
         val pw = TableVision.readPower(f, g, barX)
+        if (pw == null && barX >= 0) {
+            // لا عصا في العمود المعتمد عدة إطارات متتالية: اعتُمد العمود أثناء انزلاق الشريط، أو تحرك الشريط. بحث كامل
+            // (كان العمود الخاطئ يبقى حتى فحص كل 3 ثوانٍ، وهذا الفحص يفشل أثناء السحب، فتبقى القوة القديمة طوال اللعب).
+            // لا يُنقل العمود إلا إلى موضع ثابت: قراءتا سكون سليمتان في بحثين متتاليين بنفس العمود (لا أثناء الانزلاق)
+            if (++barMiss >= 8) {
+                val q = TableVision.readPower(f, g, -1)
+                if (q != null && !q.pulling && abs(q.x - barX) > 2 && (q.restBottomY - q.tipY) / g.scale in 70.0..150.0) {
+                    if (barSeekX >= 0 && abs(q.x - barSeekX) <= 2) { barX = q.x; barSeekX = -1; barMoved = 0; barMiss = 0 }
+                    else { barSeekX = q.x; barMiss = 4 }
+                } else {
+                    // لا شريط ظاهر (دور الخصم مثلاً): البحث الكامل كل 30 إطاراً فقط، لا كل 4، توفيراً للبطارية
+                    barSeekX = -1; barMiss = -22
+                }
+            }
+        } else if (pw != null) { barMiss = 0; barSeekX = -1 }
         if (pw == null) { pullingNow = false; return lastPull }
         if (!pw.pulling) {
-            if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.bottomY}")
+            if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.restBottomY} low=${pw.bottomY}")
             pullingNow = false
             if (now - pullingAt > 500L) pullFrames = 0
-            if (barX < 0) barX = pw.x
-            // قراءة «سكون» بعيدة عن موضع السكون المعروف (لمسة، رسالة فوق الشريط): لا تُفسد مرجع القوة
-            val rt0 = restTip()
-            if (restN >= 5 && !barBottom.isNaN() && abs(pw.tipY - rt0) > (barBottom - rt0) * 0.12) return lastPull
-            restTips[restPos] = pw.tipY
-            restBottoms[restPos] = pw.bottomY
-            restPos = (restPos + 1) % restTips.size
-            if (restN < restTips.size) restN++
-            // الوسيط لا الأقصى: قراءة خاطئة واحدة (لمسة، أيقونة فوق الشريط) كانت تكبّر الشريط فيُقرأ السحب الكامل 84% فقط طوال الجلسة
-            val b = restBottoms.copyOf(restN); b.sort()
-            barBottom = b[restN / 2]
+            // عمود الشريط يُعتمد من قراءة سكون سليمة الطول فقط (لا من عمود خاطئ في إطار عابر)
+            // وأثناء انزلاقه يتغير عموده من إطار لآخر: لا يُعتمد إلا إذا ثبت في قراءتين سليمتين متتاليتين
+            if (barX < 0) {
+                if (voteRest(pw.tipY, pw.restBottomY, g)) {
+                    if (barCandX >= 0 && abs(pw.x - barCandX) <= 2) barX = pw.x
+                    barCandX = pw.x
+                }
+            } else voteRest(pw.tipY, pw.restBottomY, g)
             prevRaw = Double.NaN
             return lastPull
         }
         pullingNow = true
         pullingAt = now
         pullFrames++
-        val rt = restTip()
+        val rt = restRefTip
+        // لا قراءة سحب قبل تأكيد عمود الشريط: البحث الكامل أثناء السحب قد يقع على زخرفة الإطار أو شريط ينزلق
+        if (barX < 0) return lastPull
         if (rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return lastPull
         val raw = ((pw.tipY - rt) / ((barBottom - rt) * 0.902)).coerceIn(0.0, 1.0)
         if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=${pw.tipY} rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
