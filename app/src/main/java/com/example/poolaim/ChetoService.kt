@@ -68,6 +68,8 @@ class ChetoService : Service() {
         private const val AUTO_STOP_MS = 15 * 60_000L
         /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
         private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
+        /** سؤال مستوى العصا مرة واحدة عند أول تشغيل (الوضع الأساسي «يدوي») */
+        private const val PREF_CUE_ASKED = "cheto_cue_level_asked_v1"
         /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
         private const val PREF_FAB_RIGHT = "cheto_fab_right"
         private const val PREF_FAB_YF = "cheto_fab_yf"
@@ -278,6 +280,7 @@ class ChetoService : Service() {
     private var manualChipV: TextView? = null
     private var levelRowV: LinearLayout? = null
     private var autoInfoV: TextView? = null
+    private var askHintV: TextView? = null
 
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
@@ -300,7 +303,12 @@ class ChetoService : Service() {
     private fun addFab() {
         val w = wm ?: return
         val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-        powerMode = sp.getInt(PREF_POWER_MODE, 0).coerceIn(0, 10)
+        // الوضع الأساسي «يدوي»: مستوى العصا الذي يختاره المستخدم أدق من أي قياس تلقائي.
+        // عند أول تشغيل لهذه النسخة نفتح القائمة مرة واحدة ليحدد مستوى عصاه
+        val askCue = !sp.getBoolean(PREF_CUE_ASKED, false)
+        powerMode = if (askCue) sp.getInt(PREF_MANUAL_LEVEL, 1).coerceIn(1, 10)
+        else sp.getInt(PREF_POWER_MODE, sp.getInt(PREF_MANUAL_LEVEL, 1)).coerceIn(0, 10)
+        if (askCue) sp.edit().putInt(PREF_POWER_MODE, powerMode).putInt(PREF_MANUAL_LEVEL, powerMode).putBoolean(PREF_CUE_ASKED, true).apply()
         fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
         fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
         markUncertain = sp.getBoolean(PREF_MARK_UNCERTAIN, true)
@@ -333,6 +341,15 @@ class ChetoService : Service() {
                 marginStart = dp(6f); marginEnd = dp(6f)
             }
             visibility = View.GONE
+        }
+        val hint = TextView(this).apply {
+            text = if (isAr) "اختر مستوى «القوة» لعصاك بزرّي − و + (يظهر في معلومات العصا داخل اللعبة)، ثم اضغط الأيقونة لإغلاق القائمة"
+            else "Set your cue's Force level with − and + (shown in the cue info in the game), then tap the icon to close"
+            setTextColor(0xFFFDE68A.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6f))
+            visibility = if (askCue) View.VISIBLE else View.GONE
         }
         val title = TextView(this).apply {
             text = if (isAr) "قوة العصا (اختيار واحد فقط)" else "Cue power (one choice)"
@@ -383,6 +400,7 @@ class ChetoService : Service() {
         }
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
         fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
+        pnl.addView(full(hint))
         pnl.addView(full(title))
         pnl.addView(gap()); pnl.addView(full(modeRow))
         pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
@@ -400,6 +418,7 @@ class ChetoService : Service() {
         )
         lp.title = "ChetoMenu"
         fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain
+        askHintV = hint
         autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         arrangeFab()
 
@@ -421,6 +440,7 @@ class ChetoService : Service() {
                         moved = true
                         // لا نعيد ترتيب العناصر أثناء اللمس (كان يُغلق شيتو): نخفي القائمة فقط، فتبقى الأيقونة وحدها
                         panel?.visibility = View.GONE
+                        askHintV?.visibility = View.GONE
                         p.gravity = Gravity.TOP or Gravity.START
                     }
                     if (moved) {
@@ -450,6 +470,7 @@ class ChetoService : Service() {
         icon.setOnClickListener { }
         runCatching { w.addView(root, lp) }.onFailure { fab = null }
         refreshFab()
+        if (askCue && fab != null) main.post { if (panel?.visibility != View.VISIBLE) togglePanel() }
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
     }
 
@@ -495,6 +516,7 @@ class ChetoService : Service() {
         val pnl = panel ?: return
         if (pnl.visibility == View.VISIBLE) {
             pnl.visibility = View.GONE
+            askHintV?.visibility = View.GONE
             arrangeFab()
             return
         }
