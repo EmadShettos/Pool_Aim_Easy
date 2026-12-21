@@ -401,6 +401,20 @@ object TableVision {
      * الكرات: تصويت دائري بنصف قطر الكرة المعروف على حواف الصورة (يعمل مع كل الألوان، حتى الكرة الزرقاء على قماش أزرق)،
      * ثم تحقق أن داخل الدائرة ليس قماشاً، ثم تحسين المركز لأقل من بكسل.
      */
+    /** نسبة بكسلات القماش داخل قرص نصف قطره r حول (x,y): مكان خالٍ ≈ 1 (خطوطنا المرسومة فوقه لا تتجاوز نصفه)، كرة ≈ 0 */
+    fun feltRatio(f: RgbFrame, g: TableGeom, x: Double, y: Double, r: Double): Double {
+        var n = 0; var felt = 0
+        val r2 = r * r
+        for (yy in (y - r).toInt()..(y + r).toInt()) for (xx in (x - r).toInt()..(x + r).toInt()) {
+            if (xx < 0 || yy < 0 || xx >= f.w || yy >= f.h) continue
+            val dx = xx + 0.5 - x; val dy = yy + 0.5 - y
+            if (dx * dx + dy * dy > r2) continue
+            n++
+            if (isFelt(f.px[yy * f.w + xx], g, 12)) felt++
+        }
+        return if (n == 0) 0.0 else felt.toDouble() / n
+    }
+
     fun detectBalls(f: RgbFrame, g: TableGeom, debug: ((String) -> Unit)? = null): List<SeenBall> {
         val w = f.w
         val R = g.ballR
@@ -561,7 +575,7 @@ object TableVision {
             // وداخلها ظلام الجيب في معظمه: حلقة مرسومة فوق الجيب (حلقة نهاية مسار كرة تدخله)، لا كرة
             if (atMouth && dark >= n * 0.35) continue
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
-            out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs)))
+            out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs, farSat, frs, fgs, fbs)))
             if (out.size >= 16) break
         }
         return out
@@ -571,19 +585,26 @@ object TableVision {
      * لون مسار الكرة = لونها الحقيقي: متوسط بكسلاتها الملوّنة (يتجاهل الرقم الأبيض ولمعة الضوء).
      * بيضاء في الغالب = أبيض، داكنة في الغالب = أسود (الثمانية). نرفع الإضاءة قليلاً فقط ليُرى الخط على القماش.
      */
-    private fun lineColorOf(n: Int, white: Int, dark: Int, nSat: Int, r: Long, g: Long, b: Long): Int {
+    private fun lineColorOf(n: Int, white: Int, dark: Int, nSat: Int, r: Long, g: Long, b: Long,
+                            farSat: Int = 0, fr: Long = 0L, fg: Long = 0L, fb: Long = 0L): Int {
         // الكرة المخططة قد يظهر منها شريط ملوّن صغير فقط: يكفي 6% ملوّنة حتى لا يُرسم مسارها أبيض كالبيضاء
-        if (nSat >= n * 0.06 && nSat >= 3) {
-            var rr = (r / nSat).toInt(); var gg = (g / nSat).toInt(); var bb = (b / nSat).toInt()
-            val mx = max(rr, max(gg, bb))
-            if (mx in 1 until 170) {
-                val k = 170.0 / mx
-                rr = min(255, (rr * k).toInt()); gg = min(255, (gg * k).toInt()); bb = min(255, (bb * k).toInt())
-            }
-            return (rr shl 16) or (gg shl 8) or bb
-        }
+        if (nSat >= n * 0.06 && nSat >= 3) return brighten(r / nSat, g / nSat, b / nSat)
         if (dark >= n * 0.4) return 0x101010
+        // كرة لونها قريب من لون القماش (11 و15 و7 الحمراء/البنية على طاولة طوكيو الحمراء...): ألوانها تُعدّ «قماشاً»
+        // فكان مسارها يُرسم أبيض كأنها البيضاء. لونها = بكسلاتها الملوّنة المختلفة بوضوح عن القماش المجاور لها
+        if (farSat >= n * 0.06 && farSat >= 3) return brighten(fr / farSat, fg / farSat, fb / farSat)
         return 0xFFFFFF
+    }
+
+    /** نرفع الإضاءة قليلاً فقط ليُرى الخط على القماش */
+    private fun brighten(r0: Long, g0: Long, b0: Long): Int {
+        var rr = r0.toInt(); var gg = g0.toInt(); var bb = b0.toInt()
+        val mx = max(rr, max(gg, bb))
+        if (mx in 1 until 170) {
+            val k = 170.0 / mx
+            rr = min(255, (rr * k).toInt()); gg = min(255, (gg * k).toInt()); bb = min(255, (bb * k).toInt())
+        }
+        return (rr shl 16) or (gg shl 8) or bb
     }
 
     // ---------- شريط القوة ----------
@@ -1706,6 +1727,18 @@ object TableVision {
             val a = detectAim(f, g, c) ?: continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
         }
+        // لا خط من أكثر 3 كرات بياضاً: البيضاء قد تكون أقل بياضاً من كرات مخططة (تحت عصا اللعبة أو خطوطنا). نجرب 4 أخرى
+        // (كانت تُختار كرة مخططة «بيضاء» فلا يُقرأ التصويب ثوانٍ في بداية دورك)
+        var extraOrig: SeenBall? = null
+        if (aim == null) {
+            val more = balls.filter { it.white >= 0.25 && whites0.none { w -> w === it } }.sortedByDescending { it.white }.take(4)
+            for (c0 in more) {
+                val c = refineCueCenter(f, g, c0)
+                // خط اللعبة كاملاً فقط (لا قراءة من العصا ولا خط قصير): كرة مخططة بجانب خط ما قد تُقرأ «بيضاء» خطأً
+                val a = detectAim(f, g, c)?.takeIf { !it.fromStick && it.quality >= 0.9 && it.length >= g.ballR * 4 } ?: continue
+                if (aim == null || a.quality > aim.quality) { aim = a; cue = c; extraOrig = c0 }
+            }
+        }
         // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه إن قيس (أدق من ملاءمة دائرتها)
         val cue0 = cue
         val a0 = aim
@@ -1715,7 +1748,8 @@ object TableVision {
         // البيضاء بمركزها المحسّن داخل قائمة الكرات (نفس الكائن، فالمحرك يجد رقمها)
         val all = balls.map { b0 ->
             val i = whites0.indexOfFirst { it === b0 }
-            if (i < 0) b0 else if (whites[i] === cue0 && cue != null) cue else whites[i]
+            if (b0 === extraOrig && cue != null) cue
+            else if (i < 0) b0 else if (whites[i] === cue0 && cue != null) cue else whites[i]
         }
         return Scene(g, withoutGhost(all, aim, cue, g), cue, aim)
     }

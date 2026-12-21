@@ -212,6 +212,8 @@ class ChetoEngine {
     private var barCandX = -1
     private var barMiss = 0
     private var barSeekX = -1
+    // آخر لحظة قُرئ فيها شريط القوة في عموده المعروف قراءة سليمة: غيابه = ليس دورك (دور الخصم، نافذة فوق اللعبة)
+    private var barSeenAt = 0L
     private var prevRaw = Double.NaN
     private var pullingAt = -1_000_000L
     private var pullingNow = false
@@ -345,6 +347,22 @@ class ChetoEngine {
 
         // 2) شريط القوة
         val pull = readPull(f, geo, now)
+
+        // ليس دورك: شريط القوة المعروف غائب (دور الخصم، نافذة التدوير، رسالة). التصويب الظاهر عندها تصويب الخصم ويصل
+        // بقفزات الشبكة، فكانت الخطوط تتذبذب في اتجاهات عشوائية بعيدة عن لعبك. لا خطوط ولا قراءة تصويب حتى يعود الشريط؛
+        // نقرأ الكرات فقط كل ثلث ثانية لتكون جاهزة لحظة عودة دورك (وحساب أقل = بطارية أقل)
+        if (barX >= 0 && now - barSeenAt > 700L) {
+            if (shown) {
+                trackDebug?.invoke("hide: no power bar (not your turn)")
+                return hideNow(now)
+            }
+            if (now - hiddenAt >= 120L && (balls.isEmpty() || now - ballsAt > 330L)) {
+                val sc = TableVision.analyze(f, geo)
+                ballsAt = now
+                if (sc != null) { tableStill(sc, geo, now); adoptBalls(sc, geo) }
+            }
+            return keep
+        }
 
         // 3) التصويب. أثناء سحب القوة لا يتغير التصويب (الإصبع على الشريط): نعيد قراءته كل 3 إطارات فقط
         //    ونحدّث القوة في كل إطار، فتتحرك المسارات بسلاسة مع السحب دون حساب ثقيل
@@ -571,6 +589,10 @@ class ChetoEngine {
         val healthy = balls.size > 1 && seen.count { it } >= balls.size * 0.6
         // معظم الكرات المحفوظة غير موجودة في أماكنها: الطاولة تغيّرت (ضربة مضت والخطوط عالقة)
         if (balls.size >= 3 && fresh.size >= 3 && seen.count { it } < balls.size * 0.5) { tableChanged = true; return }
+        // كرة نُقلت باليد (تعديل طاولة التدريب، «إعادة محاولة الضربة»): غابت تماماً من مكانها وظهرت كرة بلونها في مكان آخر.
+        // كانت تبقى في مكانها القديم ثوانٍ (6 قراءات للحذف و3 للإضافة)، وإلى الأبد إن كانت الكرة المستهدفة (خطوطنا تمر
+        // فوق مكانها فتُعدّ «موجودة»). الآن تُستبدل بعد قراءتين متتاليتين متطابقتين
+        if (moveSwap(f, g, fresh, cue, aim, drawn)) return
         var removed = false
         if (healthy) {
             val keepList = ArrayList<SeenBall>(balls.size)
@@ -607,6 +629,59 @@ class ChetoEngine {
     }
 
     private var lastFrame: Frame? = null
+    private var movePend: List<SeenBall> = emptyList()
+
+    private fun colorNear(a: Int, b: Int): Boolean {
+        val dr = ((a shr 16) and 255) - ((b shr 16) and 255)
+        val dg = ((a shr 8) and 255) - ((b shr 8) and 255)
+        val db = (a and 255) - (b and 255)
+        return dr * dr + dg * dg + db * db <= 70 * 70
+    }
+
+    /** استبدال كرة نُقلت: كل كرة مفقودة (عدا البيضاء) تقابلها كرة جديدة بنفس اللون، مرتين متتاليتين في نفس المكان */
+    private fun moveSwap(f: RgbFrame, g: TableGeom, fresh: List<SeenBall>, cue: SeenBall, aim: SeenAim, drawn: Frame?): Boolean {
+        val R = g.ballR
+        // مفقودة فعلاً: لا تُقرأ في مكانها، ومكانها قماش في معظمه (لا كرة تحت خطوطنا المرسومة)
+        val missing = balls.indices.filter { i ->
+            val b = balls[i]
+            b !== cue && fresh.none { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } &&
+                TableVision.feltRatio(f, g, b.x, b.y, R * 0.7) >= 0.45
+        }
+        // جديدة: لا تقابل أي كرة محفوظة، وليست ملاصقة لكرة محفوظة ما زالت في مكانها (قراءة مزدوجة)
+        val present = balls.filter { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } }
+        val news = fresh.filter { b ->
+            balls.none { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } &&
+                present.none { hypot(it.x - b.x, it.y - b.y) < R * 1.5 } &&
+                (drawn == null || !atDrawnRing(drawn, b, R * 0.5)) &&
+                hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
+                (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2)
+        }
+        if (missing.isEmpty() || news.isEmpty()) { movePend = emptyList(); return false }
+        // أزواج بنفس اللون (الأقرب لوناً أولاً)
+        val pairs = ArrayList<Pair<Int, SeenBall>>()
+        val used = HashSet<SeenBall>()
+        for (i in missing) {
+            val m = news.filter { it !in used && colorNear(it.lineColor, balls[i].lineColor) }
+                .minByOrNull { hypot(it.x - balls[i].x, it.y - balls[i].y) } ?: continue
+            used.add(m); pairs.add(i to m)
+        }
+        if (pairs.isEmpty()) { movePend = emptyList(); return false }
+        val cand = pairs.map { it.second }
+        val same = cand.size == movePend.size && cand.all { b -> movePend.any { hypot(it.x - b.x, it.y - b.y) <= 2.0 } }
+        if (!same) {
+            movePend = cand
+            recheckAt -= 450L   // تأكيد سريع بعد ربع ثانية
+            return false
+        }
+        val nb = balls.toMutableList()
+        for ((i, b) in pairs) { misses.remove(nb[i]); nb[i] = b }
+        balls = nb
+        cueIdx = balls.indexOf(cue)
+        movePend = emptyList(); pendingAdd = emptyList(); pendingSeen = 0
+        sObj = -1; sAng = Double.NaN; forceSim = true
+        trackDebug?.invoke("moved balls: ${pairs.size}")
+        return true
+    }
 
     /** هل الكرة المقروءة في مركز إحدى حلقات التوقف التي رسمناها (أي قراءة لرسمنا نحن لا لكرة) */
     private fun atDrawnRing(fr: Frame, b: SeenBall, lim: Double): Boolean {
@@ -774,7 +849,7 @@ class ChetoEngine {
         }
         balls = nb
         tableChanged = false
-        misses.clear(); pendingAdd = emptyList(); pendingSeen = 0
+        misses.clear(); pendingAdd = emptyList(); pendingSeen = 0; movePend = emptyList()
         cueIdx = if (sc.cue != null) nb.indexOf(sc.cue) else -1
         cueOnLine = sc.aim != null && !sc.aim.cueFixX.isNaN()
     }
@@ -903,7 +978,7 @@ class ChetoEngine {
             if (++barMiss >= 8) {
                 val q = TableVision.readPower(f, g, -1)
                 if (q != null && !q.pulling && abs(q.x - barX) > 2 && (q.restBottomY - q.tipY) / g.scale in 70.0..150.0) {
-                    if (barSeekX >= 0 && abs(q.x - barSeekX) <= 2) { barX = q.x; barSeekX = -1; barMoved = 0; barMiss = 0 }
+                    if (barSeekX >= 0 && abs(q.x - barSeekX) <= 2) { barX = q.x; barSeekX = -1; barMoved = 0; barMiss = 0; barSeenAt = now }
                     else { barSeekX = q.x; barMiss = 4 }
                 } else {
                     // لا شريط ظاهر (دور الخصم مثلاً): البحث الكامل كل 30 إطاراً فقط، لا كل 4، توفيراً للبطارية
@@ -920,10 +995,17 @@ class ChetoEngine {
             // وأثناء انزلاقه يتغير عموده من إطار لآخر: لا يُعتمد إلا إذا ثبت في قراءتين سليمتين متتاليتين
             if (barX < 0) {
                 if (voteRest(pw.tipY, pw.restBottomY, g)) {
-                    if (barCandX >= 0 && abs(pw.x - barCandX) <= 2) barX = pw.x
+                    if (barCandX >= 0 && abs(pw.x - barCandX) <= 2) { barX = pw.x; barSeenAt = now }
                     barCandX = pw.x
                 }
-            } else voteRest(pw.tipY, pw.restBottomY, g)
+            } else {
+                if (voteRest(pw.tipY, pw.restBottomY, g)) barSeenAt = now
+                else if (!restRefTip.isNaN() && abs(pw.restBottomY - barBottom) <= 6.0 &&
+                    pw.tipY >= restRefTip - (barBottom - restRefTip) * 0.1 && pw.tipY <= barBottom - g.ballR * 3.0) {
+                    // بداية سحب بطيء (الشريط لم يتلون بعد): العصا نازلة في الشريط نفسه، فالشريط ظاهر ودورك مستمر
+                    barSeenAt = now
+                }
+            }
             prevRaw = Double.NaN
             return lastPull
         }
@@ -934,6 +1016,8 @@ class ChetoEngine {
         // لا قراءة سحب قبل تأكيد عمود الشريط: البحث الكامل أثناء السحب قد يقع على زخرفة الإطار أو شريط ينزلق
         if (barX < 0) return lastPull
         if (rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return lastPull
+        // رأس العصا داخل الشريط المعروف: الشريط ظاهر فعلاً (لا عصا اللعبة تعبر عموده)
+        if (pw.tipY >= rt - (barBottom - rt) * 0.1 && pw.tipY <= barBottom + 3.0) barSeenAt = now
         val raw = ((pw.tipY - rt) / ((barBottom - rt) * 0.902)).coerceIn(0.0, 1.0)
         if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=${pw.tipY} rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)

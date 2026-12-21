@@ -197,8 +197,8 @@ class ChetoService : Service() {
             powerMode in 1..10 -> "Cue power (manual): $powerMode of 10"
             (engine.cuePowerMeasured || engine.cuePowerRestored) && isAr -> "قوة العصا (تلقائي): $level من 10"
             engine.cuePowerMeasured || engine.cuePowerRestored -> "Cue power (auto): $level of 10"
-            isAr -> "صوّب والمسارات تظهر تلقائياً؛ قوة العصا تُقاس من أول ضربة"
-            else -> "Aim and paths appear automatically; cue power is measured on the first shot"
+            isAr -> "صوّب والمسارات تظهر تلقائياً؛ لدقة الارتدادات اختر قوة عصاك (يدوي)"
+            else -> "Aim and paths appear automatically; for accurate rebounds set your cue power (Manual)"
         }
         return Notification.Builder(this, ch)
             .setContentTitle(if (isAr) "شيتو يعمل: التنبؤ التلقائي" else "Cheto is running: auto prediction")
@@ -536,8 +536,8 @@ class ChetoService : Service() {
         autoInfoV?.text = when {
             engine.cuePowerMeasured && isAr -> "المقاسة من ضرباتك: $lv / 10"
             engine.cuePowerMeasured -> "Measured from your shots: $lv / 10"
-            isAr -> "تُقاس من أول ضربة (الآن: $lv / 10)"
-            else -> "Measured on the first shot (now: $lv / 10)"
+            isAr -> "الآن: $lv / 10 — للدقة اختر «يدوي» ومستوى عصاك"
+            else -> "Now: $lv / 10 — for accuracy choose Manual and your cue level"
         }
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
