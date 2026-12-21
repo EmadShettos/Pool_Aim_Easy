@@ -6,6 +6,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * عقل وضع «شيتو»: من صورة الشاشة إلى ما يُرسم فوق اللعبة.
@@ -135,9 +136,9 @@ class ChetoEngine {
     /** قيمة محفوظة من جلسة سابقة (تبقى حتى تُقاس من ضربة جديدة) */
     fun restoreCuePower(p: Double) {
         if (p in 600.0..900.0) {
-            cuePower = p; cuePowerRestored = true
-            // القيمة المحفوظة تُعامل كخمسة قياسات: قياسات جديدة قليلة شاذة لا تغيّرها
-            powerHist.clear(); repeat(5) { powerHist.add(p) }
+            // المحفوظة من جلسة سابقة تبقى حتى تؤكد ضربتان جديدتان مستوى آخر (ضربة شاذة واحدة لا تغيّرها)
+            cuePower = PoolPhysics.cueMaxPower(PoolPhysics.cueLevelOf(p)); cuePowerRestored = true
+            powerHist.clear()
         }
     }
 
@@ -161,10 +162,8 @@ class ChetoEngine {
     private var trustAt = 0L
     var debugPull = false
 
-    /** آخر قياسات قوة العصا (لكل ضربة) */
-    // نبدأ بقوة عصا المبتدئين كخمسة قياسات: قياسات قليلة متفرقة (كل قياس يخطئ حتى ±7%) لا تغيّرها،
-    // فلا تتحول عصا المبتدئين إلى مستوى أعلى بالخطأ (حدث: ثبتت على 4 والعصا الحقيقية 1)
-    private val powerHist = arrayListOf(DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER, DEFAULT_CUE_POWER)
+    /** قياسات قوة العصا في هذه الجلسة (آخر 5 ضربات صالحة) */
+    private val powerHist = ArrayList<Double>()
 
     // تتبع البيضاء بعد إطلاق الضربة (لقياس قوة العصا)
     private var trk = false
@@ -896,66 +895,115 @@ class ChetoEngine {
     }
 
     /**
-     * سرعة الانطلاق من حركة البيضاء المرصودة: سرعة كل فترة بين إطارين متتاليين (قبل أول تصادم)،
-     * مصححة بتباطؤ الانزلاق (196 وحدة/ث² كما في المحاكاة) منذ لحظة الانطلاق. ثم قوة العصا = السرعة ÷ نسبة السحب.
-     * (طريقة المطابقة الحرة السابقة كانت تميل للأعلى ~5% لأن لحظة الانطلاق مجهولة.)
+     * سرعة الانطلاق من حركة البيضاء المرصودة قبل أول تصادم، بلا الاعتماد على انتظام الإطارات:
+     * - الإطار الذي لم تتحرك فيه الكرة = اللعبة لم ترسم إطاراً جديداً ووقته متأخر عن موضعه: يُحذف
+     * - مطابقة بالمربعات الصغرى لكل النقاط معاً مع تباطؤ الانزلاق المعروف (196 وحدة/ث² كما في المحاكاة)،
+     *   وحذف نقطة شاذة واحدة أو اثنتين (إطار متأخر أو قراءة خاطئة)، ولا يُقبل إلا قياس دقيق (خطأ ≤ مستوى عصا واحد)
+     * - يعتمد على وقت التقاط الإطار الحقيقي من الجهاز (التسجيلات تعيد توقيت الإطارات فلا تصلح للتحقق)
+     * ثم قوة العصا = السرعة ÷ نسبة السحب، وتُقرّب لأقرب مستوى عصا حقيقي.
      */
     private fun finishTracking() {
         trk = false
         val k = trkT.size
         trackDebug?.invoke("track pull %.3f pts %d: %s".format(trkPull, k, (0 until k).joinToString(" ") { "%.3f:%.1f".format(trkT[it] - trkStart, trkS[it]) }))
-        if (k < 2) return
-        val v0s = ArrayList<Double>()
-        // سرعة الفترة الأولى لتقدير لحظة الانطلاق
-        val dt0 = trkT[1] - trkT[0]
-        if (dt0 <= 0.004) return
-        val vFirst = (trkS[1] - trkS[0]) / dt0
-        if (vFirst < 20.0) return
-        val tStart = trkT[0] - trkS[0] / vFirst
-        for (i in 0 until k - 1) {
-            val dt = trkT[i + 1] - trkT[i]
-            if (dt <= 0.004) continue
-            val v = (trkS[i + 1] - trkS[i]) / dt
-            val tMid = (trkT[i] + trkT[i + 1]) / 2 - tStart
-            v0s.add(v + 196.0 * tMid)
+        // قرب السحب الكامل (0.95..0.995) يتضخم خطأ قراءة الشريط عشرات المرات في السرعة: لا قياس.
+        // عند نهاية الشريط تماماً السحب = 1 بالضبط
+        val pull = when {
+            trkPull >= 0.995 -> 1.0
+            trkPull >= 0.35 && trkPull <= 0.95 -> trkPull
+            else -> return
         }
-        // ثلاث فترات على الأقل ومتسقة: إطاران أو ثلاثة فقط بتوقيت غير منتظم (إطارات مكررة) تعطي سرعة مضخّمة حتى 20%،
-        // وثلاثة قياسات كهذه متتالية كانت تكفي لتغيير العصا خطأً فتطول كل المسارات
-        if (v0s.size < 3) return
-        v0s.sort()
-        val v0 = v0s[v0s.size / 2]
-        // فترات متضاربة = خلط في التتبع
-        if ((v0s.last() - v0s.first()) / v0 > 0.12) return
-        val f = PoolPhysics.shotSpeedFromPullPower(1.0, trkPull)
+        val ts = DoubleArray(k)
+        val ss = DoubleArray(k)
+        var n = 0
+        for (i in 0 until k) {
+            val sv = trkS[i]
+            if (n > 0) {
+                if (sv < ss[n - 1] - 0.5) break        // رجوع للخلف: فُقدت الكرة أو تصادمت
+                if (sv - ss[n - 1] < 0.5) continue     // إطار مكرر
+            }
+            ts[n] = trkT[i] - trkStart; ss[n] = sv; n++
+        }
+        var b: Double; var c: Double; var se: Double; var sxx: Double
+        var tries = 0
+        while (true) {
+            if (n < 4) return
+            var mt = 0.0; var my = 0.0
+            for (i in 0 until n) { mt += ts[i]; my += ss[i] + 98.0 * ts[i] * ts[i] }
+            mt /= n; my /= n
+            sxx = 0.0
+            var sxy = 0.0
+            for (i in 0 until n) { val dt = ts[i] - mt; sxx += dt * dt; sxy += dt * (ss[i] + 98.0 * ts[i] * ts[i] - my) }
+            if (sxx <= 1e-9) return
+            b = sxy / sxx; c = my - b * mt
+            var worst = -1; var wv = 0.0
+            se = 0.0
+            val ab = DoubleArray(n)
+            for (i in 0 until n) {
+                val r = abs(ss[i] + 98.0 * ts[i] * ts[i] - (b * ts[i] + c))
+                ab[i] = r; se += r * r
+                if (r > wv) { wv = r; worst = i }
+            }
+            ab.sort()
+            val med = ab[n / 2]
+            if (tries < 2 && n > 4 && wv > 2.0 && wv > med * 3.0) {
+                for (i in worst until n - 1) { ts[i] = ts[i + 1]; ss[i] = ss[i + 1] }
+                n--; tries++
+                continue
+            }
+            break
+        }
+        if (ts[n - 1] - ts[0] < 0.06 || b <= 20.0) return
+        // دقة السرعة المقاسة (الخطأ المعياري للميل): اهتزاز الإطارات يُقبل إن كانت النقاط كثيرة ومتباعدة بما يكفي.
+        // 2.5% ≈ مستوى عصا واحد
+        val slopeErr = sqrt(se / (n - 2) / sxx)
+        if (slopeErr / b > 0.025) return
+        // لحظة الانطلاق (المسافة صفر) قبل أول نقطة مرصودة
+        val tr = (-c / b).coerceIn(-0.5, 0.2)
+        val v0 = b - 196.0 * tr
+        val f = PoolPhysics.shotSpeedFromPullPower(1.0, pull)
         if (f <= 0.05) return
         val m = v0 / f
-        trackDebug?.invoke("  v0 %.0f -> power %.0f".format(v0, m))
-        if (m < 600.0 || m > 880.0) return
+        trackDebug?.invoke("  v0 %.0f n %d err %.3f -> power %.0f (level %d)".format(v0, n, slopeErr / b, m, PoolPhysics.cueLevelOf(m)))
+        if (m < 620.0 || m > 860.0) return
         addPowerSample(m)
     }
 
     /**
-     * قوة العصا = وسيط آخر 11 قياساً (تبدأ بخمسة قياسات افتراضية؛ قياسات قليلة شاذة لا تغيّرها).
-     * تغيير العصا: 4 قياسات متتالية متقاربة فيما بينها وتبعد أكثر من 8% عن الوسيط السابق، فنبدأ منها.
+     * قوة العصا من القياسات: أول ضربة صالحة تكفي (تُقرّب لأقرب مستوى)، ثم الوسيط لآخر 5 ضربات يصحح أي قياس شاذ.
+     * قيمة محفوظة من جلسة سابقة لا تتغير إلا بضربتين جديدتين متفقتين. تغيير العصا أثناء اللعب: ضربتان متفقتان
+     * بعيدتان عن السابق تبدآن من جديد. لا يؤثر هذا على الوضع اليدوي (القوة المختارة تبقى كما هي).
      */
     private fun addPowerSample(m: Double) {
         powerHist.add(m)
-        if (powerHist.size > 11) powerHist.removeAt(0)
-        val n = powerHist.size
-        if (n >= 8) {
-            val last4 = powerHist.subList(n - 4, n).toList()
-            val before = median(powerHist.subList(0, n - 4))
-            val m4 = median(last4)
-            if (last4.all { abs(it - before) / before > 0.08 } && last4.all { abs(it - m4) / m4 < 0.05 }) {
-                powerHist.clear(); powerHist.addAll(last4)
+        if (powerHist.size > 5) powerHist.removeAt(0)
+        if (powerHist.size >= 4) {
+            val n0 = powerHist.size
+            val a = powerHist[n0 - 1]; val b = powerHist[n0 - 2]
+            val older = median(powerHist.subList(0, n0 - 2))
+            if (abs(a - b) / b < 0.04 && abs(a - older) / older > 0.06 && abs(b - older) / older > 0.06) {
+                powerHist.clear(); powerHist.add(b); powerHist.add(a)
             }
         }
-        val med = median(powerHist)
-        if (!cuePowerMeasured || abs(med - cuePower) >= 1.0) {
-            cuePower = med
+        val n = powerHist.size
+        val lv = when (n) {
+            // المحفوظة من جلسة سابقة: ضربة واحدة لا تكفي لتغييرها
+            1 -> if (cuePowerRestored && !cuePowerMeasured) return else PoolPhysics.cueLevelOf(m)
+            // ضربتان مختلفتان كثيراً: ننتظر الثالثة (الوسيط)
+            2 -> {
+                val a = powerHist[0]; val b = powerHist[1]
+                if (abs(PoolPhysics.cueLevelOf(a) - PoolPhysics.cueLevelOf(b)) > 1) return
+                PoolPhysics.cueLevelOf((a + b) / 2.0)
+            }
+            // عدد زوجي: وسيط آخر ثلاث (الأحدث)
+            else -> PoolPhysics.cueLevelOf(median(if (n % 2 == 0) powerHist.subList(1, n) else powerHist))
+        }
+        val np = PoolPhysics.cueMaxPower(lv)
+        if (!cuePowerMeasured || np != cuePower) {
+            cuePower = np
             cuePowerMeasured = true
-            forceSim = true
-            onCuePower?.invoke(med)
+            if (manualPower.isNaN()) forceSim = true
+            onCuePower?.invoke(np)
         }
     }
 

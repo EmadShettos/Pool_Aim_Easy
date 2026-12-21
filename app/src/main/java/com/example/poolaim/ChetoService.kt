@@ -558,8 +558,8 @@ class ChetoService : Service() {
         autoInfoV?.text = when {
             engine.cuePowerMeasured && isAr -> "المقاسة من ضرباتك: $lv / 10"
             engine.cuePowerMeasured -> "Measured from your shots: $lv / 10"
-            isAr -> "الآن: $lv / 10 — للدقة اختر «يدوي» ومستوى عصاك"
-            else -> "Now: $lv / 10 — for accuracy choose Manual and your cue level"
+            isAr -> "لم تُعرف بعد (الآن $lv / 10): ثبّت القوة لحظة قبل الإفلات لتُعرف من أول ضربة"
+            else -> "Not detected yet (now $lv / 10): hold the power still a moment before releasing"
         }
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
