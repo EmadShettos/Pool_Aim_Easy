@@ -205,6 +205,10 @@ class ChetoEngine {
     // مرور عصا اللعبة فوق عموده، ثبت مرجع خاطئ طوال الجلسة فتُقرأ القوة أقل من الحقيقية وتخطئ الارتدادات
     private val restVoteKey = LongArray(48)
     private val restVoteCnt = IntArray(48)
+    // نوع شريط القوة المعتمد (0 حديث، 1 كلاسيكي، 2 شريط التمرير، -1 لم يُعرف بعد) ونسبة أقصى نزول لكل نوع:
+    // الحديث 90.2% من طول الشريط، الكلاسيكي 98.6% (مقاس: رأس العصا يقف عند 705 من 286..711)، والمقبض حتى قاع المجرى
+    private var barKind = -1
+    private var kindVotes = 0
     private var restVoteN = 0
     private var restRefTip = Double.NaN
     private var barBottom = Double.NaN
@@ -1103,8 +1107,16 @@ class ChetoEngine {
             }
         } else if (pw != null) { barMiss = 0; barSeekX = -1 }
         if (pw == null) { pullingNow = false; return lastPull }
-        if (!pw.pulling) {
-            if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.restBottomY} low=${pw.bottomY}")
+        val isPulling = pw.pulling || (barKind == 1 && pw.pullTop)
+        if (!isPulling) {
+            if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.restBottomY} low=${pw.bottomY} kind=${pw.kind}")
+            // تغيير نوع الشريط من إعدادات اللعبة: لا يُعتمد إلا بعد 5 قراءات سكون متتالية بالنوع الجديد، ثم تُعاد مرجعية السكون
+            if (pw.kind >= 0 && pw.kind != barKind) {
+                if (barKind < 0 || ++kindVotes >= 5) {
+                    if (barKind >= 0) clearRestRef()
+                    barKind = pw.kind; kindVotes = 0
+                }
+            } else if (pw.kind == barKind) kindVotes = 0
             pullingNow = false
             if (now - pullingAt > 500L) pullFrames = 0
             // عمود الشريط يُعتمد من قراءة سكون سليمة الطول فقط (لا من عمود خاطئ في إطار عابر)
@@ -1134,7 +1146,8 @@ class ChetoEngine {
         if (rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return lastPull
         // رأس العصا داخل الشريط المعروف: الشريط ظاهر فعلاً (لا عصا اللعبة تعبر عموده)
         if (pw.tipY >= rt - (barBottom - rt) * 0.1 && pw.tipY <= barBottom + 3.0) barSeenAt = now
-        val raw = ((pw.tipY - rt) / ((barBottom - rt) * 0.902)).coerceIn(0.0, 1.0)
+        val travel = when (barKind) { 1 -> 0.986; 2 -> 1.0; else -> 0.902 }
+        val raw = ((pw.tipY - rt) / ((barBottom - rt) * travel)).coerceIn(0.0, 1.0)
         if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=${pw.tipY} rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)
         val stable = !prevRaw.isNaN() && abs(raw - prevRaw) <= 0.15

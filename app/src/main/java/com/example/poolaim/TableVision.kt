@@ -60,7 +60,13 @@ class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, 
 
 /** شريط القوة: موضع رأس العصا داخل الشريط (بكسلات)، وهل يسحب اللاعب الآن (خلفية صفراء/برتقالية/حمراء). */
 /** restBottomY: قاعدة العصا الطويلة المتصلة (لمرجع السكون)، أو -1 */
-class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean, val restBottomY: Double = -1.0)
+/**
+ * قراءة شريط القوة. kind: نوع الشريط في إعدادات اللعبة: 0 «حديث» (صورة عصا في شريط داكن)، 1 «كلاسيكي» (عصا في شريط
+ * متدرج أصفر/أحمر)، 2 «شريط التمرير» (مقبض رمادي يُسحب)، -1 غير معروف (أثناء السحب). في الشريط المنزلق tipY أعلى المقبض
+ * وrestBottomY أدنى موضع ممكن لأعلاه.
+ */
+class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean, val restBottomY: Double = -1.0, val kind: Int = 0,
+                val pullTop: Boolean = pulling)
 
 /**
  * خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية.
@@ -738,7 +744,10 @@ object TableVision {
         return (l + r) / 2
     }
 
-    fun readPower(f: RgbFrame, g: TableGeom, hintX: Int = -1): PowerRead? {
+    fun readPower(f: RgbFrame, g: TableGeom, hintX: Int = -1): PowerRead? =
+        readStick(f, g, hintX) ?: readSlider(f, g, hintX)
+
+    private fun readStick(f: RgbFrame, g: TableGeom, hintX: Int): PowerRead? {
         val R = g.ballR
         val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
         if (x1 < 4) return null
@@ -816,21 +825,132 @@ object TableVision {
         val t0 = tipAt(bestX - 1); val t1 = tipAt(bestX); val t2 = tipAt(bestX + 1)
         val tip = max(min(t0, t1), min(max(t0, t1), t2))
         if (bottom - tip < 3) return null
-        // الخلفية على جانبي العصا: صفراء/برتقالية/حمراء مشبعة = اللاعب يسحب الآن
+        // الخلفية على جانبي العصا: صفراء/برتقالية/حمراء مشبعة = اللاعب يسحب الآن. الشريط الكلاسيكي أضيق (عرضه ≈1.6 نصف قطر):
+        // أعمدة قريبة من العصا (±0.45..0.6) تقع داخله، والبعيدة (±0.8..1.0) داخل الشريط الحديث العريض
         var hot = 0; var cnt = 0
-        val offs = intArrayOf(-(R * 1.0).roundToInt(), -(R * 0.8).roundToInt(), (R * 0.8).roundToInt(), (R * 1.0).roundToInt())
-        for (dx in offs) {
+        var warm = 0; var wcnt = 0
+        // فوق رأس العصا مباشرة: مضاء أثناء السحب (تعبئة الحديث وتدرج الكلاسيكي)، وخلفية اللوحة الداكنة في السكون
+        var hotTop = 0; var tcnt = 0
+        val ty0 = max(y0, tip - (R * 3).toInt()); val ty1 = tip - 2
+        val offs = intArrayOf(-(R * 1.0).roundToInt(), -(R * 0.8).roundToInt(), -(R * 0.6).roundToInt(), -(R * 0.45).roundToInt(),
+            (R * 0.45).roundToInt(), (R * 0.6).roundToInt(), (R * 0.8).roundToInt(), (R * 1.0).roundToInt())
+        val wy0 = (tip + R).toInt(); val wy1 = (bottom - R).toInt()
+        for ((k, dx) in offs.withIndex()) {
             val xx = bestX + dx
             if (xx !in 0 until f.w) continue
+            val inner = k in 2..5
             var yy = y0
             while (yy <= bottom) {
                 val c = f.px[yy * f.w + xx]
-                if (sat(c) >= 200 && value(c) >= 150 && (hue(c) <= 32 || hue(c) >= 170)) hot++
-                cnt++
+                val h = hue(c); val sv = sat(c); val v = value(c)
+                val isHot = sv >= 200 && v >= 150 && (h <= 32 || h >= 170)
+                if (!inner) { if (isHot) hot++; cnt++ }
+                if (yy in ty0..ty1) { tcnt++; if (isHot) hotTop++ }
+                // الكلاسيكي في السكون: تدرجه معتم (أحمر/برتقالي مشبع داكن) بجانب العصا؛ الحديث أزرق داكن
+                if (inner && yy in wy0..wy1) { wcnt++; if (sv >= 170 && v in 25..110 && (h <= 35 || h >= 170)) warm++ }
                 yy += 3
             }
         }
-        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), cnt > 0 && hot >= cnt * 0.3, restBottom.toDouble())
+        // pulling: الشرط الأصلي (أعمدة الشريط الحديث العريض على طوله) كما هو. pullTop: ما فوق الرأس مضاء، للشريط الكلاسيكي
+        // الضيق فقط (يقرره المحرك حسب نوع الشريط): في الحديث لحظة الإفلات تختفي العصا فيُقرأ رأس كاذب من الأسهم المرسومة
+        val pulling = cnt > 0 && hot >= cnt * 0.3
+        val pullTop = tcnt >= 8 && hotTop >= tcnt * 0.3
+        val kind = if (pulling || pullTop) -1 else if (wcnt > 0 && warm >= wcnt * 0.5) 1 else 0
+        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), pulling, restBottom.toDouble(), kind, pullTop)
+    }
+
+    /**
+     * «شريط التمرير»: لا صورة عصا، بل مقبض رمادي فاتح عريض (بعرض المجرى) يُسحب داخل مجرى داكن، وفوقه تعبئة صفراء/حمراء
+     * أثناء السحب. نبحث عن المقبض: صف علوي وصف سفلي رماديان بعرض المجرى (≥3.3 نصف قطر؛ دائرة اللمس أضيق) وارتفاعه
+     * 0.9..2.6 نصف قطر. قاع المجرى: آخر صف داكن جداً تحت المقبض (المجرى أدكن من لوحة الخلفية)، يُقرأ في السكون فقط.
+     */
+    private fun readSlider(f: RgbFrame, g: TableGeom, hintX: Int): PowerRead? {
+        val R = g.ballR
+        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
+        if (x1 < 8) return null
+        val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
+        fun grey(c: Int) = sat(c) <= 60 && value(c) >= 140
+        fun hotPx(c: Int) = sat(c) >= 150 && value(c) >= 140 && (hue(c) <= 35 || hue(c) >= 170)
+        // أطول امتداد رمادي أفقي يمر بالعمود x في الصف y (فجوات ≤2): يعيد (يسار، يمين) أو null
+        fun greyRun(x: Int, y: Int): IntArray? {
+            val row = y * f.w
+            if (!grey(f.px[row + x])) return null
+            var l = x; var gap = 0; var xx = x - 1
+            while (xx >= 0 && x - xx <= R * 5) { if (grey(f.px[row + xx])) { l = xx; gap = 0 } else if (++gap > 2) break; xx-- }
+            var r = x; gap = 0; xx = x + 1
+            while (xx < f.w && xx - x <= R * 5) { if (grey(f.px[row + xx])) { r = xx; gap = 0 } else if (++gap > 2) break; xx++ }
+            return intArrayOf(l, r)
+        }
+        val minW = R * 3.3; val maxW = R * 5.0
+        class Cand(val x: Int, val top: Int, val bot: Int, val l: Int, val r: Int)
+        fun handleAt(x: Int): Cand? {
+            if (x !in 0 until f.w) return null
+            var y = y0
+            while (y < y1) {
+                val a = greyRun(x, y)
+                if (a != null && a[1] - a[0] + 1 >= minW && a[1] - a[0] + 1 <= maxW) {
+                    // الحافة السفلية للمقبض: صف رمادي عريض بنفس الامتداد تقريباً
+                    var bot = -1
+                    var yy = y + (R * 1.8).toInt()
+                    val ye = min(y1, y + (R * 4.6).toInt())
+                    while (yy <= ye) {
+                        val b = greyRun(x, yy)
+                        if (b != null && abs(b[0] - a[0]) <= R * 0.4 && abs(b[1] - a[1]) <= R * 0.4) bot = yy
+                        yy++
+                    }
+                    if (bot > 0) {
+                        // تحت المقبض: ليس رمادياً عريضاً ولا تعبئة (المجرى الداكن، أو إطار المجرى عند السحب الكامل)
+                        var bad = 0; var n = 0
+                        var q = bot + 3
+                        while (q <= min(y1, bot + (R * 1.2).toInt())) { val c = f.px[q * f.w + x]; if (hotPx(c)) bad++; n++; q += 2 }
+                        if (n == 0 || bad <= n / 4) return Cand(x, y, bot, a[0], a[1])
+                    }
+                    y = y + (R * 0.5).toInt() + 1
+                    continue
+                }
+                y++
+            }
+            return null
+        }
+        var best: Cand? = null
+        if (hintX in 0 until x1) {
+            for (dx in intArrayOf(0, -2, 2)) { best = handleAt(hintX + dx); if (best != null) break }
+        } else {
+            var x = 4
+            while (x < x1 && best == null) { best = handleAt(x); x += max(2, (R * 0.8).toInt()) }
+        }
+        val h = best ?: return null
+        val cx = (h.l + h.r) / 2
+        val hh = h.bot - h.top
+        // التعبئة فوق المقبض = سحب
+        var hot = 0; var n = 0
+        for (dx in intArrayOf(-(R * 0.8).toInt(), 0, (R * 0.8).toInt())) {
+            if (cx + dx !in 0 until f.w) continue
+            var q = max(y0, h.top - (R * 1.6).toInt())
+            while (q < h.top - 2) { val c = f.px[q * f.w + cx + dx]; if (hotPx(c)) hot++; n++; q += 2 }
+        }
+        val pulling = n > 0 && hot >= n * 0.5
+        // قاع المجرى في السكون: المجرى داكن جداً وينتهي بحافة إطار فاتحة رفيعة (≤نصف قطر) تحتها خلفية اللوحة الداكنة.
+        // دائرة اللمس البيضاء (إصبع اللاعب) قد تقطع المجرى: كتلة بيضاء (≥140) مع حلقتها المتوسطة تُتخطى ولا تُعد إطاراً
+        var trackBottom = -1
+        if (!pulling) {
+            var q = h.bot + 2; var last = -1
+            val maxMid = max(2, (R * 1.0).toInt())
+            while (q <= y1) {
+                // (خطوط التقسيم الباهتة داخل المجرى ≈51 تُحسب من المجرى)
+                val v = value(f.px[q * f.w + cx])
+                if (v <= 56) { last = q; q++; continue }
+                // صفوف غير داكنة: طولها ووجود بياض فيها
+                var e = q; var white = false
+                while (e <= y1 && value(f.px[e * f.w + cx]) > 56) { if (value(f.px[e * f.w + cx]) >= 140) white = true; e++ }
+                if (!white && e - q <= maxMid && last > 0) break   // حافة الإطار السفلية
+                if (e - q > R * 3.2) { if (white) last = -1; break } // إصبع فوق قاع المجرى: لا قاع موثوق من هذا الإطار
+                q = e
+            }
+            trackBottom = last
+        }
+        val restBottom = if (trackBottom > 0) (trackBottom - hh).toDouble() else -1.0
+        return PowerRead(cx, h.top.toDouble(), trackBottom.toDouble(), pulling, restBottom, 2)
     }
 
     // ---------- خط التصويب ----------
