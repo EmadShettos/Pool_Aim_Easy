@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -384,6 +385,17 @@ class ChetoEngine {
                 }
             }
             aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
+            // البيضاء ملاصقة للكرة المستهدفة أو للوسادة: الدائرة الشبحية تغطي خط التصويب، نقرأها هي أو خط الكرة المستهدفة
+            // (محاولة فاشلة لا تُعاد قبل ربع ثانية: الكرات تتحرك أو لا تصويب، فلا حساب بلا فائدة)
+            if ((aim == null || aim.fromStick) && (nearOk || now - nearAt >= 250L)) {
+                val c0 = balls.getOrNull(cueIdx)
+                var na = if (c0 != null) TableVision.nearAim(f, geo, c0, balls) else null
+                // حلقة توقف رسمناها نحن قرب البيضاء ليست دائرة اللعبة الشبحية
+                val fr = lastFrame
+                if (na != null && shown && fr != null && atDrawnRing(fr, SeenBall(na.ghostX, na.ghostY, 0, 0.0, 0.0), geo.ballR * 0.8)) na = null
+                nearAt = now; nearOk = na != null
+                if (na != null) aim = na
+            }
             // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه (إسقاط عمودي). مع تغيّر اتجاه التصويب تتقاطع الخطوط في المركز الحقيقي
             aim?.let { a ->
                 val c = balls.getOrNull(cueIdx)
@@ -558,10 +570,64 @@ class ChetoEngine {
                 }
             }
         }
+        // خطانا يبدآن حيث يبتعدان فعلاً عن خطوط اللعبة، لا بعد طولها كاملاً: خط انحراف البيضاء مستقيم أما البيضاء فتنحني،
+        // وقد ترتد عن الوسادة قبل نهاية خط اللعبة (العصا ذات Aim العالي ترسم خطوطاً طويلة): كان جزء خطنا بعد الارتداد
+        // أو بعد الانحناء يُخفى فيبدو الخط مختفياً أو يبدأ بعيداً عن رأس السهم. لا نخفي أبداً أكثر من قبل
+        if (!sStick && !sGx.isNaN() && segs.isNotEmpty()) {
+            for (p in pr.paths) {
+                if (!p.moved || (p.index != cueIdx && p.index != sObj)) continue
+                val lim = skips[p.index]
+                if (lim <= R * 1.1) continue
+                skips[p.index] = min(lim, leaveGameLines(p, geo, segs, circles, R))
+            }
+        }
         shown = true
         val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
+    }
+
+    /** أول نقطة على المسار (بكسلات، طول على المسار) تبتعد فيها عن كل خطوط اللعبة ودائرتها أكثر من 0.9 نصف قطر */
+    private fun leaveGameLines(p: PoolPhysics.BallPath, g: TableGeom, segs: List<Float>, circles: List<Float>, R: Double): Double {
+        fun far(x: Double, y: Double): Boolean {
+            var i = 0
+            while (i + 3 < segs.size) {
+                val ax = segs[i].toDouble(); val ay = segs[i + 1].toDouble()
+                val dx = segs[i + 2] - ax; val dy = segs[i + 3] - ay
+                val l2 = dx * dx + dy * dy
+                val t = if (l2 < 1e-9) 0.0 else (((x - ax) * dx + (y - ay) * dy) / l2).coerceIn(0.0, 1.0)
+                if (hypot(ax + dx * t - x, ay + dy * t - y) <= R * 0.9) return false
+                i += 4
+            }
+            i = 0
+            while (i + 2 < circles.size) {
+                if (hypot(x - circles[i], y - circles[i + 1]) <= circles[i + 2] + R * 0.3) return false
+                i += 3
+            }
+            return true
+        }
+        var walked = 0.0
+        for (leg in p.legs) {
+            val m = leg.size / 2
+            if (m < 2) continue
+            var ax = g.pxX(leg[0]); var ay = g.pxY(leg[1])
+            for (k in 1 until m) {
+                val bx = g.pxX(leg[k * 2]); val by = g.pxY(leg[k * 2 + 1])
+                val seg = hypot(bx - ax, by - ay)
+                var s = 0.0
+                while (s < seg) {
+                    val at = walked + s
+                    if (at >= R * 1.1) {
+                        val t = s / seg
+                        if (far(ax + (bx - ax) * t, ay + (by - ay) * t)) return at
+                    }
+                    s += 2.0
+                }
+                walked += seg
+                ax = bx; ay = by
+            }
+        }
+        return Double.MAX_VALUE
     }
 
     // ---------- إعادة التحقق من الكرات أثناء التصويب ----------
@@ -718,6 +784,8 @@ class ChetoEngine {
     private var quickFrames = 0
     private var worseFrames = 0
     private var aimMiss = 0
+    private var nearAt = 0L
+    private var nearOk = false
     private var reversedFrames = 0
     private var barMoved = 0
     private var tableChanged = false

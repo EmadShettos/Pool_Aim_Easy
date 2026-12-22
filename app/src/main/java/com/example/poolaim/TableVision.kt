@@ -554,12 +554,17 @@ object TableVision {
             // فمحيطها ملوّن، والمخططة بياضها غطاء سميك يمتد للداخل. والدائرة الشبحية داخلها قماش أغمق قليلاً وحولها حافة داكنة؛
             // «داكن» نسبةً إلى القماش المجاور: القماش المضاء من الوسط (لشبونة، سيدني) أغمق من العتبة العامة قرب الوسائد.
             // والكرة المخططة (أزرق وأبيض على قماش أزرق) بياضها داخل الدائرة، والدائرة الشبحية مفرغة
-            val sameHueBall = nf < 0.45 && awayFromCushion && ln >= 28 && p.v >= circum * 0.55 &&
+            // الكرة الحمراء على القماش الأحمر حافتها ضعيفة (أصوات 0.45–0.55 من المحيط) فكانت تُقرأ نصف الوقت فقط، فيمر
+            // خط البيضاء عبرها أبيض كأنها غير موجودة. نقبل أصواتاً أقل حين يكون داخلها مختلفاً عن القماش المجاور بالكامل تقريباً
+            val votesOk = p.v >= circum * 0.55 || (p.v >= circum * 0.45 && nfLocal >= 0.75 && farSat >= n * 0.55)
+            val sameHueBall = nf < 0.45 && awayFromCushion && ln >= 28 && votesOk &&
                 nfLocal >= 0.75 && farSat >= n * 0.4 && meanShift >= 30.0 &&
                 redRing(f, g, cx, cy) < 0.4 && run {
                     val thin = thinRing(f, g, cx, cy)
                     val ghostL = ghostRing(f, g, cx, cy, min(g.darkVal, max(mr, max(mg, mb)) - 35))
-                    (thin <= 0.3 && (white >= n * 0.25 || ghostL < 0.4)) ||
+                    // (الكرة الحمراء ورقمها في دائرة بيضاء تشبه الحلقة قليلاً: داخلها لون مشبع مختلف عن القماش، أما الدائرة الشبحية
+                    // وحلقاتنا المرسومة فداخلها قماش)
+                    (thin <= 0.3 && (white >= n * 0.25 || ghostL < 0.4 || (ghostL < 0.5 && farSat >= n * 0.55 && nfLocal >= 0.8))) ||
                         // الكرة المخططة وحزامها الملوّن مواجه للكاميرا: غطاءاها هلالان رفيعان على حافتين متقابلتين (يشبهان حلقة جزئية).
                         // داخلها لون الحزام بعيد جداً عن القماش (إزاحة ≥ 70 وكل داخلها تقريباً)، أما الدائرة الشبحية (958 حالة مسجلة)
                         // فداخلها قماش أغمق قليلاً (إزاحة ≤ 76 وحلقتها كاملة ≥ 0.6)، وحلقاتنا المرسومة داخلها قماش (≤ 0.86)
@@ -1036,7 +1041,9 @@ object TableVision {
             if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return false
             val c = f.px[iy * f.w + ix]
             val r = (c shr 16) and 255; val gg = (c shr 8) and 255; val b = c and 255
-            return r >= 120 && r - max(gg, b) >= 80
+            // على القماش الأحمر (طوكيو) القماش نفسه «أحمر»: كان أي موضع على خط التصويب يُقرأ دائرة «ممنوع» فتختفي الخطوط
+            // أو يُقرأ تصويب قصير خاطئ. لون القماش ليس حلقة
+            return r >= 120 && r - max(gg, b) >= 80 && !isFelt(c, g, 12)
         }
         var inner = 0
         for (k in 0 until 16) { val a = k * Math.PI / 8 + 0.1; if (red(x + 0.5 * R * cos(a), y + 0.5 * R * sin(a))) inner++ }
@@ -1262,6 +1269,23 @@ object TableVision {
         return Ring(bx, by, bs)
     }
 
+    /** البيضاء ما زالت في مكانها (لم تنطلق الضربة): نعدّ نقاط القماش داخلها لا نقاط البياض (خطوط اللعبة تغطي جزءاً منها) */
+    private fun cuePresent(f: RgbFrame, g: TableGeom, cue: SeenBall): Boolean {
+        val R = g.ballR
+        var felt = 0; var n = 0
+        fun probe(x: Double, y: Double) {
+            val ix = x.roundToInt(); val iy = y.roundToInt()
+            if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return
+            n++
+            if (isFelt(f.px[iy * f.w + ix], g, 12)) felt++
+        }
+        probe(cue.x, cue.y)
+        for (k in 0 until 8) { val a = k * Math.PI / 4; probe(cue.x + 0.35 * R * cos(a), cue.y + 0.35 * R * sin(a)) }
+        for (k in 0 until 12) { val a = k * Math.PI / 6 + 0.13; probe(cue.x + 0.65 * R * cos(a), cue.y + 0.65 * R * sin(a)) }
+        if (n > 0 && felt >= n * 0.6) { aimDebug?.invoke("nocue felt=$felt/$n at %.1f,%.1f".format(cue.x, cue.y)); return false }
+        return true
+    }
+
     /**
      * خط التصويب من الكرة البيضاء. يعمل في الحالات الثلاث:
      *  1. خط طويل إلى الدائرة الشبحية (الحالة العادية).
@@ -1275,19 +1299,7 @@ object TableVision {
         // البيضاء يجب أن تكون في مكانها الآن؛ إن تحركت (انطلقت الضربة) صار مكانها القديم قماشاً،
         // وأي «تصويب» يُقرأ منه وهمي (كانت العصا تُقرأ من الموضع القديم فتتجمد الخطوط عبر عدة ضربات).
         // نعدّ نقاط القماش لا نقاط البياض: خط اللعبة ونقطة الدوران وظل الكرة تغطي جزءاً من البيضاء الحقيقية
-        run {
-            var felt = 0; var n = 0
-            fun probe(x: Double, y: Double) {
-                val ix = x.roundToInt(); val iy = y.roundToInt()
-                if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return
-                n++
-                if (isFelt(f.px[iy * f.w + ix], g, 12)) felt++
-            }
-            probe(cue.x, cue.y)
-            for (k in 0 until 8) { val a = k * Math.PI / 4; probe(cue.x + 0.35 * R * cos(a), cue.y + 0.35 * R * sin(a)) }
-            for (k in 0 until 12) { val a = k * Math.PI / 6 + 0.13; probe(cue.x + 0.65 * R * cos(a), cue.y + 0.65 * R * sin(a)) }
-            if (n > 0 && felt >= n * 0.6) { aimDebug?.invoke("nocue felt=$felt/$n at %.1f,%.1f".format(cue.x, cue.y)); return null }
-        }
+        if (!cuePresent(f, g, cue)) return null
         // مسار سريع أثناء التصويب: الاتجاه يتغير قليلاً بين إطار وآخر، فنبحث حول الاتجاه السابق أولاً (أرخص بكثير للبطارية)
         if (!hint.isNaN()) {
             var bestA = hint; var bestRun = -1.0
@@ -1345,6 +1357,119 @@ object TableVision {
             }
         }
         return st
+    }
+
+    /**
+     * البيضاء قريبة جداً من الكرة المستهدفة أو من الوسادة: خط التصويب الظاهر شبه معدوم والدائرة الشبحية ملاصقة للبيضاء
+     * أو تغطي جزءاً منها، فلا يُقرأ تصويب من الخط (كانت الخطوط تختفي، ثم تُقرأ كرة مخططة بجانبها خط اللعبة الطويل «بيضاء»).
+     *  1) الدائرة الشبحية حول البيضاء مباشرة (1.6–4.5 نصف قطر)
+     *  2) وإلا من خط الكرة المستهدفة: يبدأ من مركزها باتجاه التلامس n، فمركز الدائرة الشبحية = مركزها − قطر كرة × n
+     *     (العصا ذات درجة Aim العالية ترسمه طويلاً فيُقاس بدقة). يُشترط دليل ثانٍ: خط انحراف البيضاء، أو ضربة مستقيمة
+     */
+    fun nearAim(f: RgbFrame, g: TableGeom, cue: SeenBall, balls: List<SeenBall>): SeenAim? {
+        val R = g.ballR
+        // لا يحدث إلا والبيضاء قرب كرة أو وسادة (وإلا فخط التصويب ظاهر دائماً): لا حساب بلا داعٍ
+        val nearBall = balls.any { it !== cue && hypot(it.x - cue.x, it.y - cue.y) <= R * 4.6 }
+        val nearCushion = min(min(cue.x - g.left, g.right - cue.x), min(cue.y - g.top, g.bottom - cue.y)) <= R * 4.6
+        if (!nearBall && !nearCushion) return null
+        // الضربة انطلقت والبيضاء غادرت مكانها: أي «حلقة» حولها الآن كرة متحركة أو حلقة مرسومة، لا تصويب
+        if (!cuePresent(f, g, cue)) return null
+        // 1) الدائرة الشبحية حول البيضاء
+        var bs = 0.0; var bx = 0.0; var by = 0.0
+        var r = R * 1.6
+        while (r <= R * 4.5) {
+            val n = max(24, (2 * Math.PI * r / 1.5).toInt())
+            for (k in 0 until n) {
+                val a = k * 2 * Math.PI / n
+                val x = cue.x + r * cos(a); val y = cue.y + r * sin(a)
+                // فحص سريع (8 نقاط على محيط الحلقة) قبل الفحص الكامل
+                var quick = 0
+                for (q in 0 until 8) {
+                    val qa = q * Math.PI / 4 + 0.2
+                    if (whiteAt(f, x + 0.96 * R * cos(qa), y + 0.96 * R * sin(qa))) quick++
+                }
+                if (quick < 4) continue
+                val sc = ghostRing(f, g, x, y)
+                if (sc > bs) { bs = sc; bx = x; by = y }
+            }
+            r += 1.0
+        }
+        if (bs >= 0.6) {
+            val rc = refineRingCenter(f, g, bx, by)
+            val gx = rc?.get(0) ?: bx
+            val gy = rc?.get(1) ?: by
+            val d = hypot(gx - cue.x, gy - cue.y)
+            // حلقة تلامس كرة حقيقية (أول تصادم) واللعبة ترسم معها خط تلك الكرة، أو حلقة واضحة جداً عند الوسادة.
+            // (حرف «o» في لافتة «You are Solids!» بجانب كرة كان يُقرأ دائرة شبحية)
+            val touching = balls.any { o ->
+                o !== cue && abs(hypot(o.x - gx, o.y - gy) - 2 * R) <= R * 0.45 && run {
+                    val n0 = atan2(o.y - gy, o.x - gx)
+                    var best = 0.0
+                    var a = n0 - rad(4.0)
+                    while (a <= n0 + rad(4.0)) { best = max(best, gameLineRun(f, g, o.x, o.y, a, R * 1.1, R * 1.1 + R * 6, 1.0, R * 0.25)); a += rad(0.5) }
+                    best >= R * 0.6
+                }
+            }
+            // كرة أخرى تحت الحلقة نفسها = هي البيضاء الحقيقية والحلقة دائرتها (وهذه الكرة هي المستهدفة لا البيضاء)
+            // (كرة «مكتشفة» في مركز الحلقة نفسه هي الحلقة لا كرة حقيقية)
+            val overlapped = balls.any { it !== cue && hypot(it.x - gx, it.y - gy).let { d0 -> d0 > R * 0.5 && d0 < R * 1.6 } }
+            if (d >= R * 1.5 && !overlapped && (bs >= 0.85 || touching)) {
+                aimDebug?.invoke("nearAim ring (%.1f,%.1f) s %.2f d %.1f touch %s".format(gx, gy, bs, d, touching))
+                return SeenAim(atan2(gy - cue.y, gx - cue.x), gx, gy, d, min(0.9, bs), gx, gy)
+            }
+        }
+        // 2) من خط الكرة المستهدفة (الدائرة الشبحية تغطي البيضاء)
+        var best: SeenAim? = null
+        var bestRun = 0.0
+        for (o in balls) {
+            if (o === cue) continue
+            val dco = hypot(o.x - cue.x, o.y - cue.y)
+            if (dco > R * 4.2 || dco < R * 1.6) continue
+            val base = atan2(o.y - cue.y, o.x - cue.x)
+            var objA = base
+            var run = 0.0
+            // بحث خشن (كل 2 درجة) ثم دقيق حول أفضلها: ربع الحساب
+            var a = base - rad(85.0)
+            while (a <= base + rad(85.0)) {
+                val rn = gameLineRun(f, g, o.x, o.y, a, R * 1.1, R * 1.1 + R * 12, 1.0, R * 0.25)
+                if (rn > run) { run = rn; objA = a }
+                a += rad(2.0)
+            }
+            if (run < R * 1.0) continue
+            val c0 = objA
+            a = c0 - rad(1.75)
+            while (a <= c0 + rad(1.75)) {
+                val rn = gameLineRun(f, g, o.x, o.y, a, R * 1.1, R * 1.1 + R * 12, 1.0, R * 0.25)
+                if (rn > run) { run = rn; objA = a }
+                a += rad(0.25)
+            }
+            if (run < R * 2.5) continue
+            objA = refineThrough(f, o.x, o.y, objA, R * 1.2, R * 1.1 + run - 1.0)
+            val nx = cos(objA); val ny = sin(objA)
+            val gx = o.x - 2 * R * nx; val gy = o.y - 2 * R * ny
+            val d = hypot(gx - cue.x, gy - cue.y)
+            if (d > R * 2.6) continue
+            // ملاصقة تماماً: التصويب على خط التلامس نفسه
+            val ang = if (d < R * 0.3) objA else atan2(gy - cue.y, gx - cue.x)
+            // التصويب نحو الكرة لا من خلفها
+            if (cos(ang - objA) < 0.05) continue
+            val cut = angDiff(ang, objA)
+            var evidence = abs(cut) < rad(4.0) && run >= R * 4.0
+            if (!evidence) {
+                val side = if (cut > 0) Math.PI / 2 else -Math.PI / 2
+                var dr = 0.0
+                var b2 = objA + side - rad(10.0)
+                while (b2 <= objA + side + rad(10.0)) {
+                    dr = max(dr, gameLineRun(f, g, gx, gy, b2, R * 1.25, R * 1.25 + R * 8, 1.0, R * 0.4))
+                    b2 += rad(0.5)
+                }
+                evidence = dr >= R * 1.2
+            }
+            if (!evidence) continue
+            if (run > bestRun) { bestRun = run; best = SeenAim(ang, gx, gy, d, 0.8, gx, gy) }
+        }
+        best?.let { aimDebug?.invoke("nearAim objLine ang %.2f ghost (%.1f,%.1f) len %.1f run %.0f".format(Math.toDegrees(it.angle), it.ghostX, it.ghostY, it.length, bestRun)) }
+        return best
     }
 
     /** الخط الطويل: تحسين الزاوية، تتبع الخط حتى نهايته، ثم الدائرة الشبحية لتحسين النهاية والاتجاه. */
@@ -1724,8 +1849,21 @@ object TableVision {
         var cue: SeenBall? = whites.firstOrNull()
         var aim: SeenAim? = null
         for (c in whites) {
-            val a = detectAim(f, g, c) ?: continue
+            var a = detectAim(f, g, c)
+            // البيضاء ملاصقة للكرة المستهدفة أو للوسادة: لا خط ظاهر، نقرأ الدائرة الشبحية أو خط الكرة المستهدفة
+            if ((a == null || a.quality < 0.5 || a.fromStick) && c.white >= 0.4) {
+                val na = nearAim(f, g, c, balls)
+                if (na != null) a = na
+            }
+            if (a == null) continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
+        }
+        // البيضاء الحقيقية أشد بياضاً بوضوح: لا نستبدلها بكرة مخططة لمجرد خط طويل يخرج منها بلا دائرة شبحية
+        // (خط الكرة المستهدفة الطويل للعصا ذات Aim العالي يبدأ من الكرة المخططة نفسها)
+        val whitest = whites.firstOrNull()
+        if (whitest != null && cue !== whitest && aim != null && aim.ghostX.isNaN() && !aim.forbidden && !aim.fromStick &&
+            aim.length >= g.ballR * 3 && aim.quality < 0.6 && whitest.white >= 0.6 && (cue?.white ?: 0.0) < whitest.white - 0.15) {
+            cue = whitest; aim = null
         }
         // لا خط من أكثر 3 كرات بياضاً: البيضاء قد تكون أقل بياضاً من كرات مخططة (تحت عصا اللعبة أو خطوطنا). نجرب 4 أخرى
         // (كانت تُختار كرة مخططة «بيضاء» فلا يُقرأ التصويب ثوانٍ في بداية دورك)
