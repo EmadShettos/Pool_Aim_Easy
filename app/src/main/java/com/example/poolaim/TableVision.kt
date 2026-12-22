@@ -103,6 +103,19 @@ object TableVision {
 
     private fun value(c: Int): Int = max((c shr 16) and 255, max((c shr 8) and 255, c and 255))
 
+    /** لون القماش (أحمر، أخضر، أزرق) من تدرجه وتشبعه وسطوعه المقاسة */
+    private fun feltRgb(g: TableGeom): Triple<Int, Int, Int> {
+        val v = g.feltVal.coerceIn(0, 255) / 255.0
+        val s = g.feltSat.coerceIn(0, 255) / 255.0
+        val h = (g.feltHue.coerceIn(0, 179) * 2.0) / 60.0
+        val c = v * s
+        val x = c * (1 - abs(h % 2.0 - 1))
+        val m = v - c
+        val (r, gg, b) = when (h.toInt()) { 0 -> Triple(c, x, 0.0); 1 -> Triple(x, c, 0.0); 2 -> Triple(0.0, c, x); 3 -> Triple(0.0, x, c); 4 -> Triple(x, 0.0, c); else -> Triple(c, 0.0, x) }
+        fun q(z: Double) = ((z + m) * 255).roundToInt().coerceIn(0, 255)
+        return Triple(q(r), q(gg), q(b))
+    }
+
     private fun hueDist(a: Int, b: Int): Int { val d = abs(a - b); return min(d, 180 - d) }
 
     private fun isFelt(c: Int, g: TableGeom, hueTol: Int = 12): Boolean {
@@ -112,9 +125,13 @@ object TableVision {
             // قماش رمادي/أسود: تشبع منخفض وسطوع قريب من سطوع القماش (الكرة البيضاء أسطع بكثير، والثقوب أغمق)
             // القماش الداكن مضاء من الوسط (طاولة ضربة الحظ: ~70 في الوسط و~15 قرب الوسائد): مدى سطوع واسع نسبياً
             if (s > g.feltSat + 45) return false
-            return v >= max(10, (g.feltVal * 0.25).toInt()) && v <= g.feltVal * 1.7 + 10
+            // (على القماش الرمادي المتوسط كان 1.7× يشمل الكرة البيضاء نفسها فتضيع البيضاء والخطوط: لا يزيد عن القماش بأكثر من 60)
+            return v >= max(10, (g.feltVal * 0.25).toInt()) && v <= min(g.feltVal * 1.7 + 10, g.feltVal + 60.0)
         }
         if (v < min(50, g.feltVal / 3)) return false
+        // قماش ملوّن داكن (الطاولة السوداء/الزرقاء الداكنة): كرة زاهية من نفس عائلة اللون (الزرقاء 2 على قماش أزرق داكن)
+        // أسطع منه بكثير؛ كانت تُحسب قماشاً فلا تُقرأ. على القماش الفاتح الحد أعلى من أي بكسل فلا يتغير شيء
+        if (v > g.feltVal * 1.9 + 25) return false
         if (s < max(35, g.feltSat - 100)) return false
         return hueDist(hue(c), g.feltHue) <= hueTol
     }
@@ -423,18 +440,37 @@ object TableVision {
         val rw = r - l + 1; val rh = b - t + 1
         // إضاءة كل بكسل
         val lum = IntArray(rw * rh)
-        for (y in 0 until rh) for (x in 0 until rw) {
-            val c = f.px[(y + t) * w + (x + l)]
-            lum[y * rw + x] = (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 150 + (c and 255) * 29) shr 8
+        // بُعد لون كل بكسل عن لون القماش: حافة كرة لونها قريب من سطوع القماش (البنفسجية والزرقاء على القماش الداكن،
+        // الحمراء والعنابية على القماش الأحمر، الخضراء على الأخضر) ضعيفة في الإضاءة وواضحة في اللون. لا تُستعمل إلا حيث
+        // تكون حافة الإضاءة ضعيفة، فلا يتغير شيء حيث كانت الكرة تُقرأ أصلاً
+        val (fr0, fg0, fb0) = feltRgb(g)
+        val dch = IntArray(rw * rh)
+        for (y in 0 until rh) {
+            var j = (y + t) * w + l; var k = y * rw
+            for (x in 0 until rw) {
+                val c = f.px[j]
+                val cr = (c shr 16) and 255; val cg = (c shr 8) and 255; val cb = c and 255
+                lum[k] = (cr * 77 + cg * 150 + cb * 29) shr 8
+                dch[k] = (abs(cr - fr0) + abs(cg - fg0) + abs(cb - fb0)) shr 1
+                j++; k++
+            }
         }
         val acc = FloatArray(rw * rh)
+        val accC = FloatArray(rw * rh)
         val rIn = R * 0.97
         for (y in 1 until rh - 1) for (x in 1 until rw - 1) {
             val i = y * rw + x
-            val gx = (lum[i - rw + 1] + 2 * lum[i + 1] + lum[i + rw + 1]) - (lum[i - rw - 1] + 2 * lum[i - 1] + lum[i + rw - 1])
-            val gy = (lum[i + rw - 1] + 2 * lum[i + rw] + lum[i + rw + 1]) - (lum[i - rw - 1] + 2 * lum[i - rw] + lum[i - rw + 1])
+            var gx = (lum[i - rw + 1] + 2 * lum[i + 1] + lum[i + rw + 1]) - (lum[i - rw - 1] + 2 * lum[i - 1] + lum[i + rw - 1])
+            var gy = (lum[i + rw - 1] + 2 * lum[i + rw] + lum[i + rw + 1]) - (lum[i - rw - 1] + 2 * lum[i - rw] + lum[i - rw + 1])
+            // المقارنة بالمربع (60² = 3600) والجذر لبكسلات الحافة فقط: أسرع بكثير على الهاتف، والنتيجة نفسها
+            var dst = acc
+            if (gx * gx + gy * gy < 3600) {
+                gx = (dch[i - rw + 1] + 2 * dch[i + 1] + dch[i + rw + 1]) - (dch[i - rw - 1] + 2 * dch[i - 1] + dch[i + rw - 1])
+                gy = (dch[i + rw - 1] + 2 * dch[i + rw] + dch[i + rw + 1]) - (dch[i - rw - 1] + 2 * dch[i - rw] + dch[i - rw + 1])
+                if (gx * gx + gy * gy < 3600) continue
+                dst = accC
+            }
             val mag = sqrt((gx * gx + gy * gy).toDouble())
-            if (mag < 60.0) continue
             val ux = gx / mag; val uy = gy / mag
             val wgt = 1f
             for (sgn in intArrayOf(-1, 1)) {
@@ -442,10 +478,10 @@ object TableVision {
                 val ix = vx.toInt(); val iy = vy.toInt()
                 if (ix < 0 || iy < 0 || ix >= rw - 1 || iy >= rh - 1) continue
                 val fx = (vx - ix).toFloat(); val fy = (vy - iy).toFloat()
-                acc[iy * rw + ix] += wgt * (1 - fx) * (1 - fy)
-                acc[iy * rw + ix + 1] += wgt * fx * (1 - fy)
-                acc[(iy + 1) * rw + ix] += wgt * (1 - fx) * fy
-                acc[(iy + 1) * rw + ix + 1] += wgt * fx * fy
+                dst[iy * rw + ix] += wgt * (1 - fx) * (1 - fy)
+                dst[iy * rw + ix + 1] += wgt * fx * (1 - fy)
+                dst[(iy + 1) * rw + ix] += wgt * (1 - fx) * fy
+                dst[(iy + 1) * rw + ix + 1] += wgt * fx * fy
             }
         }
         // تنعيم بسيط 3×3 ثم القمم
@@ -459,26 +495,51 @@ object TableVision {
         // ما دون 0.3 لم يكن كرة في التسجيلات (داخلها قماش)، وفحص «ما ليس قماشاً» بعده يرفض الدوائر والحلقات
         val minVotes = circum * 0.3f
         data class Peak(val x: Int, val y: Int, val v: Float)
-        val peaks = ArrayList<Peak>()
-        for (y in 2 until rh - 2) for (x in 2 until rw - 2) {
-            val i = y * rw + x
-            val s = sm[i]
-            if (s < minVotes) continue
-            var isMax = true
-            loop@ for (dy in -2..2) for (dx in -2..2) {
-                if (dx == 0 && dy == 0) continue
-                if (sm[i + dy * rw + dx] > s) { isMax = false; break@loop }
+        fun peaksOf(smv: FloatArray, minV: Float): ArrayList<Peak> {
+            val pk = ArrayList<Peak>()
+            for (y in 2 until rh - 2) for (x in 2 until rw - 2) {
+                val i = y * rw + x
+                val s = smv[i]
+                if (s < minV) continue
+                var isMax = true
+                loop@ for (dy in -2..2) for (dx in -2..2) {
+                    if (dx == 0 && dy == 0) continue
+                    if (smv[i + dy * rw + dx] > s) { isMax = false; break@loop }
+                }
+                if (isMax) pk.add(Peak(x, y, s))
             }
-            if (isMax) peaks.add(Peak(x, y, s))
+            pk.sortByDescending { it.v }
+            return pk
         }
-        peaks.sortByDescending { it.v }
+        val peaks = peaksOf(sm, minVotes)
         val out = ArrayList<SeenBall>()
         val minSep = R * 1.55
-        for (p in peaks) {
+        // المرور الأول: حواف الإضاءة (كما كان). المرور الثاني: حواف الإضاءة واللون معاً لكرة لم تُقرأ في الأول
+        // (حافتها لونية فقط)، بشروط صارمة: داخلها كله ليس قماشاً، وحولها قماش، وبعيدة عن خطوط الوسائد
+        var accP = acc
+        var peaksP = peaks
+        for (pass in 0..1) {
+        if (pass == 1) {
+            if (out.size >= 16) break
+            // بلا مصفوفات جديدة (الذاكرة على الهاتف): أصوات اللون تُضاف إليها أصوات الإضاءة في مكانها،
+            // والتنعيم يُكتب في مصفوفة المرور الأول (قممه حُسبت ولم تعد تُستعمل؛ حوافها صفر ولا تُكتب)
+            val accAll = accC
+            var anyC = false
+            for (i in accAll.indices) { if (accAll[i] > 0f) anyC = true; accAll[i] += acc[i] }
+            if (!anyC) break
+            val smAll = sm
+            for (y in 1 until rh - 1) for (x in 1 until rw - 1) {
+                val i = y * rw + x
+                smAll[i] = accAll[i - rw - 1] + accAll[i - rw] + accAll[i - rw + 1] + accAll[i - 1] + accAll[i] + accAll[i + 1] + accAll[i + rw - 1] + accAll[i + rw] + accAll[i + rw + 1]
+            }
+            accP = accAll
+            peaksP = peaksOf(smAll, circum * 0.4f)
+        }
+        for (p in peaksP) {
             // تحسين المركز: مركز ثقل الأصوات حول القمة
             var sw = 0.0; var sx = 0.0; var sy = 0.0
             for (dy in -2..2) for (dx in -2..2) {
-                val a = acc[(p.y + dy) * rw + p.x + dx].toDouble()
+                val a = accP[(p.y + dy) * rw + p.x + dx].toDouble()
                 sw += a; sx += a * dx; sy += a * dy
             }
             val cx = l + p.x + 0.5 + (if (sw > 0) sx / sw else 0.0)
@@ -493,6 +554,8 @@ object TableVision {
                 atMouth = within && (corner || side)
                 if (!atMouth) continue
             }
+            // شروط المرور الثاني الرخيصة أولاً (تُشترط في نهايته أيضاً) قبل حساب الإحصاءات المكلفة
+            if (pass == 1 && (!inside || cx < g.left + R * 0.9 || cx > g.right - R * 0.9 || cy < g.top + R * 0.9 || cy > g.bottom - R * 0.9)) continue
             if (out.any { hypot(it.x - cx, it.y - cy) < minSep }) continue
             // لون القماش حول الدائرة (مرجع محلي): كرة بلون القماش نفسه (خضراء على أخضر، حمراء على أحمر، بنفسجية على بنفسجي)
             // يصنّفها التدرج اللوني قماشاً، لكنها تختلف عن القماش المجاور بالسطوع والتشبع. نأخذ الوسيط لتجاهل كرة ملاصقة
@@ -579,9 +642,22 @@ object TableVision {
             if (atMouth && white < n * 0.3 && nSat < n * 0.18) continue
             // وداخلها ظلام الجيب في معظمه: حلقة مرسومة فوق الجيب (حلقة نهاية مسار كرة تدخله)، لا كرة
             if (atMouth && dark >= n * 0.35) continue
+            if (pass == 1) {
+                // كرة حقيقية لا يُرى إلا لونها: داخلها كله ليس قماشاً (الحلقات المرسومة والدائرة الشبحية داخلها قماش)،
+                // وليست ملاصقة لخط الوسادة أكثر مما تسمح به الكرة (حواف زخرفة الوسادة)، وحولها قماش (لا أيقونة فوق الطاولة)،
+                // ولا حلقة رفيعة حول محيطها
+                if (!inside || atMouth) continue
+                if (cx < g.left + R * 0.9 || cx > g.right - R * 0.9 || cy < g.top + R * 0.9 || cy > g.bottom - R * 0.9) continue
+                if (nf < 0.8 && !sameHueBall) continue
+                if (thinRing(f, g, cx, cy) > 0.3 || redRing(f, g, cx, cy) >= 0.4) continue
+                if (white >= n * 0.5) continue
+                if (ln < 12) continue
+                debug?.invoke("  colour-pass ball (%.1f,%.1f)".format(cx, cy))
+            }
             val col = ((rs / n).toInt() shl 16) or ((gs / n).toInt() shl 8) or (bs / n).toInt()
             out.add(SeenBall(cx, cy, col, white.toDouble() / n, p.v / circum.toDouble(), lineColorOf(n, white, dark, nSat, srs, sgs, sbs, farSat, frs, fgs, fbs)))
             if (out.size >= 16) break
+        }
         }
         return out
     }
