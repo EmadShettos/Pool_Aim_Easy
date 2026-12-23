@@ -610,22 +610,39 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16) })
         val installText = if (isAr) {
             "١) افتح ملف APK واسمح للهاتف بالتثبيت من هذا المصدر إذا طلب ذلك.\n" +
-            "٢) افتح التطبيق واضغط زر تشغيل العرض (Start).\n" +
-            "٣) في أول مرة سينقلك التطبيق إلى إعدادات الظهور فوق التطبيقات. فعّل الإذن ثم ارجع للتطبيق.\n" +
-            "٤) عند رجوعك تظهر القائمة العائمة تلقائياً.\n" +
-            "٥) عند صدور تحديث يظهر كرت التحديث ويبدأ التنزيل تلقائياً ثم تُفتح نافذة التثبيت. اضغط «تحديث»، وإذا ظهر تحذير Play Protect فاختر «التثبيت على أي حال»."
+            "٢) في أول تشغيل لأي وضع ينقلك التطبيق إلى إعدادات «الظهور فوق التطبيقات». فعّل الإذن ثم ارجع للتطبيق.\n" +
+            "٣) عند صدور تحديث يظهر كرت التحديث ويبدأ التنزيل تلقائياً ثم تُفتح نافذة التثبيت. اضغط «تحديث»، وإذا ظهر تحذير Play Protect فاختر «التثبيت على أي حال»."
         } else {
             "1) Open the APK and allow installing from this source if asked.\n" +
-            "2) Open the app and tap Start.\n" +
-            "3) The first time, the app opens the 'Display over other apps' settings. Enable it and come back.\n" +
-            "4) When you return, the floating menu starts automatically.\n" +
-            "5) When an update is released, the update card appears, the download starts automatically, then the install window opens. Tap Update, and if a Play Protect warning appears choose Install anyway."
+            "2) The first time you start either mode, the app opens the 'Display over other apps' settings. Enable it and come back.\n" +
+            "3) When an update is released, the update card appears, the download starts automatically, then the install window opens. Tap Update, and if a Play Protect warning appears choose Install anyway."
         }
         card.addView(label(installText, 13f, soft, false, false),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(6) })
 
-        card.addView(label(if (isAr) "ثانياً: كيف تلعب" else "Step 2: How to play", 16f, gold, true, true),
+        // ===== التنبؤ التلقائي «شيتو» أولاً، ثم التصويب اليدوي =====
+        card.addView(label(if (isAr) "ثانياً: التنبؤ التلقائي «شيتو»" else "Step 2: Auto prediction (Cheto)", 16f, gold, true, true),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(20) })
+        card.addView(label(if (isAr) "متاح مع «احترافي»" else "Included with Pro", 12f, Color.WHITE, true, true),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(4) })
+        val chetoText = if (isAr) {
+            "١) من قسم «الألعاب المدعومة بالتنبؤ التلقائي» في الرئيسية اضغط أيقونة لعبتك. الرقم على الأيقونة هو إصدار اللعبة عندك: بنفسجي = مدعوم، أحمر = غير مدعوم بعد.\n" +
+            "٢) اسمح بتسجيل الشاشة واضغط «ابدأ الآن». شيتو يرى الطاولة فقط، ولا يُحفظ ولا يُرسل أي شيء. بعدها تُفتح اللعبة تلقائياً.\n" +
+            "٣) في أول مرة تظهر قائمة شيتو: اختر مستوى «القوة» لعصاك بزرّي − و + (تجده في معلومات العصا داخل اللعبة).\n" +
+            "٤) صوّب كالمعتاد، وشيتو يرسم مسار الكرة البيضاء والكرة المستهدفة والارتدادات تلقائياً حسب قوة السحب.\n" +
+            "٥) اضغط أيقونة شيتو العائمة لفتح القائمة: القوة (تلقائي أو يدوي)، إظهار الخطوط أو إخفاؤها، تمييز الخط غير المضمون، وإيقاف شيتو. ويمكنك سحب الأيقونة لأي مكان."
+        } else {
+            "1) In \"Auto-Prediction Games\" on the home screen, tap your game's icon. The number on the icon is your game version: purple = supported, red = not supported yet.\n" +
+            "2) Allow screen capture and tap Start now. Cheto only looks at the table; nothing is saved or sent. The game then opens automatically.\n" +
+            "3) The first time, the Cheto menu appears: set your cue's Force level with − and + (shown in the cue info in the game).\n" +
+            "4) Aim as usual, and Cheto draws the cue ball path, the target ball path and the bounces automatically from how far you pull.\n" +
+            "5) Tap the floating Cheto icon to open its menu: power (Auto or Manual), show or hide the lines, mark uncertain lines, and Stop Cheto. You can drag the icon anywhere."
+        }
+        card.addView(label(chetoText, 13f, soft, false, false),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
+
+        card.addView(label(if (isAr) "ثالثاً: التصويب اليدوي" else "Step 3: Manual Aim", 16f, gold, true, true),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(22) })
         card.addView(label(T("help_steps"), 13f, soft, false, true),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
 
@@ -666,6 +683,10 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(6) })
         }
 
+        card.addView(label(if (isAr) "ملاحظة: يعمل وضع واحد فقط في نفس الوقت، فتشغيل التنبؤ التلقائي يوقف التصويب اليدوي والعكس."
+            else "Note: only one mode runs at a time. Starting auto prediction stops Manual Aim, and the other way round.",
+            12f, Color.WHITE, false, true),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(20) })
         card.addView(styled(T("back_top"), 0xFF0B0B0B.toInt(), gold) { onTop() },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(18) })
         return card
@@ -1361,7 +1382,7 @@ class MainActivity : Activity() {
                 renderGames()
                 GameLauncher.refresh(this) { changed -> if (changed) runOnUiThread { renderGames() } }
                 val tools = listOf(
-                    tile(if (isUpdateRequired) "lock" else "play", if (isAr) "تشغيل" else "Start", isUpdateRequired) { onStartPressed() },
+                    tile(if (isUpdateRequired) "lock" else "play", if (isAr) "التصويب اليدوي" else "Manual Aim", isUpdateRequired) { onStartPressed() },
                     tile("stop", T("stop_overlay"), false) { stopService(Intent(this, OverlayService::class.java)); ChetoService.stop(this) },
                     tile("book", if (isAr) "كيف تثبت وتلعب" else "How to install & play", false) { selectTab("help") },
                     tile("user", if (isAr) "الملف الشخصي" else "Profile", false) { ProfileUi.showProfile(this) }
