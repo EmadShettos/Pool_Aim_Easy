@@ -66,7 +66,7 @@ class SeenBall(val x: Double, val y: Double, val color: Int, val white: Double, 
  * وrestBottomY أدنى موضع ممكن لأعلاه.
  */
 class PowerRead(val x: Int, val tipY: Double, val bottomY: Double, val pulling: Boolean, val restBottomY: Double = -1.0, val kind: Int = 0,
-                val pullTop: Boolean = pulling)
+                val pullTop: Boolean = pulling, val tipRelaxedY: Double = tipY)
 
 /**
  * خط تصويب اللعبة: من مركز البيضاء بزاوية angle (راديان، محور الصورة) حتى الدائرة الشبحية.
@@ -710,38 +710,82 @@ object TableVision {
      * نعدّ في كل عمود البكسلات بلون العصا التي ليس على جانبيها (±0.55 نصف قطر) لون العصا: العصا ضيقة،
      * أما الأسهم الفاتحة المرسومة في الشريط الأصفر/البرتقالي فعريضة. ثم منتصف الأعمدة القوية (لا حافة العصا).
      */
+    /** أعمدة الشاشة خارج الطاولة حيث قد يكون شريط القوة: يسارها أو يمينها (إعداد «مكان شريط قوة الضربة» في اللعبة) */
+    private fun barColumns(f: RgbFrame, g: TableGeom): IntArray {
+        val R = g.ballR
+        val x1 = (g.left - R * 3).toInt().coerceIn(0, f.w)
+        val x2 = (g.right + R * 3).toInt().coerceIn(0, f.w)
+        val out = IntArray(max(0, x1) + max(0, f.w - x2))
+        var k = 0
+        for (x in 0 until x1) out[k++] = x
+        for (x in x2 until f.w) out[k++] = x
+        return out
+    }
+
+    private fun barColumn(f: RgbFrame, g: TableGeom, x: Int): Boolean {
+        val R = g.ballR
+        return x in 0 until f.w && (x < g.left - R * 3 || x >= g.right + R * 3)
+    }
+
     fun findPowerBarX(f: RgbFrame, g: TableGeom): Int {
         val R = g.ballR
-        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
-        if (x1 < 4) return -1
+        val cols = barColumns(f, g)
+        if (cols.size < 4) return -1
         val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
         val side = max(4, (R * 0.55).toInt())
-        val cnt = IntArray(x1)
+        val cnt = IntArray(f.w)
+        val runTop = IntArray(f.w)
         // أطول امتداد متصل (فجوات ≤2) لا مجموع البكسلات: عصا الشريط خط متصل طويل، أما زخارف إطار الطاولة الخشبية
         // (سيدني، لشبونة) فقطع متفرقة كان مجموعها يتفوق أحياناً فينتقل عمود الشريط إليها وتتجمد القوة
-        for (x in 0 until x1) {
-            var best = 0; var run = 0; var gap = 0
+        for (x in cols) {
+            var best = 0; var run = 0; var gap = 0; var start = y0; var bestStart = y0
             var y = y0
             while (y <= y1) {
                 val row = y * f.w
                 if (barStick(f.px[row + x]) && !(x - side >= 0 && barStick(f.px[row + x - side])) && !(x + side < f.w && barStick(f.px[row + x + side]))) {
+                    if (run == 0) start = y
                     run += 1 + gap; gap = 0
-                    if (run > best) best = run
+                    if (run > best) { best = run; bestStart = start }
                 } else if (run > 0) {
                     gap++
                     if (gap > 2) { run = 0; gap = 0 }
                 }
                 y++
             }
-            cnt[x] = best
+            cnt[x] = best; runTop[x] = bestStart
         }
+        val minRun = (g.bottom - g.top) * 0.18
+        fun centre(bx: Int): Int {
+            val bc = cnt[bx]
+            var l = bx; var r = bx
+            while (l - 1 >= 0 && cnt[l - 1] >= bc * 0.7) l--
+            while (r + 1 < f.w && cnt[r + 1] >= bc * 0.7) r++
+            return (l + r) / 2
+        }
+        // يسار الطاولة أولاً (المكان الافتراضي، وكما كان تماماً)
         var bx = -1; var bc = 0
-        for (x in 0 until x1) if (cnt[x] > bc) { bc = cnt[x]; bx = x }
-        if (bx < 0 || bc < (g.bottom - g.top) * 0.18) return -1
-        var l = bx; var r = bx
-        while (l - 1 >= 0 && cnt[l - 1] >= bc * 0.7) l--
-        while (r + 1 < x1 && cnt[r + 1] >= bc * 0.7) r++
-        return (l + r) / 2
+        for (x in cols) if (x < g.left && cnt[x] > bc) { bc = cnt[x]; bx = x }
+        if (bx >= 0 && bc >= minRun) return centre(bx)
+        // يمين الطاولة (إن نُقل الشريط هناك من الإعدادات): يُشترط رأس العصا الأبيض الضيق أعلى الامتداد، لأن إطارات بعض
+        // الطاولات الخشبية ومجرى الكرات الساقطة على اليمين تعطي امتداداً بنياً طويلاً بلا رأس
+        bx = -1; bc = 0
+        for (x in cols) if (x > g.right && cnt[x] > bc) { bc = cnt[x]; bx = x }
+        if (bx < 0 || bc < minRun) return -1
+        val cx = centre(bx)
+        val top = runTop[bx]
+        val maxW = max(6, (R * 0.9).toInt())
+        var y = max(0, top - (R * 1.2).toInt())
+        while (y <= min(f.h - 1, top + (R * 0.3).toInt())) {
+            val c = f.px[y * f.w + cx]
+            if (sat(c) <= 70 && value(c) >= 180) {
+                var l = cx; var r = cx
+                while (l - 1 >= 0 && cx - (l - 1) <= maxW && sat(f.px[y * f.w + l - 1]) <= 70 && value(f.px[y * f.w + l - 1]) >= 180) l--
+                while (r + 1 < f.w && (r + 1) - cx <= maxW && sat(f.px[y * f.w + r + 1]) <= 70 && value(f.px[y * f.w + r + 1]) >= 180) r++
+                if (r - l + 1 <= maxW) return cx
+            }
+            y++
+        }
+        return -1
     }
 
     fun readPower(f: RgbFrame, g: TableGeom, hintX: Int = -1): PowerRead? =
@@ -749,13 +793,11 @@ object TableVision {
 
     private fun readStick(f: RgbFrame, g: TableGeom, hintX: Int): PowerRead? {
         val R = g.ballR
-        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
-        if (x1 < 4) return null
         val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
         fun stick(c: Int): Boolean = barStick(c)
         fun ferrule(c: Int): Boolean = sat(c) <= 70 && value(c) >= 180
         // موضع الشريط ثابت على الشاشة: العمود المعروف كما هو (لا نزحزحه إطاراً بعد إطار)، وإلا بحث كامل
-        val bestX = if (hintX in 0 until x1) hintX else findPowerBarX(f, g)
+        val bestX = if (barColumn(f, g, hintX)) hintX else findPowerBarX(f, g)
         if (bestX < 0) return null
         // قاعدة الشريط: أدنى بكسل بلون العصا في العمود
         var bottom = -1
@@ -786,7 +828,7 @@ object TableVision {
         val look = max(6, (R * 2.2).toInt())
         // الحلقة البيضاء لرأس العصا ضيقة بعرض العصا؛ دائرة اللمس البيضاء (تسجيل الشاشة) والأسهم المرسومة عريضة
         val maxW = max(6, (R * 0.9).toInt())
-        fun tipAt(cx: Int): Int {
+        fun tipAt(cx: Int, relaxed: Boolean): Int {
             if (cx < 0 || cx >= f.w) return -1
             fun narrow(y: Int): Boolean {
                 if (!stick(f.px[y * f.w + cx])) return false
@@ -805,9 +847,16 @@ object TableVision {
             var y = y0
             while (y < bottom) {
                 if (ferrule(f.px[y * f.w + cx]) && narrowWhite(y)) {
-                    var sticks = 0
-                    for (k in 1..look) { val yy = y + k; if (yy <= bottom && stick(f.px[yy * f.w + cx])) sticks++ }
-                    if (sticks >= max(4, look / 3)) return y
+                    // تحت الحلقة البيضاء: العصا، وقد تسبقها حلقة سوداء. في السحب الكامل للشريط الكلاسيكي لا يظهر تحتها إلا
+                    // الحلقة السوداء وقطعة قصيرة من العصا: كانت تُرفض فيُقرأ أعلى القطعة البنية بدل رأس العصا (705 بدل 678)
+                    var sticks = 0; var dark = 0
+                    for (k in 1..look) {
+                        val yy = y + k
+                        if (yy > bottom) break
+                        val c = f.px[yy * f.w + cx]
+                        if (stick(c)) sticks++ else if (value(c) < 130 && sat(c) < 70) dark++
+                    }
+                    if (sticks >= max(4, look / 3) || (relaxed && sticks >= 3 && sticks + dark >= max(4, look / 3))) return y
                 }
                 y++
             }
@@ -822,8 +871,11 @@ object TableVision {
             return top
         }
         // وسيط ثلاثة أعمدة متجاورة: قراءة عمود واحد خاطئة (سهم مرسوم، دائرة لمس) لا تحرك الرأس
-        val t0 = tipAt(bestX - 1); val t1 = tipAt(bestX); val t2 = tipAt(bestX + 1)
+        val t0 = tipAt(bestX - 1, false); val t1 = tipAt(bestX, false); val t2 = tipAt(bestX + 1, false)
         val tip = max(min(t0, t1), min(max(t0, t1), t2))
+        // للشريط الكلاسيكي (يختاره المحرك): رأس العصا مع قبول الحلقة الداكنة تحته (السحب الكامل). الحديث يبقى بالقراءة الأصلية
+        val r0 = tipAt(bestX - 1, true); val r1 = tipAt(bestX, true); val r2 = tipAt(bestX + 1, true)
+        val tipRelaxed = max(min(r0, r1), min(max(r0, r1), r2))
         if (bottom - tip < 3) return null
         // الخلفية على جانبي العصا: صفراء/برتقالية/حمراء مشبعة = اللاعب يسحب الآن. الشريط الكلاسيكي أضيق (عرضه ≈1.6 نصف قطر):
         // أعمدة قريبة من العصا (±0.45..0.6) تقع داخله، والبعيدة (±0.8..1.0) داخل الشريط الحديث العريض
@@ -856,7 +908,7 @@ object TableVision {
         val pulling = cnt > 0 && hot >= cnt * 0.3
         val pullTop = tcnt >= 8 && hotTop >= tcnt * 0.3
         val kind = if (pulling || pullTop) -1 else if (wcnt > 0 && warm >= wcnt * 0.5) 1 else 0
-        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), pulling, restBottom.toDouble(), kind, pullTop)
+        return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), pulling, restBottom.toDouble(), kind, pullTop, tipRelaxed.toDouble())
     }
 
     /**
@@ -866,8 +918,6 @@ object TableVision {
      */
     private fun readSlider(f: RgbFrame, g: TableGeom, hintX: Int): PowerRead? {
         val R = g.ballR
-        val x1 = (g.left - R * 3).toInt().coerceAtMost(f.w - 1)
-        if (x1 < 8) return null
         val y0 = max(0, (g.top - R * 8).toInt()); val y1 = min(f.h - 1, (g.bottom + R * 8).toInt())
         fun grey(c: Int) = sat(c) <= 60 && value(c) >= 140
         fun hotPx(c: Int) = sat(c) >= 150 && value(c) >= 140 && (hue(c) <= 35 || hue(c) >= 170)
@@ -899,11 +949,24 @@ object TableVision {
                         yy++
                     }
                     if (bot > 0) {
-                        // تحت المقبض: ليس رمادياً عريضاً ولا تعبئة (المجرى الداكن، أو إطار المجرى عند السحب الكامل)
-                        var bad = 0; var n = 0
+                        // تحت المقبض: لا تعبئة (المجرى الداكن، أو إطار المجرى عند السحب الكامل). فوقه: ليس رمادياً فاتحاً
+                        // (تعبئة السحب، أو غطاء المجرى المعتم في السكون)؛ عجلة التصويب الرمادية المخططة رمادية فوق وتحت
+                        var bad = 0; var n = 0; var light = 0
                         var q = bot + 3
-                        while (q <= min(y1, bot + (R * 1.2).toInt())) { val c = f.px[q * f.w + x]; if (hotPx(c)) bad++; n++; q += 2 }
-                        if (n == 0 || bad <= n / 4) return Cand(x, y, bot, a[0], a[1])
+                        while (q <= min(y1, bot + (R * 1.2).toInt())) {
+                            val c = f.px[q * f.w + x]; if (hotPx(c)) bad++; if (value(c) >= 100) light++; n++; q += 2
+                        }
+                        if (light >= n * 0.4) bad = n
+                        // يمين الطاولة: يُشترط مجرى داكن تحت المقبض (لا عناصر الواجهة الأخرى هناك)
+                        if (x > g.right) {
+                            var dk = 0; var nd = 0; var qq = bot + 3
+                            while (qq <= min(y1, bot + (R * 1.2).toInt())) { if (value(f.px[qq * f.w + x]) <= 56) dk++; nd++; qq += 2 }
+                            if (nd > 0 && dk < nd / 2) bad = n
+                        }
+                        var gAbove = 0; var na = 0
+                        q = max(y0, y - (R * 1.2).toInt())
+                        while (q <= y - 3) { if (grey(f.px[q * f.w + x])) gAbove++; na++; q += 2 }
+                        if ((n == 0 || bad <= n / 4) && (na == 0 || gAbove < na / 2)) return Cand(x, y, bot, a[0], a[1])
                     }
                     y = y + (R * 0.5).toInt() + 1
                     continue
@@ -913,11 +976,13 @@ object TableVision {
             return null
         }
         var best: Cand? = null
-        if (hintX in 0 until x1) {
+        if (barColumn(f, g, hintX)) {
             for (dx in intArrayOf(0, -2, 2)) { best = handleAt(hintX + dx); if (best != null) break }
         } else {
-            var x = 4
-            while (x < x1 && best == null) { best = handleAt(x); x += max(2, (R * 0.8).toInt()) }
+            val cols = barColumns(f, g)
+            val step = max(2, (R * 0.8).toInt())
+            var k = 4
+            while (k < cols.size && best == null) { best = handleAt(cols[k]); k += step }
         }
         val h = best ?: return null
         val cx = (h.l + h.r) / 2

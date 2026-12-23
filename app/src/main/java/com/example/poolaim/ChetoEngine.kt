@@ -205,8 +205,9 @@ class ChetoEngine {
     // مرور عصا اللعبة فوق عموده، ثبت مرجع خاطئ طوال الجلسة فتُقرأ القوة أقل من الحقيقية وتخطئ الارتدادات
     private val restVoteKey = LongArray(48)
     private val restVoteCnt = IntArray(48)
-    // نوع شريط القوة المعتمد (0 حديث، 1 كلاسيكي، 2 شريط التمرير، -1 لم يُعرف بعد) ونسبة أقصى نزول لكل نوع:
-    // الحديث 90.2% من طول الشريط، الكلاسيكي 98.6% (مقاس: رأس العصا يقف عند 705 من 286..711)، والمقبض حتى قاع المجرى
+    // نوع شريط القوة المعتمد (0 حديث، 1 كلاسيكي، 2 شريط التمرير، -1 لم يُعرف بعد) ونسبة أقصى نزول لكل نوع (مقاسة بسحب كامل):
+    // الحديث 90.2% من طول الشريط، الكلاسيكي 92.7% (رأس العصا الأبيض يقف عند 680 من 285..711 في تسجيلين، وضربة بسحب كامل
+    // بعصا المبتدئين تطابق مسارها عند 660 ≈ 666)، والمقبض 98.9% من مداه حتى قاع المجرى (يقف عند 680 من 239..685)
     private var barKind = -1
     private var kindVotes = 0
     private var restVoteN = 0
@@ -534,8 +535,12 @@ class ChetoEngine {
         // خطانا يبدآن بعد نهاية خطي اللعبة بهامش، ولا يغطيانهما أبداً؛ وإلا غطّى خطنا طرف خط اللعبة فقِسناه أقصر،
         // فيقصر الهامش ويغطي أكثر (حلقة تُفقد القياس). أقل طول متوقع لخطي اللعبة: 4.8 نصف قطر × جيب/جيب تمام زاوية القطع
         val cut = if (sNorm.isNaN()) 0.0 else abs(angDiff(sNorm, sAng))
-        val gameObj = R * 4.8 * cos(cut).coerceAtLeast(0.0)
-        val gameCue = R * 4.8 * sin(cut).coerceAtLeast(0.0)
+        // مع دائرة «ممنوع» لا خطوط للعبة بعد الدائرة: خطانا يبدآن من الكرتين مباشرة. (كان يُفترض خط للمستهدفة بطول
+        // 4.8 نصف قطر فيُخفى من خطها هذا القدر؛ الكرة القريبة من الجيب أو من كرة أخرى مسارها أقصر فيختفي خطها كله)
+        val gameObj = if (sForbidden) 0.0 else R * 4.8 * cos(cut).coerceAtLeast(0.0)
+        val gameCue = if (sForbidden) 0.0 else R * 4.8 * sin(cut).coerceAtLeast(0.0)
+        val objLenShown = if (sForbidden) 0.0 else sObjLen
+        val cueLenShown = if (sForbidden) 0.0 else sCueLen
         if (sStick) {
             // من العصا (لا دائرة ظاهرة): لا نرسم قرب البيضاء مباشرة، فقد تكون دائرة اللعبة القريبة هناك
             // ولو غطيناها لبقينا على العصا ولما قرأنا خطوط اللعبة أبداً
@@ -544,9 +549,9 @@ class ChetoEngine {
             // الدائرة الشبحية لم تُقرأ هذه المرة: لا نغطي خط التصويب الظاهر إطلاقاً (وإلا غطيناها فلا تُقرأ بعدها)
             skips[cueIdx] = max(R * 1.1, sAimLen + R * 1.6)
         } else {
-            skips[cueIdx] = max(R * 1.1, sAimLen + max(if (sCueLen > 0) sCueLen + R * 0.6 else R * 0.6, gameCue))
+            skips[cueIdx] = max(R * 1.1, sAimLen + max(if (cueLenShown > 0) cueLenShown + R * 0.6 else R * 0.6, gameCue))
         }
-        if (sObj in 0 until n) skips[sObj] = max(R * 1.1, max(if (sObjLen > 0) sObjLen + R * 0.6 else 0.0, gameObj))
+        if (sObj in 0 until n) skips[sObj] = max(R * 1.1, max(if (objLenShown > 0) objLenShown + R * 0.6 else 0.0, gameObj))
         // مناطق خطوط اللعبة التي لا نغطيها (بكسلات الالتقاط)
         val segs = ArrayList<Float>(12)
         val circles = ArrayList<Float>(3)
@@ -557,7 +562,7 @@ class ChetoEngine {
             segs += listOf((cue.x + a0 * ux).toFloat(), (cue.y + a0 * uy).toFloat(), endX.toFloat(), endY.toFloat())
             if (!sGx.isNaN()) {
                 circles += listOf(sGx.toFloat(), sGy.toFloat(), (R * 1.4).toFloat())
-                if (!sNorm.isNaN() && sObj in 0 until n) {
+                if (!sForbidden && !sNorm.isNaN() && sObj in 0 until n) {
                     val o = balls[sObj]
                     val nx = cos(sNorm); val ny = sin(sNorm)
                     val lo = max(sObjLen, gameObj) + R * 0.4
@@ -804,6 +809,8 @@ class ChetoEngine {
     private var sCueLen = 0.0
     private var sObjLen = 0.0
     private var sStick = false
+    // اللعبة رسمت دائرة «ممنوع» (⊘): لا ترسم عندها خط الكرة المستهدفة ولا خط انحراف البيضاء
+    private var sForbidden = false
     private var sCueX = Double.NaN
     private var sCueY = Double.NaN
     private var simN = -1
@@ -841,8 +848,11 @@ class ChetoEngine {
             sMeasured = c?.measured ?: false
             sCueLen = c?.cueLen ?: 0.0; sObjLen = c?.objLen ?: 0.0
             sCueX = cue.x; sCueY = cue.y
+            sForbidden = aim.forbidden
             return
         }
+        // دائرة «ممنوع» قد لا تُقرأ في إطار عابر: ما دام التصويب ساكناً تبقى كما رُئيت (لا يومض خط الكرة المستهدفة)
+        if (aim.forbidden) sForbidden = true
         sAng += angDiff(aim.angle, sAng) * 0.35
         sAimLen += (aim.length - sAimLen) * 0.35
         if (!aim.ghostX.isNaN()) {
@@ -1145,10 +1155,11 @@ class ChetoEngine {
         if (barX < 0) return lastPull
         if (rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return lastPull
         // رأس العصا داخل الشريط المعروف: الشريط ظاهر فعلاً (لا عصا اللعبة تعبر عموده)
-        if (pw.tipY >= rt - (barBottom - rt) * 0.1 && pw.tipY <= barBottom + 3.0) barSeenAt = now
-        val travel = when (barKind) { 1 -> 0.986; 2 -> 1.0; else -> 0.902 }
-        val raw = ((pw.tipY - rt) / ((barBottom - rt) * travel)).coerceIn(0.0, 1.0)
-        if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=${pw.tipY} rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
+        val tipY = if (barKind == 1) pw.tipRelaxedY else pw.tipY
+        if (tipY >= rt - (barBottom - rt) * 0.1 && tipY <= barBottom + 3.0) barSeenAt = now
+        val travel = when (barKind) { 1 -> 0.927; 2 -> 0.989; else -> 0.902 }
+        val raw = ((tipY - rt) / ((barBottom - rt) * travel)).coerceIn(0.0, 1.0)
+        if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=$tipY rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)
         val stable = !prevRaw.isNaN() && abs(raw - prevRaw) <= 0.15
         if (stable && abs(raw - lastPull) > 0.3) {
