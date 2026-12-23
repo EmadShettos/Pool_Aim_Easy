@@ -399,23 +399,96 @@ object TableVision {
         }
         // حواف هذه الطاولة لم تُقرأ (زخارف أو إضاءة مختلفة): كل الطاولات بنفس الأبعاد وفي نفس مكان الشاشة،
         // فنأخذ أبعاداً محفوظة من معايرة سابقة على نفس الشاشة، بشرط أن يطابقها القماش الظاهر وأن تكون الجيوب الستة ثقوباً داكنة
-        val sg = saved ?: return null
-        // القماش يغطي مساحة اللعب المحفوظة كلها، ومنطقته ليست أصغر منها (منطقة أكبر = إطار بلون قريب من القماش، لا بأس)
-        val pw = sg.right - sg.left; val ph = sg.bottom - sg.top
-        val boxOk = boxL <= sg.left + 0.02 * pw && boxR >= sg.right - 0.02 * pw && boxT <= sg.top + 0.04 * ph && boxB >= sg.bottom - 0.04 * ph
-        var feltPts = 0; var allPts = 0
-        for (iy in 0 until 12) for (ix in 0 until 24) {
-            val x = (sg.left + pw * (0.03 + 0.94 * ix / 23.0)).roundToInt(); val y = (sg.top + ph * (0.05 + 0.90 * iy / 11.0)).roundToInt()
-            if (x !in 0 until w || y !in 0 until h) continue
-            allPts++
-            if (isFelt(f.px[y * w + x], proto)) feltPts++
+        val sg = saved
+        if (sg != null) {
+            // القماش يغطي مساحة اللعب المحفوظة كلها، ومنطقته ليست أصغر منها (منطقة أكبر = إطار بلون قريب من القماش، لا بأس)
+            val pw = sg.right - sg.left; val ph = sg.bottom - sg.top
+            val boxOk = boxL <= sg.left + 0.02 * pw && boxR >= sg.right - 0.02 * pw && boxT <= sg.top + 0.04 * ph && boxB >= sg.bottom - 0.04 * ph
+            var feltPts = 0; var allPts = 0
+            for (iy in 0 until 12) for (ix in 0 until 24) {
+                val x = (sg.left + pw * (0.03 + 0.94 * ix / 23.0)).roundToInt(); val y = (sg.top + ph * (0.05 + 0.90 * iy / 11.0)).roundToInt()
+                if (x !in 0 until w || y !in 0 until h) continue
+                allPts++
+                if (isFelt(f.px[y * w + x], proto)) feltPts++
+            }
+            debug?.invoke("saved geom: box ok $boxOk, felt inside $feltPts/$allPts")
+            if (boxOk && allPts > 0 && feltPts >= allPts * 0.6) {
+                val darkPk = darkPockets(sg.cx, sg.cy, sg.scale)
+                debug?.invoke("saved geom: box ok, dark pockets $darkPk/6")
+                if (darkPk >= 5) return TableGeom(sg.cx, sg.cy, sg.scale, proto.feltHue, proto.feltSat, proto.feltVal, fromSaved = true)
+            }
         }
-        debug?.invoke("saved geom: box ok $boxOk, felt inside $feltPts/$allPts")
-        if (!boxOk || allPts == 0 || feltPts < allPts * 0.6) return null
-        val darkPk = darkPockets(sg.cx, sg.cy, sg.scale)
-        debug?.invoke("saved geom: box ok, dark pockets $darkPk/6")
-        if (darkPk < 5) return null
-        return TableGeom(sg.cx, sg.cy, sg.scale, proto.feltHue, proto.feltSat, proto.feltVal, fromSaved = true)
+        // 4) لا أبعاد محفوظة تطابق (أول تشغيل على جهاز جديد) وحواف هذه الطاولة خافتة: إضاءة من الوسط تجعل القماش عند الوسائد
+        // أغمق بكثير من وسطه (البنفسجية، الرمادية ذات الخطوط البرتقالية)، أو الوسادة نفسها ملونة (الوسائد الخضراء في ضربة
+        // الثمانية الأخيرة). الشفة هنا: قمة سطوع (أو هضبة) يليها نحو الداخل هبوط حاد نسبةً إلى القمة نفسها ثم ظل يستمر
+        // (لا خط رفيع داكن يعود بعده اللون لامعاً)، والعتبات من سطوع القماش قرب الوسادة لا من وسط الطاولة. كل المواضع تُجمع كما
+        // في الإطار المزخرف، ولا تُقبل إلا تركيبة بنسبة الطاولة والجيوب الستة في مواضعها. على كل الطاولات المسجلة التي تُقرأ
+        // حوافها بالطريقة المعتادة تعطي نفس الأبعاد (فرق ≤ 0.4 بكسل). نتيجة أقل يقيناً: تُعلَّم مثل حواف الإطار المزخرف فتحل
+        // محلها الأبعاد المؤكدة متى وُجدت
+        fun softEdges(fromOut: Int, toIn: Int, fixed: Int, horizontalScan: Boolean, extra: Int): ArrayList<Double> {
+            val found = ArrayList<Double>(12)
+            val dir = if (toIn > fromOut) 1 else -1
+            val n0 = abs(toIn - fromOut) + 1
+            if (n0 < 6) return found
+            val n = n0 + extra
+            val prof = IntArray(n + 24) { k -> val p = fromOut + dir * k; if (horizontalScan) v(p, fixed) else v(fixed, p) }
+            // سطوع القماش قرب هذه الوسادة: وسيط الثلث الداخلي من المدى المعتاد (لا من وسط الطاولة الأسطع)
+            val tail = prof.copyOfRange(n0 * 2 / 3, n0).sorted()
+            val localFelt = tail[tail.size / 2]
+            var k = 1
+            // كل المواضع (لا حد صغير): من خارج الطاولة قد يعبر المسح أنبوب الكرات وشريط القوة قبل الوسادة
+            while (k < n - 1 && found.size < 24) {
+                if (prof[k] <= prof[k + 1]) { k++; continue }
+                // بداية هبوط: القمة الحقيقية خلفه (قد تكون هضبة لامعة كالوسادة الخضراء)، والقاع حيث يتوقف الهبوط
+                var pk = k
+                while (pk > 0 && k - pk < 6 && prof[pk - 1] >= prof[pk]) pk--
+                var tk = k + 1
+                while (tk < n + 12 && tk - k < 8 && prof[tk + 1] <= prof[tk]) tk++
+                val pv = prof[pk]; val tv = prof[tk]
+                val drop = pv - tv
+                // الهبوط حاد (لا تدرج إضاءة القماش): نصفه على الأقل خلال 3 بكسلات متتالية
+                var steep = 0
+                for (j in pk until tk) { var d = 0; for (q in 0 until 3) if (j + q < tk) d += prof[j + q] - prof[j + q + 1]; if (d > steep) steep = d }
+                if (pv >= localFelt * 0.8 + 8 && drop >= max(12, (pv * 0.25).toInt()) && steep * 2 >= drop && tv <= localFelt * 1.2 + 6) {
+                    var sh = 0
+                    for (j in 1..4) sh += prof[tk + j]
+                    if (sh / 4.0 <= tv + drop * 0.5) {
+                        val mid = (pv + tv) / 2.0
+                        var at = (pk + tk) / 2.0
+                        for (j in pk until tk) {
+                            val a0 = prof[j]; val b0 = prof[j + 1]
+                            if (a0 >= mid && b0 < mid) { at = j + (a0 - mid) / (a0 - b0).toDouble(); break }
+                        }
+                        found.add(fromOut + dir * at)
+                    }
+                }
+                k = tk + 1
+            }
+            return found
+        }
+        // مدى مسح أوسع لليسار واليمين: منطقة القماش قد تمتد خارج الطاولة (أنبوب الكرات الرمادي بجانب قماش رمادي)
+        val marX = max(6, (boxW * 0.06).toInt()); val marY = max(6, (boxH * 0.1).toInt())
+        val sT = colsX.map { softEdges(boxT - marY, boxT + depthY, it, false, 0) }
+        val sB = colsX.map { softEdges(boxB + marY, boxB - depthY, it, false, 0) }
+        val sL = rowsY.map { softEdges(boxL - marX, boxL + depthX, it, true, depthX) }
+        val sR = rowsY.map { softEdges(boxR + marX, boxR - depthX, it, true, depthX) }
+        val qT = clusters(sT); val qB = clusters(sB); val qL = clusters(sL); val qR = clusters(sR)
+        debug?.invoke("soft clusters top=${qT.map { "%.1f/%d".format(it[0], it[1].toInt()) }} bottom=${qB.map { "%.1f/%d".format(it[0], it[1].toInt()) }} left=${qL.map { "%.1f/%d".format(it[0], it[1].toInt()) }} right=${qR.map { "%.1f/%d".format(it[0], it[1].toInt()) }}")
+        var softG: TableGeom? = null; var softSup = -1.0; var softErr = 1.0
+        for (a in qT) for (bb in qB) for (ll in qL) for (rr in qR) {
+            val sx = (rr[0] - ll[0]) / 254.0; val sy = (bb[0] - a[0]) / 127.0
+            if (sx <= 0 || sy <= 0) continue
+            val err = abs(sx - sy) / sx
+            if (err > 0.01) continue
+            val sup = a[1] + bb[1] + ll[1] + rr[1]
+            if (sup < softSup || (sup == softSup && err >= softErr)) continue
+            val scale = (sx * 254.0 + sy * 127.0) / (254.0 + 127.0)
+            val gx = (ll[0] + rr[0]) / 2.0; val gy = (a[0] + bb[0]) / 2.0
+            if (!pocketsOk(gx, gy, scale)) continue
+            softSup = sup; softErr = err; softG = TableGeom(gx, gy, scale, proto.feltHue, proto.feltSat, proto.feltVal, fromClusters = true)
+        }
+        if (softG != null) debug?.invoke("edges from soft clusters: cx %.2f cy %.2f scale %.4f".format(softG.cx, softG.cy, softG.scale))
+        return softG
     }
 
     // ---------- الكرات ----------
@@ -644,10 +717,16 @@ object TableVision {
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
             // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
+            // الكرة السوداء (الثمانية) عند فوهة الجيب، ملاصقة لزاوية الوسادة: آخر كرة في طاولات ضربة الارتداد (الوسائد الخضراء)
+            // تكون هناك كثيراً، وكانت تُرفض كأنها ظلام الجيب فتختفي. نقبلها فقط إن كان مركزها خارج دائرة سقوط الجيب (8 وحدات من
+            // مركزه، كما في المحاكاة) فلا تكون الجيب نفسه، ودائرتها حادة وداخلها أسود بمعظمه وحولها قماش، ولا حلقة رفيعة حولها
+            // (حلقة نهاية مسار نرسمها فوق الجيب داخلها ظلام الجيب)
+            val blackAtMouth = atMouth && dark >= n * 0.6 && p.v >= circum * 0.6 && ln >= 16 &&
+                pocketDist(g, cx, cy) >= 8.5 * g.scale && thinRing(f, g, cx, cy) <= 0.2
             // عند فوهة الجيب: الدائرة الداكنة قد تكون الجيب نفسه، فلا نقبل هناك إلا كرة بيضاء أو ملونة واضحة
-            if (atMouth && white < n * 0.3 && nSat < n * 0.18) continue
+            if (atMouth && !blackAtMouth && white < n * 0.3 && nSat < n * 0.18) continue
             // وداخلها ظلام الجيب في معظمه: حلقة مرسومة فوق الجيب (حلقة نهاية مسار كرة تدخله)، لا كرة
-            if (atMouth && dark >= n * 0.35) continue
+            if (atMouth && !blackAtMouth && dark >= n * 0.35) continue
             if (pass == 1) {
                 // كرة حقيقية لا يُرى إلا لونها: داخلها كله ليس قماشاً (الحلقات المرسومة والدائرة الشبحية داخلها قماش)،
                 // وليست ملاصقة لخط الوسادة أكثر مما تسمح به الكرة (حواف زخرفة الوسادة)، وحولها قماش (لا أيقونة فوق الطاولة)،
@@ -666,6 +745,16 @@ object TableVision {
         }
         }
         return out
+    }
+
+    /** مواضع الجيوب الستة (وحدات الطاولة، كما في المحاكاة) */
+    private val POCKET_AT = doubleArrayOf(-130.8, -67.3, 0.0, -72.0, 130.8, -67.3, 130.8, 67.3, 0.0, 72.0, -130.8, 67.3)
+
+    /** بعد نقطة (بكسلات) عن أقرب مركز جيب، بالبكسلات */
+    private fun pocketDist(g: TableGeom, x: Double, y: Double): Double {
+        var best = Double.MAX_VALUE
+        for (p in 0 until 6) best = min(best, hypot(x - g.pxX(POCKET_AT[p * 2]), y - g.pxY(POCKET_AT[p * 2 + 1])))
+        return best
     }
 
     /**
