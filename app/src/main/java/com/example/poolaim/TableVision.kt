@@ -970,8 +970,11 @@ object TableVision {
         // أعمدة قريبة من العصا (±0.45..0.6) تقع داخله، والبعيدة (±0.8..1.0) داخل الشريط الحديث العريض
         var hot = 0; var cnt = 0
         var warm = 0; var wcnt = 0
-        // فوق رأس العصا مباشرة: مضاء أثناء السحب (تعبئة الحديث وتدرج الكلاسيكي)، وخلفية اللوحة الداكنة في السكون
-        var hotTop = 0; var tcnt = 0
+        // فوق رأس العصا مباشرة: مضاء أثناء السحب (تعبئة الحديث وتدرج الكلاسيكي)، وخلفية اللوحة الداكنة في السكون.
+        // litTop: تدرج الكلاسيكي يضيء تدريجياً عند بدء السحب (سطوع ≈55 في السكون ثم 110..150 في أول عُشر ثانية)، فالسحبة الضعيفة
+        // أو البطيئة لا تبلغ «اللامع» (150) أبداً وكانت لا تُقرأ. المضاء = دافئ مشبع أسطع بوضوح من سكونه (السكون ≤ 110)،
+        // في الأعمدة القريبة فقط (الكلاسيكي ضيق: البعيدة تقع على إطاره). وتعبئة الحديث تبدأ صفراء (تدرج ≈36) ثم تحمرّ مع السحب
+        var hotTop = 0; var tcnt = 0; var litTop = 0; var lcnt = 0
         val ty0 = max(y0, tip - (R * 3).toInt()); val ty1 = tip - 2
         val offs = intArrayOf(-(R * 1.0).roundToInt(), -(R * 0.8).roundToInt(), -(R * 0.6).roundToInt(), -(R * 0.45).roundToInt(),
             (R * 0.45).roundToInt(), (R * 0.6).roundToInt(), (R * 0.8).roundToInt(), (R * 1.0).roundToInt())
@@ -986,16 +989,19 @@ object TableVision {
                 val h = hue(c); val sv = sat(c); val v = value(c)
                 val isHot = sv >= 200 && v >= 150 && (h <= 32 || h >= 170)
                 if (!inner) { if (isHot) hot++; cnt++ }
-                if (yy in ty0..ty1) { tcnt++; if (isHot) hotTop++ }
+                if (yy in ty0..ty1) {
+                    tcnt++; if (isHot) hotTop++
+                    if (inner) { lcnt++; if (sv >= 170 && v >= 115 && (h <= 42 || h >= 170)) litTop++ }
+                }
                 // الكلاسيكي في السكون: تدرجه معتم (أحمر/برتقالي مشبع داكن) بجانب العصا؛ الحديث أزرق داكن
                 if (inner && yy in wy0..wy1) { wcnt++; if (sv >= 170 && v in 25..110 && (h <= 35 || h >= 170)) warm++ }
                 yy += 3
             }
         }
-        // pulling: الشرط الأصلي (أعمدة الشريط الحديث العريض على طوله) كما هو. pullTop: ما فوق الرأس مضاء، للشريط الكلاسيكي
-        // الضيق فقط (يقرره المحرك حسب نوع الشريط): في الحديث لحظة الإفلات تختفي العصا فيُقرأ رأس كاذب من الأسهم المرسومة
+        // pulling: الشرط الأصلي (أعمدة الشريط الحديث العريض على طوله) كما هو. pullTop: ما فوق الرأس مضاء، للشريط الكلاسيكي،
+        // وللحديث في السحبة الضعيفة فقط (يقرره المحرك): في الحديث لحظة الإفلات تختفي العصا فيُقرأ رأس كاذب من الأسهم المرسومة
         val pulling = cnt > 0 && hot >= cnt * 0.3
-        val pullTop = tcnt >= 8 && hotTop >= tcnt * 0.3
+        val pullTop = tcnt >= 8 && (hotTop >= tcnt * 0.3 || (lcnt >= 6 && litTop >= lcnt * 0.5))
         val kind = if (pulling || pullTop) -1 else if (wcnt > 0 && warm >= wcnt * 0.5) 1 else 0
         return PowerRead(bestX, tip.toDouble(), bottom.toDouble(), pulling, restBottom.toDouble(), kind, pullTop, tipRelaxed.toDouble())
     }

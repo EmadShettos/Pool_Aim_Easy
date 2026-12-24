@@ -210,6 +210,18 @@ class ChetoEngine {
     // بعصا المبتدئين تطابق مسارها عند 660 ≈ 666)، والمقبض 98.9% من مداه حتى قاع المجرى (يقف عند 680 من 239..685)
     private var barKind = -1
     private var kindVotes = 0
+    private var kindTip = Double.NaN
+    /** رأس العصا في آخر قراءة عند موضع سكونه (لا سحب ولا سحبة ضعيفة لم تُقرأ) */
+    private var tipAtRest = false
+    /** السحب الذي رُسم به التنبؤ آخر مرة */
+    private var drawPull = 1.0
+    /** اعتُمدت قراءة من السحب الحالي (lastPull ليس قوة الضربة السابقة) */
+    private var pullOk = false
+    /** تُقرأ السحبة الضعيفة للشريط الحديث: آخر ما رُئي سكون أو سحبة ضعيفة (لا إفلات من سحبة قوية) */
+    private var weakArm = false
+    /** السحبة الضعيفة للحديث في هذا الإطار (للرسم فقط)، أو NaN */
+    private var weakNow = Double.NaN
+    private var weakPrev = Double.NaN
     private var restVoteN = 0
     private var restRefTip = Double.NaN
     private var barBottom = Double.NaN
@@ -248,7 +260,7 @@ class ChetoEngine {
     fun reset() {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; forceSim = true; sAng = Double.NaN
-        barX = -1; clearRestRef(); prevRaw = Double.NaN
+        barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
     }
 
     private fun clearRestRef() {
@@ -350,8 +362,19 @@ class ChetoEngine {
             return keep
         }
 
-        // 2) شريط القوة
-        val pull = readPull(f, geo, now)
+        // 2) شريط القوة. قبل السحب (العصا في موضع سكونها، ولا سحب منذ نصف ثانية تقريباً) نرسم التنبؤ بأقصى سحب 100%:
+        // يرى اللاعب أبعد ما تصل إليه الضربة، ثم يتغير المسار مع السحب الفعلي. أثناء السحب وبعد الإفلات مباشرة: السحب المقروء.
+        // والسحبة الضعيفة للحديث تُرسم بقيمتها. وأول إطارات السحب قبل اعتماد قراءته، أو العصا تحركت قليلاً ولم يُقرأ السحب بعد،
+        // أو الشريط غائب: يبقى المرسوم كما هو
+        // (كانت تظهر لحظةً قوة الضربة السابقة)
+        val pullRead = readPull(f, geo, now)
+        val pull = when {
+            pullingNow || now - pullingAt < 450L -> if (pullOk) pullRead else drawPull
+            !weakNow.isNaN() -> weakNow
+            tipAtRest -> 1.0
+            else -> drawPull
+        }
+        drawPull = pull
 
         // ليس دورك: شريط القوة المعروف غائب (دور الخصم، نافذة التدوير، رسالة). التصويب الظاهر عندها تصويب الخصم ويصل
         // بقفزات الشبكة، فكانت الخطوط تتذبذب في اتجاهات عشوائية بعيدة عن لعبك. لا خطوط ولا قراءة تصويب حتى يعود الشريط؛
@@ -1116,19 +1139,34 @@ class ChetoEngine {
                 }
             }
         } else if (pw != null) { barMiss = 0; barSeekX = -1 }
-        if (pw == null) { pullingNow = false; return lastPull }
+        tipAtRest = pw != null && !restRefTip.isNaN() && abs(pw.tipY - restRefTip) <= max(4.0, g.ballR * 0.3)
+        if (pw == null) { pullingNow = false; weakNow = Double.NaN; weakPrev = Double.NaN; return lastPull }
+        // الحديث: السحبة الضعيفة (أقل من ≈20%) لا تملأ الشريط فلا تُقرأ بالشرط الأصلي، لكن ما فوق رأس العصا يضيء فيها.
+        // تُقرأ للرسم فقط (لا تغيّر كشف الإفلات وقياس قوة العصا)، في أول ثلث الشريط، وفقط بعد سكون أو سحبة ضعيفة:
+        // لحظة الإفلات من سحبة أقوى تختفي العصا فيُقرأ رأس كاذب. وتُعتمد إذا قاربت القراءة السابقة (لا قفزة إطار واحد)
+        if (tipAtRest) weakArm = true
+        weakNow = Double.NaN
+        if (barKind == 0 && !pw.pulling && pw.pullTop && weakArm && !restRefTip.isNaN() && !barBottom.isNaN() &&
+            pw.tipY > restRefTip + 2.0 && pw.tipY <= restRefTip + (barBottom - restRefTip) * 0.3) {
+            val w = ((pw.tipY - restRefTip) / ((barBottom - restRefTip) * 0.902)).coerceIn(0.0, 1.0)
+            if (!weakPrev.isNaN() && abs(w - weakPrev) <= 0.15) weakNow = w
+            weakPrev = w
+        } else weakPrev = Double.NaN
         val isPulling = pw.pulling || (barKind == 1 && pw.pullTop)
         if (!isPulling) {
             if (debugPull) trackDebug?.invoke("rest x=${pw.x} tip=${pw.tipY} bottom=${pw.restBottomY} low=${pw.bottomY} kind=${pw.kind}")
-            // تغيير نوع الشريط من إعدادات اللعبة: لا يُعتمد إلا بعد 5 قراءات سكون متتالية بالنوع الجديد، ثم تُعاد مرجعية السكون
+            // تغيير نوع الشريط من إعدادات اللعبة: لا يُعتمد إلا بعد 5 قراءات سكون متتالية بالنوع الجديد، ثم تُعاد مرجعية السكون.
+            // والقراءات من عصا ثابتة في مكانها فقط: في بداية سحب بطيء للكلاسيكي تتغير خلفيته قبل أن تضيء فتُقرأ «حديث» عدة إطارات
+            // والعصا نازلة، فكان النوع يتحول إلى الحديث ولا يُقرأ السحب كله
             if (pw.kind >= 0 && pw.kind != barKind) {
+                if (kindVotes == 0 || kindTip.isNaN() || abs(pw.tipY - kindTip) > 3.0) { kindTip = pw.tipY; kindVotes = 0 }
                 if (barKind < 0 || ++kindVotes >= 5) {
                     if (barKind >= 0) clearRestRef()
                     barKind = pw.kind; kindVotes = 0
                 }
             } else if (pw.kind == barKind) kindVotes = 0
             pullingNow = false
-            if (now - pullingAt > 500L) pullFrames = 0
+            if (now - pullingAt > 500L) { pullFrames = 0; pullOk = false }
             // عمود الشريط يُعتمد من قراءة سكون سليمة الطول فقط (لا من عمود خاطئ في إطار عابر)
             // وأثناء انزلاقه يتغير عموده من إطار لآخر: لا يُعتمد إلا إذا ثبت في قراءتين سليمتين متتاليتين
             if (barX < 0) {
@@ -1159,6 +1197,7 @@ class ChetoEngine {
         if (tipY >= rt - (barBottom - rt) * 0.1 && tipY <= barBottom + 3.0) barSeenAt = now
         val travel = when (barKind) { 1 -> 0.927; 2 -> 0.989; else -> 0.902 }
         val raw = ((tipY - rt) / ((barBottom - rt) * travel)).coerceIn(0.0, 1.0)
+        if (raw > 0.35) weakArm = false
         if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=$tipY rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))
         // السحب العادي يتحرك تدريجياً؛ قفزة كبيرة في إطار واحد = لحظة الإفلات (قراءة خاطئة)
         val stable = !prevRaw.isNaN() && abs(raw - prevRaw) <= 0.15
@@ -1175,6 +1214,7 @@ class ChetoEngine {
             pullSteady = abs(raw - prevRaw) <= 0.02
             if (pullSteady) { steadyPull = raw; steadyAt = now }
             lastPull = raw
+            pullOk = true
         } else if (prevRaw.isNaN()) {
             pullSteady = false
         }
