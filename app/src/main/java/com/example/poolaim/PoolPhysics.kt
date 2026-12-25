@@ -97,6 +97,13 @@ object PoolPhysics {
     /** سرعة الانطلاق من نسبة السحب (0..1) وأقصى سرعة للعصا (مقاسة تلقائياً) */
     fun shotSpeedFromPullPower(maxPower: Double, pull: Double): Double = (1.0 - sqrt(1.0 - pull.coerceIn(0.0, 1.0))) * maxPower
 
+    /**
+     * قوة الدوران عند حافة الكرة (نسبة من دوران الدحرجة الطبيعي) حسب درجة دوران العصا: 0.4 للعصا الأساسية (0 خانة مضاءة)
+     * وتزيد 10% مع كل خانة. مقاسة بمطابقة مسار البيضاء الحقيقي مع الزمن: العصا الأساسية (0.39–0.41 في 9 ضربات بدوران
+     * أعلى وأسفل وجانبي) وعصا بدرجة 11 (0.80–0.88 في 3 ضربات). الخانات قد تتجاوز 10 (زيادة بنفسجية).
+     */
+    fun spinStrength(spinLevel: Int): Double = 0.4 * (1.0 + 0.1 * spinLevel.coerceIn(0, 15))
+
     /** سرعة الانطلاق من نسبة سحب العصا الفعلية في شريط القوة (0..1)، كما تقرؤها الشاشة مباشرة */
     fun shotSpeedFromPull(cueLevel: Int, pull: Double): Double {
         val maxPower = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]
@@ -664,7 +671,8 @@ object PoolPhysics {
     /**
      * يحاكي الضربة لكل الكرات معاً بنفس فيزياء اللعبة: كل التصادمات بين الكرات، الوسائد وفكوك الجيوب، الاحتكاك، الدوران، الجيوب.
      * xs/ys: مواضع الكرات بوحدات الطاولة، cue: رقم البيضاء، (ux,uy): اتجاه الضربة، v0: سرعة الانطلاق.
-     * spinTop: دوران أمامي (+) أو خلفي (-) من -1 إلى 1. spinSide: دوران جانبي من -1 (يسار) إلى 1 (يمين).
+     * spinTop: دوران أمامي (+) أو خلفي (-)، وspinSide: دوران جانبي يمين (+) أو يسار (-)، كلاهما نسبة من دوران الدحرجة
+     * الطبيعي (السرعة ÷ نصف القطر). القيمة = موضع حلقة الدوران (-1..1) × spinStrength(درجة دوران العصا).
      */
     fun simulateAll(
         xs: DoubleArray, ys: DoubleArray, cue: Int,
@@ -705,11 +713,11 @@ object PoolPhysics {
         val c = balls[cue]
         c.vx = v0 * dx0
         c.vy = v0 * dy0
-        // الدوران الأمامي/الخلفي: نسبة من دوران الدحرجة الطبيعي؛ الجانبي حول المحور الرأسي
+        // الدوران الأمامي/الخلفي حول محور أفقي، والجانبي حول المحور الرأسي (y للأسفل، فاليمين سالب)
         val roll = v0 / BALL_R
-        c.sx = dy0 * roll * spinTop * 1.25
-        c.sy = -dx0 * roll * spinTop * 1.25
-        c.sz = roll * spinSide * 0.5
+        c.sx = dy0 * roll * spinTop
+        c.sy = -dx0 * roll * spinTop
+        c.sz = -roll * spinSide
 
         val recs = Array(n) { Recorder() }
         val started = BooleanArray(n)

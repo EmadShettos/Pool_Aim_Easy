@@ -59,6 +59,8 @@ class ChetoService : Service() {
         // v4: القيمة المحفوظة سابقاً قد تكون منحرفة (تعلّمها من طاولات بأبعاد مقروءة خطأ)، فنبدأ من عصا المبتدئين
         // v5: قياسات من إطارين أو ثلاثة فقط كانت مضخّمة (~20%) وقد غيّرت العصا خطأً في 261، فنبدأ من عصا المبتدئين
         private const val PREF_CUE_POWER = "cheto_cue_power_v5"
+        /** درجة دوران العصا كما قُرئت آخر مرة من نافذة الدوران */
+        private const val PREF_SPIN_LEVEL = "cheto_spin_level"
         /** أبعاد الطاولة المؤكدة: "عرض,ارتفاع,cx,cy,scale,عدد مرات التأكيد" بأبعاد صورة الالتقاط
          *  (v2: ما حُفظ في 259 قد يكون من طاولة قُرئت أبعادها خطأ، فنبدأ من جديد) */
         private const val PREF_TABLE_GEOM = "cheto_table_geom_v2"
@@ -135,6 +137,8 @@ class ChetoService : Service() {
         // قوة العصا من آخر قياس (إن وُجد)، ثم تُقاس من جديد تلقائياً مع كل ضربة
         engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
         engine.onCuePower = { onCuePowerMeasured(it) }
+        engine.restoreSpinLevel(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getInt(PREF_SPIN_LEVEL, 0))
+        engine.onSpinLevel = { getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_SPIN_LEVEL, it).apply() }
         runCatching {
             val t = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getString(PREF_TABLE_GEOM, null)?.split(',')
             if (t != null && t.size == 6) engine.restoreGeom(t[0].toInt(), t[1].toInt(), t[2].toDouble(), t[3].toDouble(), t[4].toDouble(), t[5].toInt())

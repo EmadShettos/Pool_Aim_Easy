@@ -69,6 +69,95 @@ class ChetoEngine {
          * (سرعة البيضاء الفعلية في أكثر من 30 ضربة على 5 تسجيلات تطابق 640–666 = المستوى 1). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
          */
         const val DEFAULT_CUE_POWER = 666.0
+
+        /** قراءتان للحلقة أقرب من هذا (≈ بكسلان على الأيقونة) تُعدّان الدوران نفسه */
+        private const val SPIN_NEAR = 0.07
+    }
+
+    /**
+     * درجة دوران العصا (عدد الخانات المضاءة في نافذة الدوران). تُقرأ تلقائياً كلما فتح اللاعب النافذة ليختار الدوران؛
+     * ولا دوران بلا فتحها، فتكون معروفة دائماً قبل أول ضربة بدوران.
+     */
+    var spinLevel = 0
+        private set
+
+    /** يُستدعى (على نفس الخيط) عند قراءة درجة دوران جديدة، لحفظها */
+    var onSpinLevel: ((Int) -> Unit)? = null
+
+    fun restoreSpinLevel(level: Int) { if (level in 0..15) spinLevel = level }
+
+    // الدوران المختار كما تعرضه أيقونة البيضاء أعلى اليمين (-1..1)
+    private var spinIcon: SpinVision.Icon? = null
+    private var spinIconAt = 0L
+    private var spinIconAlt: SpinVision.Icon? = null
+    private var spinR = 0.0
+    private var spinT = 0.0
+    private var spinPendR = 0.0
+    private var spinPendT = 0.0
+    private var spinPendN = 0
+    // متوسط أول القراءات بعد كل اختيار (يصقل أقل من بكسل)، ثم يُجمَّد
+    private var spinSumR = 0.0
+    private var spinSumT = 0.0
+    private var spinSumN = 0
+    private var levelPend = -1
+    /** آخر إطار ظهرت فيه نافذة الدوران، وعدد المعايرات المتبقية بعد إغلاقها */
+    private var popupAt = 0L
+    private var recalLeft = 0
+
+    /** نافذة الدوران مفتوحة: درجة دوران العصا من خاناتها (قراءتان متتاليتان متفقتان) */
+    private fun readSpinLevel(f: RgbFrame) {
+        val g = geom ?: (if (savedW == f.w && savedH == f.h) savedGeom else null) ?: return
+        val lv = SpinVision.readLevel(f, g)
+        if (lv < 0) return
+        popupAt = lastNow; recalLeft = 3
+        spinSumR = 0.0; spinSumT = 0.0; spinSumN = 0
+        if (lv == levelPend && lv != spinLevel) {
+            spinLevel = lv
+            forceSim = true
+            trackDebug?.invoke("spin level $lv")
+            onSpinLevel?.invoke(lv)
+        }
+        levelPend = lv
+    }
+
+    /**
+     * الدوران المختار من حلقة الأيقونة. لا يتغير في اللعبة إلا من نافذة الدوران، فنثبّته (لا ارتعاش في الخطوط): التغيير
+     * الواضح يُعتمد بعد إطارين متفقين، ثم تصحيح دقيق واحد من متوسط 8 قراءات، ثم يُجمَّد. إن لم تُقرأ الأيقونة (رسالة أو نافذة فوقها) يبقى آخر دوران معروف؛ وإن لم توجد أصلاً فلا دوران كما كان.
+     */
+    private fun readSpin(f: RgbFrame, g: TableGeom, now: Long) {
+        val wait = if (spinIcon == null) 400L else 3000L
+        if (spinIconAt == 0L || now - spinIconAt >= wait) {
+            spinIconAt = now
+            val ni = SpinVision.findIcon(f, g)
+            val cur = spinIcon
+            fun near(a: SpinVision.Icon, b: SpinVision.Icon) = hypot(a.cx - b.cx, a.cy - b.cy) <= a.r * 0.06 && abs(a.r - b.r) <= a.r * 0.05
+            if (ni != null) {
+                if (cur == null) spinIcon = ni
+                // متوسط متحرك يصقل المركز أقل من بكسل؛ موضع آخر لا يُعتمد إلا إذا تكرر
+                else if (near(cur, ni)) { spinIcon = SpinVision.Icon(cur.cx * 0.7 + ni.cx * 0.3, cur.cy * 0.7 + ni.cy * 0.3, cur.r * 0.7 + ni.r * 0.3); spinIconAlt = null }
+                else { val alt = spinIconAlt; if (alt != null && near(alt, ni)) { spinIcon = ni; spinIconAlt = null } else spinIconAlt = ni }
+            }
+        }
+        val ring = spinIcon?.let { SpinVision.readRing(f, it) } ?: return
+        // الحلقة في المنتصف تقريباً = بلا دوران. حد الخروج من الصفر أعلى من حد الدخول إليه، فلا تتبدل القراءة بينهما
+        val zero = hypot(ring.right, ring.top) < (if (spinR == 0.0 && spinT == 0.0) 0.08 else 0.055)
+        val r = if (zero) 0.0 else ring.right
+        val t = if (zero) 0.0 else ring.top
+        if (hypot(r - spinR, t - spinT) <= SPIN_NEAR && zero == (spinR == 0.0 && spinT == 0.0)) {
+            spinPendN = 0
+            if (!zero && spinSumN < 8) {
+                spinSumR += r; spinSumT += t; spinSumN++
+                if (spinSumN == 8) { spinR = spinSumR / 8; spinT = spinSumT / 8 }
+            }
+            return
+        }
+        if (spinPendN > 0 && hypot(r - spinPendR, t - spinPendT) <= SPIN_NEAR) spinPendN++ else spinPendN = 1
+        spinPendR = r; spinPendT = t
+        if (spinPendN >= 2) {
+            spinR = r; spinT = t; spinPendN = 0
+            spinSumR = 0.0; spinSumT = 0.0; spinSumN = 0
+            trackDebug?.invoke("spin right %.3f top %.3f level %d".format(r, t, spinLevel))
+        }
     }
 
     /** هل قيست قوة العصا الحالية من ضربة حقيقية بعد (وإلا فهي القيمة المحفوظة أو الافتراضية) */
@@ -261,6 +350,7 @@ class ChetoEngine {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; forceSim = true; sAng = Double.NaN
         barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
+        spinIcon = null; spinIconAlt = null; spinIconAt = 0L; spinR = 0.0; spinT = 0.0; spinPendN = 0; levelPend = -1; popupAt = 0L; recalLeft = 0
     }
 
     private fun clearRestRef() {
@@ -312,9 +402,15 @@ class ChetoEngine {
      */
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
         lastNow = now
+        readSpinLevel(f)
         // 1) الطاولة (يُعاد التحقق منها كل 3 ثوانٍ)
         var g = geom
-        if (g == null || now - geomAt > 3000L) {
+        // نافذة الدوران تُعتّم الطاولة: معايرة أثناءها أو أثناء تلاشيها تحفظ لون القماش المعتم، فتُقرأ الكرات ناقصة أو خاطئة حتى
+        // 3 ثوانٍ بعد إغلاقها. لا معايرة وهي مفتوحة (الطاولة لم تتغير)، ونعيدها ثلاث مرات بعد إغلاقها (0.3 و0.6 و0.9 ث)
+        val popup = g != null && popupAt > 0L && now - popupAt < 250L
+        val recal = !popup && recalLeft > 0 && g != null && now - popupAt >= 300L * (4 - recalLeft)
+        if (recal) recalLeft--
+        if (g == null || recal || (!popup && now - geomAt > 3000L)) {
             // الأبعاد المحفوظة احتياطاً للطاولات التي لا تُقرأ حوافها، بعد تأكيدها على طاولة مقروءة عدة مرات
             val sg = if (savedW == f.w && savedH == f.h && savedHits >= 3) savedGeom else null
             var ng = TableVision.calibrate(f, null, sg)
@@ -333,6 +429,7 @@ class ChetoEngine {
                 if (g == null || !g.similar(ng)) {
                     balls = emptyList(); cueIdx = -1
                     barX = -1; clearRestRef()
+                    spinIcon = null; spinIconAlt = null; spinIconAt = 0L
                 }
                 g = ng; geom = ng; geomAt = now; geomMissSince = 0L
                 // عمود صورة العصا في شريط القوة ثابت؛ نتحقق منه كل 3 ثوانٍ (خارج السحب) ولا نغيّره إلا إذا تكرر الاختلاف
@@ -361,6 +458,7 @@ class ChetoEngine {
             trackStep(f, geo, frameTime)
             return keep
         }
+        readSpin(f, geo, now)
 
         // 2) شريط القوة. قبل السحب (العصا في موضع سكونها، ولا سحب منذ نصف ثانية تقريباً) نرسم التنبؤ بأقصى سحب 100%:
         // يرى اللاعب أبعد ما تصل إليه الضربة، ثم يتغير المسار مع السحب الفعلي. أثناء السحب وبعد الإفلات مباشرة: السحب المقروء.
@@ -515,13 +613,16 @@ class ChetoEngine {
 
         // 5) المحاكاة: فقط إذا تغيّر شيء بقدر يُرى (لا ارتعاش في الخطوط)
         val n = balls.size
-        val changed = forceSim || !shown || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
+        val strength = PoolPhysics.spinStrength(spinLevel)
+        val spTop = spinT * strength; val spSide = spinR * strength
+        val changed = forceSim || !shown || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
             abs(angDiff(sAng, simAng)) >= rad(0.008) ||
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
             abs(pull - simPull) >= 0.004 || abs(effectivePower - simPower) >= 0.5
         if (!changed) return keep
         forceSim = false
         simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower
+        simSpinT = spTop; simSpinS = spSide
         val xs = DoubleArray(n) { geo.tX(balls[it].x) }
         val ys = DoubleArray(n) { geo.tY(balls[it].y) }
         val ux = cos(sAng); val uy = sin(sAng)
@@ -540,15 +641,15 @@ class ChetoEngine {
             }
         }
         val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
-        val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0)
+        val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
         if (!markUncertain) {
             trustArr = DoubleArray(0)
         } else if (trustArr.size != n || !pullingNow || now - trustAt >= 150L) {
             val d = rad(0.1)
-            val va = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng + d), sin(sAng + d), v0)
-            val vb = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng - d), sin(sAng - d), v0)
+            val va = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng + d), sin(sAng + d), v0, spTop, spSide)
+            val vb = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng - d), sin(sAng - d), v0, spTop, spSide)
             trustArr = PoolPhysics.trustLengths(pr, listOf(va, vb), 3.0)
             trustAt = now
         }
@@ -843,6 +944,8 @@ class ChetoEngine {
     private var simAng = Double.NaN
     private var simNorm = Double.NaN
     private var simPull = -1.0
+    private var simSpinT = 0.0
+    private var simSpinS = 0.0
     private var simPower = 0.0
 
     private fun rad(d: Double) = Math.toRadians(d)
@@ -975,6 +1078,8 @@ class ChetoEngine {
         // نعتمد آخر قوة ثابتة خلال ربع الثانية الأخيرة، فهي القوة التي أُطلقت بها الضربة
         val pullAtRelease = if (!steadyPull.isNaN() && lastNow - steadyAt <= 250L) steadyPull else if (pullSteady) lastPull else Double.NaN
         if (pullAtRelease.isNaN() || pullFrames < 3 || pullAtRelease < 0.25) return
+        // دوران أمامي قوي: البيضاء تصل إلى الدحرجة مبكراً فيقل تباطؤها عن المفترض في القياس: لا نقيس عليها
+        if (spinT * PoolPhysics.spinStrength(spinLevel) > 0.25) return
         trk = true
         trkX = cue.x; trkY = cue.y; trkA = aim.angle
         // قبل أول تصادم فقط (الدائرة الشبحية = موضع البيضاء لحظة التصادم)

@@ -714,6 +714,10 @@ object TableVision {
                 }
             if (nf < 0.45 && !sameHueBall) continue
             if (sameHueBall && nSat < farSat) { nSat = farSat; srs = frs; sgs = fgs; sbs = fbs }
+            // علامة «ممنوع» الحمراء (⊘) ليست كرة: حلقة حمراء كاملة (≥ 0.9 في التسجيلات؛ الكرات الحمراء ≤ 0.5) وداخلها قماش ظاهر.
+            // كانت تُقرأ كرة حمراء فتصطدم بها البيضاء في المحاكاة ويفسد التنبؤ كله
+            // (قمة ثانية بجانب مركزها تُرفض أيضاً: نبحث عن الحلقة حتى 0.45 نصف قطر حول المرشح، للمرشح الأحمر فقط)
+            if (nf < 0.95 && nSat > 0 && srs > max(sgs, sbs) && forbiddenNear(f, g, cx, cy)) continue
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
             // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
@@ -1412,6 +1416,41 @@ object TableVision {
             best = max(best, hit / 40.0)
         }
         return best
+    }
+
+    /** هل المرشح جزء من علامة «ممنوع» (⊘) مركزها هنا أو قريب جداً */
+    private fun forbiddenNear(f: RgbFrame, g: TableGeom, x: Double, y: Double): Boolean {
+        // الحلقة رفيعة: خطوة 1/14 نصف قطر (≈ بكسل واحد) كي لا تفلت بين موضعين
+        val st = g.ballR / 14.0
+        for (i in -6..6) for (j in -6..6) {
+            if (i * i + j * j > 38) continue
+            if (redRing(f, g, x + i * st, y + j * st) >= 0.75 && signInside(f, g, x + i * st, y + j * st)) return true
+        }
+        return false
+    }
+
+    /**
+     * داخل علامة «ممنوع»: خط أحمر مائل يمر بالمركز، وعلى جانبيه قماش. الكرة الحمراء أو العنابية ورقمها الأبيض مواجه للكاميرا
+     * محيطها أحمر كامل أيضاً، لكن داخلها رقم أبيض لا قماش (كرة 7 في كسر البداية كانت ستُحذف خطأ)
+     */
+    private fun signInside(f: RgbFrame, g: TableGeom, x: Double, y: Double): Boolean {
+        val R = g.ballR
+        fun at(px: Double, py: Double): Int {
+            val ix = px.roundToInt(); val iy = py.roundToInt()
+            return if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) 0 else f.px[iy * f.w + ix]
+        }
+        // الخط من أسفل اليسار إلى أعلى اليمين
+        var line = 0
+        for (k in -2..2) {
+            val c = at(x + k * 0.1 * R, y - k * 0.1 * R)
+            if (((c shr 16) and 255) - max((c shr 8) and 255, c and 255) >= 60) line++
+        }
+        if (line < 2) return false
+        var felt = 0
+        for (base in doubleArrayOf(Math.PI / 4, Math.PI * 1.25)) for (da in doubleArrayOf(-0.5, 0.0, 0.5)) for (r in doubleArrayOf(0.35, 0.48, 0.6))
+            if (isFelt(at(x + r * R * cos(base + da), y + r * R * sin(base + da)), g, 14)) felt++
+        // خطنا المرسوم قد يغطي جزءاً من الخط الأحمر: يكفي نصفه إن كان القماش ظاهراً بوضوح على الجانبين
+        return felt >= (if (line >= 3) 6 else 10)
     }
 
     /** أفضل مركز لدائرة «ممنوع» حمراء على خط التصويب قرب نهايته (rA..rB من الأصل) */
