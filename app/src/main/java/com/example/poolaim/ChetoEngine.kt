@@ -100,16 +100,18 @@ class ChetoEngine {
     private var spinSumT = 0.0
     private var spinSumN = 0
     private var levelPend = -1
-    /** آخر إطار ظهرت فيه نافذة الدوران، وعدد المعايرات المتبقية بعد إغلاقها */
+    /** آخر إطار ظهرت فيه نافذة الدوران */
     private var popupAt = 0L
-    private var recalLeft = 0
+    /** سطوع القماش عند آخر معايرة، ومتى بدأ التعتيم الحالي (0 = الطاولة مضيئة) */
+    private var feltBase = 0
+    private var dimSince = 0L
 
     /** نافذة الدوران مفتوحة: درجة دوران العصا من خاناتها (قراءتان متتاليتان متفقتان) */
     private fun readSpinLevel(f: RgbFrame) {
         val g = geom ?: (if (savedW == f.w && savedH == f.h) savedGeom else null) ?: return
         val lv = SpinVision.readLevel(f, g)
         if (lv < 0) return
-        popupAt = lastNow; recalLeft = 3
+        popupAt = lastNow
         spinSumR = 0.0; spinSumT = 0.0; spinSumN = 0
         if (lv == levelPend && lv != spinLevel) {
             spinLevel = lv
@@ -327,6 +329,9 @@ class ChetoEngine {
         private set
     /** آخر قراءتين للسحب متطابقتان (اليد ثابتة قبل الإفلات) */
     private var pullSteady = false
+    /** متى تغيّر السحب المرسوم آخر مرة، ومتى بدأ نزوله المفاجئ (لحظة الإفلات) */
+    private var drawPullAt = 0L
+    private var dropAt = 0L
     private var steadyPull = Double.NaN
     private var steadyAt = 0L
     private var lastNow = 0L
@@ -349,8 +354,8 @@ class ChetoEngine {
     fun reset() {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; forceSim = true; sAng = Double.NaN
-        barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
-        spinIcon = null; spinIconAlt = null; spinIconAt = 0L; spinR = 0.0; spinT = 0.0; spinPendN = 0; levelPend = -1; popupAt = 0L; recalLeft = 0
+        barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; drawPullAt = 0L; dropAt = 0L; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
+        spinIcon = null; spinIconAlt = null; spinIconAt = 0L; spinR = 0.0; spinT = 0.0; spinPendN = 0; levelPend = -1; popupAt = 0L; feltBase = 0; dimSince = 0L
     }
 
     private fun clearRestRef() {
@@ -405,12 +410,20 @@ class ChetoEngine {
         readSpinLevel(f)
         // 1) الطاولة (يُعاد التحقق منها كل 3 ثوانٍ)
         var g = geom
-        // نافذة الدوران تُعتّم الطاولة: معايرة أثناءها أو أثناء تلاشيها تحفظ لون القماش المعتم، فتُقرأ الكرات ناقصة أو خاطئة حتى
-        // 3 ثوانٍ بعد إغلاقها. لا معايرة وهي مفتوحة (الطاولة لم تتغير)، ونعيدها ثلاث مرات بعد إغلاقها (0.3 و0.6 و0.9 ث)
-        val popup = g != null && popupAt > 0L && now - popupAt < 250L
-        val recal = !popup && recalLeft > 0 && g != null && now - popupAt >= 300L * (4 - recalLeft)
-        if (recal) recalLeft--
-        if (g == null || recal || (!popup && now - geomAt > 3000L)) {
+        // نافذة الدوران (وأي نافذة) تُعتّم الطاولة: القراءة أثناءها أو أثناء تلاشيها تحفظ لون القماش المعتم وتقرأ كرات ناقصة أو وهمية
+        // (كرة النافذة نفسها كانت تُقرأ البيضاء). الطاولة لم تتغير، فنجمّد كل القراءات حتى تعود الإضاءة ثم نكمل فوراً
+        val bright = if (g != null) TableVision.feltBrightness(f, g) else 0
+        if (g != null && !trk) {
+            val popup = popupAt > 0L && now - popupAt < 250L
+            if (feltBase > 0 && bright < feltBase * 0.9) { if (dimSince == 0L) dimSince = now } else dimSince = 0L
+            // تعتيم طويل بلا نافذة دوران: إضاءة جديدة للطاولة، نعايرها كأي طاولة
+            if (popup || (dimSince > 0L && now - dimSince < 2500L)) {
+                return if (shown && (popup || now - dimSince >= 300L)) hideNow(now) else keep
+            }
+            // عادت الإضاءة وكانت المعايرة على طاولة معتمة
+            if (feltBase > 0 && bright > feltBase * 1.25) geomAt = 0L
+        }
+        if (g == null || now - geomAt > 3000L) {
             // الأبعاد المحفوظة احتياطاً للطاولات التي لا تُقرأ حوافها، بعد تأكيدها على طاولة مقروءة عدة مرات
             val sg = if (savedW == f.w && savedH == f.h && savedHits >= 3) savedGeom else null
             var ng = TableVision.calibrate(f, null, sg)
@@ -432,6 +445,7 @@ class ChetoEngine {
                     spinIcon = null; spinIconAlt = null; spinIconAt = 0L
                 }
                 g = ng; geom = ng; geomAt = now; geomMissSince = 0L
+                feltBase = TableVision.feltBrightness(f, ng); dimSince = 0L
                 // عمود صورة العصا في شريط القوة ثابت؛ نتحقق منه كل 3 ثوانٍ (خارج السحب) ولا نغيّره إلا إذا تكرر الاختلاف
                 if (!pullingNow && barX >= 0) {
                     val nx = TableVision.findPowerBarX(f, ng)
@@ -466,12 +480,23 @@ class ChetoEngine {
         // أو الشريط غائب: يبقى المرسوم كما هو
         // (كانت تظهر لحظةً قوة الضربة السابقة)
         val pullRead = readPull(f, geo, now)
-        val pull = when {
+        var pull = when {
             pullingNow || now - pullingAt < 450L -> if (pullOk) pullRead else drawPull
             !weakNow.isNaN() -> weakNow
             tipAtRest -> 1.0
             else -> drawPull
         }
+        // أعلى من 0.995 = أقصى سحب: الفرق أقل من بكسلين في الشريط (خطأ القراءة)، لكنه يُنقص السرعة حتى 7% لأن السرعة تزيد
+        // بشدة في آخر الشريط
+        if (pull >= 0.995) pull = 1.0
+        // لحظة الإفلات ترتد عصا الشريط لأعلى قبل أن تختفي الخطوط بإطار أو إطارين، فكان التنبؤ يقصر فجأة في آخر لحظة.
+        // نزول مفاجئ بعد ثبات السحب: يبقى المرسوم 0.1 ثانية (إن كان اللاعب يخفف القوة فعلاً يتبعه الرسم بعدها مباشرة)
+        if (shown && pull < drawPull - 0.015 && now - pullingAt < 450L && now - drawPullAt >= 90L &&
+            !steadyPull.isNaN() && now - steadyAt <= 250L && steadyPull >= drawPull - 0.01) {
+            if (dropAt == 0L) dropAt = now
+            if (now - dropAt < 100L) pull = drawPull
+        } else dropAt = 0L
+        if (abs(pull - drawPull) > 0.005) { drawPullAt = now; dropAt = 0L }
         drawPull = pull
 
         // ليس دورك: شريط القوة المعروف غائب (دور الخصم، نافذة التدوير، رسالة). التصويب الظاهر عندها تصويب الخصم ويصل
@@ -534,6 +559,19 @@ class ChetoEngine {
                             balls = nb
                         }
                         cueOnLine = true
+                    }
+                }
+            }
+            // كرة سوداء محفوظة في موضع الدائرة الشبحية نفسه: هي الدائرة قُرئت كرة فوق قماش داكن قبل ظهور خط التصويب كاملاً
+            // (الدائرة موضع البيضاء لحظة التلامس، فلا يمكن أن تكون هناك كرة). بقاؤها يجعل البيضاء تصطدم بكرة غير موجودة
+            aim?.let { a ->
+                if (!a.ghostX.isNaN()) {
+                    val c = balls.getOrNull(cueIdx)
+                    val gb = balls.firstOrNull { it !== c && it.lineColor == 0x101010 && hypot(it.x - a.ghostX, it.y - a.ghostY) < geo.ballR * 0.6 }
+                    if (gb != null) {
+                        balls = balls.filter { it !== gb }; misses.remove(gb)
+                        cueIdx = if (c != null) balls.indexOf(c) else -1
+                        sObj = -1; sAng = Double.NaN; forceSim = true
                     }
                 }
             }
@@ -615,13 +653,15 @@ class ChetoEngine {
         val n = balls.size
         val strength = PoolPhysics.spinStrength(spinLevel)
         val spTop = spinT * strength; val spSide = spinR * strength
+        val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
         val changed = forceSim || !shown || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
             abs(angDiff(sAng, simAng)) >= rad(0.008) ||
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
-            abs(pull - simPull) >= 0.004 || abs(effectivePower - simPower) >= 0.5
+            // قرب أقصى سحب يغيّر فرق صغير في السحب السرعة كثيراً (0.998 بدل 1 = 5%): المقارنة بالسرعة أيضاً
+            abs(pull - simPull) >= 0.004 || abs(v0 - simV0) >= effectivePower * 0.015 || abs(effectivePower - simPower) >= 0.5
         if (!changed) return keep
         forceSim = false
-        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower
+        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0
         simSpinT = spTop; simSpinS = spSide
         val xs = DoubleArray(n) { geo.tX(balls[it].x) }
         val ys = DoubleArray(n) { geo.tY(balls[it].y) }
@@ -640,7 +680,6 @@ class ChetoEngine {
                 xs[sObj] = geo.tX(ox); ys[sObj] = geo.tY(oy)
             }
         }
-        val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
@@ -767,14 +806,16 @@ class ChetoEngine {
 
     private var recheckAt = 0L
     private var pendingAdd: List<SeenBall> = emptyList()
-    private var pendingSeen = 0
+    private var pendingN = IntArray(0)
+    private var pendingSame = 0
     private val misses = HashMap<SeenBall, Int>()
 
     /**
      * الكرات تُقرأ مرة عند بداية الدور؛ إن صادف ذلك إطاراً انتقالياً نقصت كرات أو بقيت كرات وهمية طوال الدور.
      * كل 0.7 ثانية نقرأ الطاولة من جديد:
      *  - كرة جديدة تُضاف إذا ظهرت في نفس المكان 3 قراءات متتالية (وليست كرة سوداء ثانية).
-     *  - كرة محفوظة تُحذف إذا غابت 4 قراءات متتالية (≈3 ثوانٍ) والقراءة سليمة (معظم الكرات الأخرى موجودة).
+     *  - كرة محفوظة تُحذف إذا غابت 6 قراءات متتالية (≈4 ثوانٍ) والقراءة سليمة (معظم الكرات الأخرى موجودة)،
+     *    أو قراءتين فقط إن كان مكانها قماشاً مكشوفاً.
      */
     private fun recheckBalls(f: RgbFrame, g: TableGeom, aim: SeenAim, cue: SeenBall) {
         val R = g.ballR
@@ -784,7 +825,10 @@ class ChetoEngine {
         // كرة تحت أحد خطوطنا المرسومة قد لا تُقرأ: لا نحسبها غائبة (وإلا حذفنا كرات حقيقية أثناء التصويب)
         val drawn = lastFrame
         val seen = balls.map { b -> fresh.any { hypot(it.x - b.x, it.y - b.y) < R * 0.6 } || (drawn != null && nearDrawn(drawn, b, R * 1.6)) }
-        val healthy = balls.size > 1 && seen.count { it } >= balls.size * 0.6
+        // مكانها قماش مكشوف بوضوح: غير موجودة يقيناً (حروف لافتة «You are Stripes!» قُرئت كرات ثم اختفت اللافتة وبقيت الكرات
+        // الوهمية أكثر من 10 ثوانٍ). تُحذف بعد قراءتين بدل ست، ولا تمنع حذفُها اعتبار القراءة سليمة
+        val bare = balls.indices.map { i -> balls[i] !== cue && balls[i] !== obj && fresh.none { hypot(it.x - balls[i].x, it.y - balls[i].y) < R * 0.6 } && TableVision.bareFelt(f, g, balls[i].x, balls[i].y) }
+        val healthy = balls.size > 1 && seen.indices.count { seen[it] && !bare[it] } >= (balls.size - bare.count { it }) * 0.6
         // معظم الكرات المحفوظة غير موجودة في أماكنها: الطاولة تغيّرت (ضربة مضت والخطوط عالقة)
         if (balls.size >= 3 && fresh.size >= 3 && seen.count { it } < balls.size * 0.5) { tableChanged = true; return }
         // كرة نُقلت باليد (تعديل طاولة التدريب، «إعادة محاولة الضربة»): غابت تماماً من مكانها وظهرت كرة بلونها في مكان آخر.
@@ -795,9 +839,12 @@ class ChetoEngine {
         if (healthy) {
             val keepList = ArrayList<SeenBall>(balls.size)
             for ((i, b) in balls.withIndex()) {
-                if (seen[i] || b === cue || b === obj) { misses.remove(b); keepList.add(b); continue }
-                val m = (misses[b] ?: 0) + 1
-                if (m >= 6) { misses.remove(b); removed = true } else { misses[b] = m; keepList.add(b) }
+                if ((seen[i] && !bare[i]) || b === cue || b === obj) { misses.remove(b); keepList.add(b); continue }
+                val m = (misses[b] ?: 0) + (if (bare[i]) 3 else 1)
+                if (m >= 6) {
+                    misses.remove(b); removed = true
+                    trackDebug?.invoke("ball dropped (%.0f,%.0f %06x) bare=%s".format(b.x, b.y, b.lineColor, bare[i]))
+                } else { misses[b] = m; keepList.add(b) }
             }
             if (removed) {
                 balls = keepList
@@ -815,13 +862,18 @@ class ChetoEngine {
                 (aim.ghostX.isNaN() || hypot(b.x - aim.ghostX, b.y - aim.ghostY) > R * 1.2) &&
                 !(hasBlack && b.lineColor == 0x101010)
         }
-        if (add.isEmpty()) { pendingAdd = emptyList(); pendingSeen = 0; return }
-        val same = add.size == pendingAdd.size && add.all { b -> pendingAdd.any { hypot(it.x - b.x, it.y - b.y) <= 2.0 } }
-        pendingSeen = if (same) pendingSeen + 1 else 1
-        pendingAdd = add
-        if (pendingSeen >= 3) {
-            balls = balls + add
-            pendingAdd = emptyList(); pendingSeen = 0
+        // كل كرة تُحسب وحدها: قراءة عابرة في مكان آخر لا تؤخر إضافة كرة ثابتة. إلا ما كان لونه قريباً من القماش حوله (قد يكون
+        // شعار الطاولة): لا يُضاف إلا إذا كانت القراءات كلها متطابقة
+        val sameSet = add.size == pendingAdd.size
+        val seenBefore = add.map { b -> pendingAdd.indices.firstOrNull { hypot(pendingAdd[it].x - b.x, pendingAdd[it].y - b.y) <= 2.0 }?.let { pendingN[it] } ?: 0 }
+        val allSame = sameSet && seenBefore.all { it > 0 }
+        pendingSame = if (allSame) pendingSame + 1 else 1
+        val ready = add.filterIndexed { i, b -> seenBefore[i] >= 2 && (pendingSame >= 3 || TableVision.feltShift(f, g, b) >= 45.0) }
+        pendingAdd = add; pendingN = IntArray(add.size) { seenBefore[it] + 1 }
+        if (ready.isNotEmpty()) {
+            balls = (balls + ready).take(16)
+            trackDebug?.invoke("balls added " + ready.joinToString(" ") { "(%.0f,%.0f %06x)".format(it.x, it.y, it.lineColor) })
+            pendingAdd = emptyList(); pendingN = IntArray(0); pendingSame = 0
             sObj = -1; sAng = Double.NaN; forceSim = true
         }
     }
@@ -875,7 +927,7 @@ class ChetoEngine {
         for ((i, b) in pairs) { misses.remove(nb[i]); nb[i] = b }
         balls = nb
         cueIdx = balls.indexOf(cue)
-        movePend = emptyList(); pendingAdd = emptyList(); pendingSeen = 0
+        movePend = emptyList(); pendingAdd = emptyList(); pendingN = IntArray(0); pendingSame = 0
         sObj = -1; sAng = Double.NaN; forceSim = true
         trackDebug?.invoke("moved balls: ${pairs.size}")
         return true
@@ -944,6 +996,7 @@ class ChetoEngine {
     private var simAng = Double.NaN
     private var simNorm = Double.NaN
     private var simPull = -1.0
+    private var simV0 = -1.0
     private var simSpinT = 0.0
     private var simSpinS = 0.0
     private var simPower = 0.0
@@ -1056,7 +1109,7 @@ class ChetoEngine {
         }
         balls = nb
         tableChanged = false
-        misses.clear(); pendingAdd = emptyList(); pendingSeen = 0; movePend = emptyList()
+        misses.clear(); pendingAdd = emptyList(); pendingN = IntArray(0); pendingSame = 0; movePend = emptyList()
         cueIdx = if (sc.cue != null) nb.indexOf(sc.cue) else -1
         cueOnLine = sc.aim != null && !sc.aim.cueFixX.isNaN()
     }

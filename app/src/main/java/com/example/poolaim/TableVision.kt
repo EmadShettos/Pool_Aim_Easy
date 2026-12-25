@@ -721,6 +721,9 @@ object TableVision {
             // ليست كرة إطلاقاً: لا بيضاء ولا ملوّنة ولا سوداء. هذه دائرة اللعبة الشبحية حين تلامس كرة حقيقية
             // (حلقة بيضاء + قماش + طرف الكرة المجاورة)، ولو قبلناها لاصطدمت البيضاء في المحاكاة بكرة غير موجودة
             if (white < n * 0.3 && dark < n * 0.4 && nSat < n * 0.18) continue
+            // دائرة اللعبة الشبحية (أو حلقة نرسمها) فوق قماش داكن قرب الوسادة (الطاولات ذات الأطراف المعتمة): داخلها داكن فكانت
+            // تُقرأ كرة سوداء تصطدم بها البيضاء. الكرة السوداء لا حلقة بيضاء رفيعة حولها (≤ 0.18 في 1000 قراءة، والحلقات ≥ 0.3)
+            if (nSat < n * 0.06 && dark >= n * 0.4 && thinRing(f, g, cx, cy) >= 0.28) continue
             // الكرة السوداء (الثمانية) عند فوهة الجيب، ملاصقة لزاوية الوسادة: آخر كرة في طاولات ضربة الارتداد (الوسائد الخضراء)
             // تكون هناك كثيراً، وكانت تُرفض كأنها ظلام الجيب فتختفي. نقبلها فقط إن كان مركزها خارج دائرة سقوط الجيب (8 وحدات من
             // مركزه، كما في المحاكاة) فلا تكون الجيب نفسه، ودائرتها حادة وداخلها أسود بمعظمه وحولها قماش، ولا حلقة رفيعة حولها
@@ -749,6 +752,59 @@ object TableVision {
         }
         }
         return out
+    }
+
+    /** داخل مكان الكرة قماش مكشوف موحد اللون: لا كرة هناك يقيناً (الكرة بلون القماش عليها لمعة ورقم وظل، فلونها غير موحد) */
+    fun bareFelt(f: RgbFrame, g: TableGeom, cx: Double, cy: Double): Boolean {
+        val rr = g.ballR * 0.75; val r2 = rr * rr
+        var n = 0; var rs = 0L; var gs = 0L; var bs = 0L
+        for (pass in 0..1) {
+            var far = 0
+            for (yy in (cy - rr).toInt()..(cy + rr).toInt()) for (xx in (cx - rr).toInt()..(cx + rr).toInt()) {
+                if (xx < 0 || yy < 0 || xx >= f.w || yy >= f.h) return false
+                val dx = xx + 0.5 - cx; val dy = yy + 0.5 - cy
+                if (dx * dx + dy * dy > r2) continue
+                val c = f.px[yy * f.w + xx]
+                val r = (c shr 16) and 255; val gg = (c shr 8) and 255; val b = c and 255
+                if (pass == 0) { if (!isFelt(c, g, 7)) far++; n++; rs += r; gs += gg; bs += b }
+                else {
+                    val a = r - rs.toDouble() / n; val d = gg - gs.toDouble() / n; val e = b - bs.toDouble() / n
+                    if (a * a + d * d + e * e > 18.0 * 18.0) far++
+                }
+            }
+            if (n == 0 || far > n * 0.04) return false
+        }
+        return true
+    }
+
+    /** بُعد لون الكرة عن القماش حولها (وسيط 36 نقطة على دائرة 1.6 نصف قطر): الكرات الحقيقية ≥ 60، وشعار الطاولة ≤ 37 */
+    fun feltShift(f: RgbFrame, g: TableGeom, b: SeenBall): Double {
+        val rs = IntArray(36); val gs = IntArray(36); val bs = IntArray(36); var n = 0
+        for (i in 0 until 36) {
+            val a = Math.PI * i / 18
+            val x = (b.x + cos(a) * g.ballR * 1.6).toInt(); val y = (b.y + sin(a) * g.ballR * 1.6).toInt()
+            if (x < 0 || y < 0 || x >= f.w || y >= f.h) continue
+            val c = f.px[y * f.w + x]
+            rs[n] = (c shr 16) and 255; gs[n] = (c shr 8) and 255; bs[n] = c and 255; n++
+        }
+        if (n == 0) return 0.0
+        java.util.Arrays.sort(rs, 0, n); java.util.Arrays.sort(gs, 0, n); java.util.Arrays.sort(bs, 0, n)
+        val dr = ((b.color shr 16) and 255) - rs[n / 2]; val dg = ((b.color shr 8) and 255) - gs[n / 2]; val db = (b.color and 255) - bs[n / 2]
+        return sqrt((dr * dr + dg * dg + db * db).toDouble())
+    }
+
+    /** سطوع القماش الآن: وسيط 77 نقطة موزعة على الطاولة (الكرات والخطوط لا تؤثر في الوسيط). لكشف التعتيم (نافذة مفتوحة) */
+    fun feltBrightness(f: RgbFrame, g: TableGeom): Int {
+        val v = IntArray(77); var n = 0
+        for (i in 0 until 11) for (j in 0 until 7) {
+            val x = g.pxX(-105.0 + 21.0 * i).toInt(); val y = g.pxY(-51.0 + 17.0 * j).toInt()
+            if (x !in 0 until f.w || y !in 0 until f.h) continue
+            val c = f.px[y * f.w + x]
+            v[n++] = max((c shr 16) and 255, max((c shr 8) and 255, c and 255))
+        }
+        if (n == 0) return 0
+        java.util.Arrays.sort(v, 0, n)
+        return v[n / 2]
     }
 
     /** مواضع الجيوب الستة (وحدات الطاولة، كما في المحاكاة) */
