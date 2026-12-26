@@ -525,9 +525,17 @@ class ChetoEngine {
         } else {
             quickFrames = 0
             val hint = if (shown) lastAim?.angle ?: Double.NaN else Double.NaN
+            // الدائرة الشبحية فوق البيضاء (ملاصقة للوسادة والتصويب نحوها): لا خط تصويب، والاتجاه من العصا
+            val c1 = balls.getOrNull(cueIdx)
+            val ring = if (c1 != null) TableVision.ringNearCue(f, geo, c1) else null
+            // الدائرة تلامس كرة أخرى: اتجاه خط تلك الكرة أدق (nearAim)، والعصا بديل أخير
+            val ringBall = ring != null && balls.any { it !== c1 && abs(hypot(it.x - ring[0], it.y - ring[1]) - 2 * geo.ballR) <= geo.ballR * 0.3 }
+            val onCush = ring != null && !ringBall && TableVision.cushionOf(geo, ring) != null
+            val cush = if (c1 != null && ring != null && onCush) readCushion(f, geo, c1, ring, now, pullingNow) else null
             // مركز البيضاء المحفوظ قد يكون من لحظة وضعها (آخر إطار من سحبها باليد): نصححه من الصورة الحالية بدقة أقل من بكسل.
             // بكسل واحد خطأ = درجة كاملة على خط تصويب قصير نحو الوسادة. لا نغيّره لأقل من 0.2 بكسل (لا ارتعاش)
-            balls.getOrNull(cueIdx)?.let { c ->
+            // (الدائرة فوق البيضاء تحرف مركزها: لا نصححه منها)
+            if (!onCush) balls.getOrNull(cueIdx)?.let { c ->
                 val rc = TableVision.refineCueCenter(f, geo, c)
                 // مركز وُضع على خط اللعبة نفسه أدق من ملاءمة الدائرة (خطؤها حتى بكسل): لا تعيده إلا حركة حقيقية للكرة
                 if (rc !== c && hypot(rc.x - c.x, rc.y - c.y) > (if (cueOnLine) 1.2 else 0.2)) {
@@ -535,18 +543,22 @@ class ChetoEngine {
                     cueOnLine = false
                 }
             }
-            aim = balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
+            // على الوسادة لا خط للعبة: أي «خط» يُقرأ عندها خطنا نحن
+            aim = if (onCush) cush else balls.getOrNull(cueIdx)?.let { TableVision.detectAim(f, geo, it, hint) }?.takeIf { ok(it) }
             // البيضاء ملاصقة للكرة المستهدفة أو للوسادة: الدائرة الشبحية تغطي خط التصويب، نقرأها هي أو خط الكرة المستهدفة
             // (محاولة فاشلة لا تُعاد قبل ربع ثانية: الكرات تتحرك أو لا تصويب، فلا حساب بلا فائدة)
-            if ((aim == null || aim.fromStick) && (nearOk || now - nearAt >= 250L)) {
+            if (!onCush && (aim == null || aim.fromStick) && (nearOk || now - nearAt >= 250L)) {
                 val c0 = balls.getOrNull(cueIdx)
                 var na = if (c0 != null) TableVision.nearAim(f, geo, c0, balls) else null
                 // حلقة توقف رسمناها نحن قرب البيضاء ليست دائرة اللعبة الشبحية
                 val fr = lastFrame
                 if (na != null && shown && fr != null && atDrawnRing(fr, SeenBall(na.ghostX, na.ghostY, 0, 0.0, 0.0), geo.ballR * 0.8)) na = null
                 nearAt = now; nearOk = na != null
+                if (na == null && c1 != null && ring != null && ringBall) na = readCushion(f, geo, c1, ring, now, pullingNow)
                 if (na != null) aim = na
             }
+            // خط قصير نحو وسادة قريبة: الاتجاه من العصا أدق من خط طوله بكسلات قليلة
+            if (aim != null && c1 != null && !aim.cushion) aim = readShort(f, geo, balls.getOrNull(cueIdx) ?: c1, aim, pullingNow)
             // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه (إسقاط عمودي). مع تغيّر اتجاه التصويب تتقاطع الخطوط في المركز الحقيقي
             aim?.let { a ->
                 val c = balls.getOrNull(cueIdx)
@@ -580,7 +592,7 @@ class ChetoEngine {
             if (aim == null) aimMiss++ else aimMiss = 0
             if (aim != null && shown && !sAng.isNaN()) {
                 val d = abs(angDiff(aim.angle, sAng))
-                val worse = (aim.fromStick && !sStick) || (aim.ghostX.isNaN() && !sGx.isNaN())
+                val worse = !aim.cushion && ((aim.fromStick && !sStick) || (aim.ghostX.isNaN() && !sGx.isNaN()))
                 if (worse && d > rad(60.0)) {
                     // اتجاه معكوس أو بعيد من قراءة أضعف (مثلاً خطنا البرتقالي قُرئ كعصا): نتجاهل بضعة إطارات فقط.
                     // إن استمر فالحالة تغيّرت فعلاً (ضربة، دور جديد): نعاملها كفقد للتصويب، فلا تتجمد الخطوط القديمة أبداً
@@ -612,7 +624,8 @@ class ChetoEngine {
                     val released = !pullingNow && now - pullingAt < 450L && aimMiss >= 2
                     // أثناء سحب القوة لا يتغير التصويب: لا نخفي الخطوط بسبب إطار لم يُقرأ فيه الخط، بل عند الإفلات فقط
                     if (pullingNow) return keep
-                    if (!released && now - lastAimAt < 350L) return keep
+                    // (نحو الوسادة: العصا دارت تحت خطنا فلم تُقرأ، نخفي أسرع ونقرأ من صورة نظيفة)
+                    if (!released && now - lastAimAt < (if (onCush) 200L else 350L)) return keep
                     if (released) startTracking(geo, frameTime)
                     trackDebug?.invoke("hide: aim lost released=$released miss=$aimMiss")
                     return hideNow(now)
@@ -643,7 +656,8 @@ class ChetoEngine {
         if (!quick) {
             lastAimAt = now
             // 4) أول تصادم كما ترسمه اللعبة، ثم تثبيت القراءة إذا كان التصويب ساكناً
-            val c = TableVision.measureContact(f, geo, aim!!, balls, cueIdx)
+            // نحو الوسادة الملاصقة: أول تصادم هو الوسادة نفسها، لا كرة على امتداد الاتجاه
+            val c = if (aim!!.cushion) null else TableVision.measureContact(f, geo, aim, balls, cueIdx)
             stabilize(aim, c, cue)
             lastAim = aim
             lastContact = c
@@ -654,18 +668,20 @@ class ChetoEngine {
         val strength = PoolPhysics.spinStrength(spinLevel)
         val spTop = spinT * strength; val spSide = spinR * strength
         val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
-        val changed = forceSim || !shown || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
+        val changed = forceSim || !shown || sCush != simCush || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
             abs(angDiff(sAng, simAng)) >= rad(0.008) ||
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
             // قرب أقصى سحب يغيّر فرق صغير في السحب السرعة كثيراً (0.998 بدل 1 = 5%): المقارنة بالسرعة أيضاً
             abs(pull - simPull) >= 0.004 || abs(v0 - simV0) >= effectivePower * 0.015 || abs(effectivePower - simPower) >= 0.5
         if (!changed) return keep
         forceSim = false
-        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0
+        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0; simCush = sCush
         simSpinT = spTop; simSpinS = spSide
         val xs = DoubleArray(n) { geo.tX(balls[it].x) }
         val ys = DoubleArray(n) { geo.tY(balls[it].y) }
         val ux = cos(sAng); val uy = sin(sAng)
+        // الضربة تبدأ من نقطة الارتداد عن الوسادة الملاصقة (مركز دائرة اللعبة)
+        if (sCush) { xs[cueIdx] = geo.tX(sEndX); ys[cueIdx] = geo.tY(sEndY) }
         if (sMeasured && !sNorm.isNaN() && sObj in 0 until n && !sGx.isNaN()) {
             // نضع الكرة المستهدفة حيث يقول خط اللعبة: على بعد قطر كرة من نقطة التلامس، في اتجاه خط اللعبة.
             // نقطة التلامس = إسقاط مركز الدائرة الشبحية على خط التصويب (فتلمسها البيضاء هناك بالضبط)
@@ -707,7 +723,8 @@ class ChetoEngine {
         if (sStick) {
             // من العصا (لا دائرة ظاهرة): لا نرسم قرب البيضاء مباشرة، فقد تكون دائرة اللعبة القريبة هناك
             // ولو غطيناها لبقينا على العصا ولما قرأنا خطوط اللعبة أبداً
-            skips[cueIdx] = R * 3.5
+            // (مع الوسادة الملاصقة الدائرة فوق البيضاء نفسها: يكفي الابتعاد عنها)
+            skips[cueIdx] = if (sCush) R * 2.2 else R * 3.5
         } else if (sGx.isNaN()) {
             // الدائرة الشبحية لم تُقرأ هذه المرة: لا نغطي خط التصويب الظاهر إطلاقاً (وإلا غطيناها فلا تُقرأ بعدها)
             skips[cueIdx] = max(R * 1.1, sAimLen + R * 1.6)
@@ -718,6 +735,9 @@ class ChetoEngine {
         // مناطق خطوط اللعبة التي لا نغطيها (بكسلات الالتقاط)
         val segs = ArrayList<Float>(12)
         val circles = ArrayList<Float>(3)
+        if (sCush) circles += listOf(sEndX.toFloat(), sEndY.toFloat(), (R * 1.5).toFloat())
+        // مسارنا بعد الارتداد عن وسادة قريبة يمر ملاصقاً للبيضاء، فكان يُقرأ خط تصويب يخرج منها: لا نرسم حولها مباشرة
+        if (sCush || (!sGx.isNaN() && sNorm.isNaN() && sAimLen <= R * 4.5)) circles += listOf(cue.x.toFloat(), cue.y.toFloat(), (R * 1.9).toFloat())
         if (!sStick) {
             val a0 = R * 1.05
             val endX: Double; val endY: Double
@@ -754,6 +774,7 @@ class ChetoEngine {
             }
         }
         shown = true
+        retireFrame()
         val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
@@ -964,6 +985,110 @@ class ChetoEngine {
         return false
     }
 
+    // ---------- التصويب نحو الوسادة الملاصقة ----------
+
+    /** بكسلات لا تُقرأ منها العصا: خطوطنا المرسومة الآن والكرات الأخرى (تُملأ عند الحاجة فقط، وتُمسح بما كُتب فيها) */
+    private var mask = ByteArray(0)
+    private var maskIdx = IntArray(0)
+    private var maskN = 0
+
+    private fun buildMask(f: RgbFrame, g: TableGeom, cue: SeenBall): (Double, Double) -> Boolean {
+        if (mask.size != f.w * f.h) { mask = ByteArray(f.w * f.h); maskN = 0 }
+        for (i in 0 until maskN) mask[maskIdx[i]] = 0
+        maskN = 0
+        fun disc(cx: Double, cy: Double, r: Double) {
+            val r2 = r * r
+            for (y in (cy - r).toInt()..(cy + r).toInt() + 1) {
+                if (y !in 0 until f.h) continue
+                for (x in (cx - r).toInt()..(cx + r).toInt() + 1) {
+                    if (x !in 0 until f.w || (x - cx) * (x - cx) + (y - cy) * (y - cy) > r2) continue
+                    val k = y * f.w + x
+                    if (mask[k].toInt() != 0) continue
+                    mask[k] = 1
+                    if (maskN == maskIdx.size) maskIdx = maskIdx.copyOf(max(4096, maskN * 2))
+                    maskIdx[maskN++] = k
+                }
+            }
+        }
+        val R = g.ballR
+        for (b in balls) if (b !== cue) disc(b.x, b.y, R * 1.15)
+        // الصورة الملتقطة متأخرة: قد تظهر فيها خطوط رُسمت قبل لحظات واستُبدلت
+        if (shown) lastFrame?.let { maskFrame(it, R, ::disc) }
+        for ((fr, until) in oldFrames) if (lastNow - until < 150L) maskFrame(fr, R, ::disc)
+        val w = f.w; val h = f.h
+        return { x, y ->
+            val ix = Math.round(x).toInt(); val iy = Math.round(y).toInt()
+            ix in 0 until w && iy in 0 until h && mask[iy * w + ix].toInt() != 0
+        }
+    }
+
+    /** الأطر المرسومة قبل الحالي ومتى استُبدلت أو أُخفيت */
+    private val oldFrames = ArrayDeque<Pair<Frame, Long>>()
+
+    private fun retireFrame() {
+        val fr = lastFrame ?: return
+        if (oldFrames.lastOrNull()?.first === fr) return
+        oldFrames.addLast(fr to lastNow)
+        while (oldFrames.size > 6) oldFrames.removeFirst()
+    }
+
+    private fun maskFrame(fr: Frame, R: Double, disc: (Double, Double, Double) -> Unit) {
+        val hw = R * 0.32
+        fun seg(ax: Double, ay: Double, bx: Double, by: Double) {
+            val n = max(1, (hypot(bx - ax, by - ay) / (hw * 0.6)).toInt())
+            for (i in 0..n) disc(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, hw)
+        }
+        for (p in fr.pred.paths) {
+            if (!p.moved) continue
+            for (leg in p.legs) for (k in 0 until leg.size / 2 - 1)
+                seg(fr.geom.pxX(leg[k * 2]), fr.geom.pxY(leg[k * 2 + 1]), fr.geom.pxX(leg[k * 2 + 2]), fr.geom.pxY(leg[k * 2 + 3]))
+            // حلقة التوقف
+            val ex = fr.geom.pxX(p.endX); val ey = fr.geom.pxY(p.endY)
+            for (i in 0 until 40) { val a = i * Math.PI / 20; disc(ex + R * cos(a), ey + R * sin(a), hw) }
+        }
+    }
+
+    /**
+     * اتجاه التصويب نحو الوسادة الملاصقة من محور العصا. أثناء السحب لا يتغير التصويب في اللعبة، فيبقى آخر اتجاه.
+     * خطوطنا قد تنطبق على العصا (ضربة عمودية على الوسادة ترتد نحوها) فلا تُقاس: ما دامت حافتاها كما هما فالاتجاه كما هو
+     */
+    private fun readCushion(f: RgbFrame, g: TableGeom, cue: SeenBall, ring: DoubleArray, now: Long, pulling: Boolean): SeenAim? {
+        // الخطوط أُخفيت للتو: ما زالت في الصورة الملتقطة
+        if (!shown && now - hiddenAt < 120L) return null
+        val la = lastAim?.takeIf { shown && (it.cushion || it.stickEdges != null) }
+        if (la != null && la.cushion && pulling) return la
+        // البحث في كل الاتجاهات أثقل: لا يُعاد أكثر من مرة كل 0.1 ثانية
+        val full = now - cushFullAt >= 100L
+        if (la == null && !full) return null
+        val skip = buildMask(f, g, cue)
+        val a = TableVision.cushionAim(f, g, cue, ring, la, full, skip)
+        val e = la?.stickEdges
+        if (e != null && la.cushion && (a == null || abs(angDiff(a.angle, la.angle)) < rad(0.12)) && TableVision.stickStill(f, e, false, skip)) return la
+        if (a == null && full) cushFullAt = now
+        return a
+    }
+
+    /** خط قصير ينتهي عند وسادة: نفس التصويب باتجاه العصا (إن قُرئت)، وإلا كما هو */
+    private fun readShort(f: RgbFrame, g: TableGeom, cue: SeenBall, aim: SeenAim, pulling: Boolean): SeenAim {
+        val la = lastAim?.takeIf { shown && it.stickEdges != null }
+        val short = TableVision.isShortToCushion(g, aim, la != null)
+        // خط ليس قصيراً: لا شأن للعصا به، إلا إن كان قراءة خاطئة لخطنا نحن والعصا ما زالت مكانها
+        if (!short && (la == null || la.cushion)) return aim
+        // آخر قراءة ما زالت صالحة لهذا الخط: زاويتها قريبة منه بقدر خطأ قراءته
+        val near = la != null && short && abs(angDiff(la.angle, aim.angle)) <= rad(0.5) + 2.0 / max(aim.length, g.ballR)
+        // أثناء السحب لا يتغير التصويب
+        if (near && la != null && pulling) return TableVision.withAngle(cue, aim, la.angle, la.stickEdges, la.stickWidth)
+        val skip = buildMask(f, g, cue)
+        val a = if (short) TableVision.refineShort(f, g, cue, aim, la, skip) else null
+        val e = la?.stickEdges
+        // العصا لم تتحرك: الزاوية كما هي (لا ارتعاش، وخطوطنا قد تغطيها)
+        if (la != null && e != null && (a == null || abs(angDiff(a.angle, la.angle)) < rad(0.12))) {
+            if (near && TableVision.stickStill(f, e, false, skip)) return TableVision.withAngle(cue, aim, la.angle, e, la.stickWidth)
+            if (!near && !la.cushion && TableVision.stickStill(f, e, true, skip)) return la
+        }
+        return a ?: aim
+    }
+
     // ---------- تثبيت القراءة ----------
 
     private var quickFrames = 0
@@ -985,6 +1110,12 @@ class ChetoEngine {
     private var sCueLen = 0.0
     private var sObjLen = 0.0
     private var sStick = false
+    /** التصويب نحو الوسادة الملاصقة للبيضاء، ومركز دائرة اللعبة عندها (نقطة الارتداد) */
+    private var sCush = false
+    private var simCush = false
+    private var sEndX = 0.0
+    private var sEndY = 0.0
+    private var cushFullAt = 0L
     // اللعبة رسمت دائرة «ممنوع» (⊘): لا ترسم عندها خط الكرة المستهدفة ولا خط انحراف البيضاء
     private var sForbidden = false
     private var sCueX = Double.NaN
@@ -1019,7 +1150,7 @@ class ChetoEngine {
         val obj = c?.obj ?: -1
         // قراءة فاشلة واحدة للتصادم (c == null) لا تُلغي ما قيس من قبل ما دام التصويب ساكناً
         val still = !sAng.isNaN() && abs(angDiff(aim.angle, sAng)) < rad(0.05) &&
-            cue.x == sCueX && cue.y == sCueY && (obj == sObj || c == null) && aim.fromStick == sStick
+            cue.x == sCueX && cue.y == sCueY && (obj == sObj || c == null) && aim.fromStick == sStick && aim.cushion == sCush
         if (!still) {
             sAng = aim.angle; sGx = aim.ghostX; sGy = aim.ghostY; sAimLen = aim.length; sStick = aim.fromStick
             sObj = obj
@@ -1028,6 +1159,7 @@ class ChetoEngine {
             sCueLen = c?.cueLen ?: 0.0; sObjLen = c?.objLen ?: 0.0
             sCueX = cue.x; sCueY = cue.y
             sForbidden = aim.forbidden
+            sCush = aim.cushion; sEndX = aim.endX; sEndY = aim.endY
             return
         }
         // دائرة «ممنوع» قد لا تُقرأ في إطار عابر: ما دام التصويب ساكناً تبقى كما رُئيت (لا يومض خط الكرة المستهدفة)
@@ -1054,6 +1186,7 @@ class ChetoEngine {
 
     private fun hideNow(now: Long): Result {
         if (!shown) return keep
+        retireFrame()
         shown = false
         forceSim = true
         sAng = Double.NaN
@@ -1124,6 +1257,8 @@ class ChetoEngine {
         val sg = savedGeom ?: return
         if (savedHits < 5 || !sameLayout(sg, g)) return
         val aim = lastAim ?: return
+        // الضربة ترتد عن الوسادة فوراً: البيضاء لا تسير في اتجاه التصويب، فلا تُقاس عليها قوة العصا
+        if (aim.cushion) return
         val cue = balls.getOrNull(cueIdx) ?: return
         // نقيس فقط إذا كانت القوة معروفة بدقة لحظة الإفلات: اليد ثابتة على الشريط (قوة خاطئة = قياس خاطئ لقوة العصا).
         // السحب الكامل مقبول: الشريط عند نهايته الثابتة يعني أقصى قوة بالضبط (أغلب ضربات اللاعبين بأقصى قوة)

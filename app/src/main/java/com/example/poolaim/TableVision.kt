@@ -79,7 +79,13 @@ class SeenAim(
     /** مركز البيضاء مصححاً على خط اللعبة نفسه (الخط يمر بمركزها الحقيقي)، أو NaN إن لم يُقس */
     val cueFixX: Double = Double.NaN, val cueFixY: Double = Double.NaN,
     /** اللعبة رسمت دائرة «ممنوع» الحمراء: أول كرة على الخط غير مسموح ضربها (الضربة خطأ، لكن الكرات تتحرك فعلاً) */
-    val forbidden: Boolean = false
+    val forbidden: Boolean = false,
+    /** البيضاء ملاصقة للوسادة والتصويب نحوها: لا خط تصويب، والاتجاه من محور العصا، وendX/endY مركز الدائرة (نقطة الارتداد) */
+    val cushion: Boolean = false,
+    /** نقاط حافتي العصا (x, y, لون) لمعرفة أنها لم تتحرك حين تغطيها خطوطنا */
+    val stickEdges: IntArray? = null,
+    /** عرض العصا (بكسل) عند كل بُعد عن مركز الدائرة (كل بكسلين)، 0 = غير معروف: يكفي بعده رؤية حافة واحدة */
+    val stickWidth: FloatArray? = null
 )
 
 class Scene(val geom: TableGeom, val balls: List<SeenBall>, val cue: SeenBall?, val aim: SeenAim?)
@@ -143,6 +149,8 @@ object TableVision {
     }
 
     private fun isWhite(c: Int): Boolean = value(c) >= 200 && sat(c) <= 60
+    /** أبيض أو يكاد (خطنا الأبيض نصف الشفاف فوق القماش الأزرق) */
+    private fun isPale(c: Int): Boolean = value(c) >= 200 && sat(c) <= 85
 
     // ---------- معايرة الطاولة ----------
 
@@ -2150,6 +2158,311 @@ object TableVision {
     }
 
     /**
+     * دائرة اللعبة الشبحية فوق البيضاء: حلقة بيضاء بحافتين داكنتين، داخلية وخارجية. البيضاء وحدها لا حافة داكنة داخلها.
+     * يعيد نسبة المحيط المطابقة (0..1): ≥ 0.88 مع الدائرة، و0 بدونها في كل التسجيلات.
+     */
+    private fun ringOverCue(f: RgbFrame, g: TableGeom, x: Double, y: Double): Double {
+        val R = g.ballR
+        var hit = 0
+        for (k in 0 until 32) {
+            val a = k * Math.PI / 16; val c = cos(a); val s = sin(a)
+            var w = 0
+            for (r in RING_WHITE) w = max(w, minChannelAt(f, x + r * R * c, y + r * R * s).toInt())
+            if (w < 170) continue
+            var inn = 255; var out = 255
+            for (r in RING_IN) inn = min(inn, valueAt(f, x + r * R * c, y + r * R * s))
+            for (r in RING_OUT) out = min(out, valueAt(f, x + r * R * c, y + r * R * s))
+            if (inn < w - 70 && out < w - 90) hit++
+        }
+        return hit / 32.0
+    }
+    private val RING_WHITE = doubleArrayOf(0.90, 0.97, 1.04)
+    private val RING_IN = doubleArrayOf(0.70, 0.76, 0.82)
+    private val RING_OUT = doubleArrayOf(1.12, 1.19, 1.26)
+
+    /** مركز الدائرة الشبحية حين تغطي البيضاء (حتى 1.6 نصف قطر)، والبيضاء قرب وسادة. null إن لم توجد */
+    fun ringNearCue(f: RgbFrame, g: TableGeom, cue: SeenBall): DoubleArray? {
+        val R = g.ballR
+        val gap = min(min(cue.x - g.left, g.right - cue.x), min(cue.y - g.top, g.bottom - cue.y)) - R
+        if (gap > R * 1.6) return null
+        val n = (R * 1.6).toInt()
+        var best = 0.0; var sw = 0.0; var sx = 0.0; var sy = 0.0
+        for (iy in -n..n) for (ix in -n..n) {
+            if (ix * ix + iy * iy > n * n) continue
+            val x = cue.x + ix; val y = cue.y + iy
+            var quick = 0
+            for (q in 0 until 8) {
+                val qa = q * Math.PI / 4 + 0.2
+                if (whiteAt(f, x + 0.97 * R * cos(qa), y + 0.97 * R * sin(qa))) quick++
+                if (quick + 7 - q < 6) break
+            }
+            if (quick < 6) continue
+            val v = ringOverCue(f, g, x, y)
+            if (v < 0.7 || v < best - 0.06) continue
+            if (v > best + 0.06) { sw = 0.0; sx = 0.0; sy = 0.0 }
+            if (v > best) best = v
+            val w = v * v
+            sw += w; sx += w * x; sy += w * y
+        }
+        return if (sw > 0.0) doubleArrayOf(sx / sw, sy / sw, best) else null
+    }
+
+    /**
+     * اتجاه الوسادة التي تلاصقها الدائرة (متجه وحدة نحوها)، أو null إن لم تلاصق وسادة. عندها لا ترسم اللعبة خط تصويب إطلاقاً.
+     * خارج حدود الوسائد (داخل فم جيب) لا يُعد ملاصقة لوسادة
+     */
+    fun cushionOf(g: TableGeom, ring: DoubleArray): DoubleArray? {
+        val R = g.ballR; val x = ring[0]; val y = ring[1]
+        val l = x - g.left - R; val r = g.right - R - x; val t = y - g.top - R; val b = g.bottom - R - y
+        val m = min(min(l, r), min(t, b))
+        if (m > R * 0.16 || m < -R * 0.2) return null
+        return if (m == l) doubleArrayOf(-1.0, 0.0) else if (m == r) doubleArrayOf(1.0, 0.0) else if (m == t) doubleArrayOf(0.0, -1.0) else doubleArrayOf(0.0, 1.0)
+    }
+
+    /**
+     * البيضاء ملاصقة للوسادة والتصويب نحوها: اللعبة لا ترسم خط تصويب، بل الدائرة فوق البيضاء نفسها، فكانت خطوطنا
+     * تختفي. الاتجاه من محور عصا اللعبة على الطاولة. ring: من ringNearCue. near: آخر قراءة أو null. full: البحث في كل الاتجاهات إن لم توجد قرب near (أثقل).
+     * skip: نقاط لا تُقرأ (خطوطنا المرسومة، الكرات). يعيد null إن كانت الدائرة ليست على وسادة (تلامس كرة)
+     */
+    fun cushionAim(f: RgbFrame, g: TableGeom, cue: SeenBall, ring: DoubleArray, near: SeenAim?, full: Boolean, skip: (Double, Double) -> Boolean): SeenAim? {
+        val R = g.ballR
+        val x = ring[0]; val y = ring[1]
+        val toward = cushionOf(g, ring) ?: return null
+        val wd = near?.stickWidth
+        var st = if (near == null) null else axisAt(f, g, x, y, near.angle + Math.PI, wd, skip)?.takeIf { stickOk(g, it) }
+        if (st == null && full) st = stickAxis(f, g, x, y, toward, wd, skip)
+        val d = hypot(x - cue.x, y - cue.y)
+        if (st == null) {
+            // عصا المبتدئين الخشبية والظاهر منها قصير: القراءة القديمة بلونها
+            val w = (if (full && near == null) detectStick(f, g, cue) else null) ?: return null
+            if (cos(w.angle) * toward[0] + sin(w.angle) * toward[1] < 0.02) return null
+            val e = ArrayList<Int>(300)
+            val ca = -cos(w.angle); val sa = -sin(w.angle)
+            var r = R * 1.6
+            while (r < R * 40) {
+                val px = x + r * ca; val py = y + r * sa
+                if (px < g.left || px > g.right || py < g.top || py > g.bottom) break
+                for (o in intArrayOf(-5, -3, 0, 3, 5)) {
+                    val ex = (px - o * sa).roundToInt().coerceIn(0, f.w - 1); val ey = (py + o * ca).roundToInt().coerceIn(0, f.h - 1)
+                    if (!skip(ex.toDouble(), ey.toDouble())) { e.add(ex); e.add(ey); e.add(f.px[ey * f.w + ex]) }
+                }
+                r += 3.0
+            }
+            return SeenAim(w.angle, x, y, d, max(0.4, w.quality), fromStick = true, cushion = true, stickEdges = e.toIntArray())
+        }
+        if (cos(st.angle) * toward[0] + sin(st.angle) * toward[1] < 0.005) return null
+        aimDebug?.invoke("cushionAim %.3f span %.0f off %.2f rms %.2f n %d".format(Math.toDegrees(st.angle), st.span, st.off, st.rms, st.used))
+        return SeenAim(st.angle, x, y, d, 0.8, fromStick = true, cushion = true, stickEdges = st.edges, stickWidth = st.width)
+    }
+
+    /**
+     * خط تصويب قصير ينتهي عند وسادة (البيضاء قريبة منها): اتجاه من نقطتين بينهما بكسلات قليلة، فخطأ نصف بكسل = درجة.
+     * العصا أطول بكثير وتمر بمركز الدائرة نفسها، فنأخذ الاتجاه منها (في التسجيلات: ثابت في حدود 0.03 درجة، والخط يتذبذب
+     * حتى درجتين)، ونضع البيضاء على المحور. near: آخر قراءة مثلها أو null. يعيد null إن لم تُقرأ العصا أو لم تنطبق الحالة
+     */
+    fun refineShort(f: RgbFrame, g: TableGeom, cue: SeenBall, aim: SeenAim, near: SeenAim?, skip: (Double, Double) -> Boolean): SeenAim? {
+        if (!isShortToCushion(g, aim, near != null)) return null
+        val R = g.ballR
+        val d = max(aim.length, R)
+        var st = if (near == null) null else axisAt(f, g, aim.ghostX, aim.ghostY, near.angle + Math.PI, near.stickWidth, skip)?.takeIf { stickOk(g, it, 0.2) }
+        if (st == null) st = axisAt(f, g, aim.ghostX, aim.ghostY, aim.angle + Math.PI, near?.stickWidth, skip)?.takeIf { stickOk(g, it, 0.2) } ?: return null
+        // عصا اللاعب نفسه: لا تبعد عن الخط أكثر من خطأ قراءته الممكن (بكسلان على طوله)
+        if (st.used < 40 || abs(angDiff(st.angle, aim.angle)) > rad(0.5) + 2.0 / d) return null
+        return withAngle(cue, aim, st.angle, st.edges, st.width)
+    }
+
+    /** الخط ينتهي عند وسادة وطوله حتى 4 أنصاف أقطار (4.5 إن كنا نقرأ من العصا، حتى لا تتناوب القراءتان عند الحد) */
+    fun isShortToCushion(g: TableGeom, aim: SeenAim, was: Boolean): Boolean =
+        !aim.fromStick && !aim.forbidden && !aim.ghostX.isNaN() && aim.length <= g.ballR * (if (was) 4.5 else 4.0) &&
+            cushionOf(g, doubleArrayOf(aim.ghostX, aim.ghostY)) != null
+
+    /** نفس التصويب بزاوية أدق، والبيضاء مُسقطة على الخط المار بمركز الدائرة بهذه الزاوية */
+    fun withAngle(cue: SeenBall, aim: SeenAim, angle: Double, edges: IntArray?, width: FloatArray?): SeenAim {
+        val ca = cos(angle); val sa = sin(angle)
+        val t = (cue.x - aim.ghostX) * ca + (cue.y - aim.ghostY) * sa
+        return SeenAim(angle, aim.endX, aim.endY, aim.length, aim.quality, aim.ghostX, aim.ghostY, aim.fromStick,
+            aim.ghostX + t * ca, aim.ghostY + t * sa, aim.forbidden, aim.cushion, edges, width)
+    }
+
+    /** محور العصا: زاوية التصويب، طول الجزء المقروء (بكسل)، بُعد المحور عن مركز الدائرة، التشتت، عدد القياسات، ونقاط الحافتين */
+    private class StickAxis(val angle: Double, val span: Double, val off: Double, val rms: Double, val used: Int, val edges: IntArray, val width: FloatArray)
+
+    /**
+     * عصا حقيقية: محورها يمر بمركز البيضاء، ومتصلة، وأطول من قطري كرة (ظل الوسادة وخطوط الطاولة لا تحقق هذا).
+     * cover: أقل نسبة مقروءة من طولها (تكفي 0.2 حين يؤكد خط اللعبة الاتجاه: الكرات وخطوطنا تغطي أجزاء منها)
+     */
+    private fun stickOk(g: TableGeom, s: StickAxis, cover: Double = 0.4): Boolean =
+        abs(s.off) <= g.ballR * 0.17 && s.rms <= 0.9 && s.span >= g.ballR * 4 && s.used * 2.0 >= s.span * cover
+
+    private fun rgbDiff(a: Int, b: Int): Int =
+        abs(((a shr 16) and 255) - ((b shr 16) and 255)) + abs(((a shr 8) and 255) - ((b shr 8) and 255)) + abs((a and 255) - (b and 255))
+
+    private fun pxAt(f: RgbFrame, x: Double, y: Double): Int =
+        f.px[y.roundToInt().coerceIn(0, f.h - 1) * f.w + x.roundToInt().coerceIn(0, f.w - 1)]
+
+    /**
+     * محور عصا اللعبة أياً كان شكلها ولونها: شريط ضيق يختلف عن القماش على جانبيه ويمر امتداده بمركز البيضاء.
+     * toward: الوسادة التي نصوّب نحوها (متجه وحدة): العصا في الجهة المقابلة لها.
+     */
+    private fun stickAxis(f: RgbFrame, g: TableGeom, cx: Double, cy: Double, toward: DoubleArray, known: FloatArray?, skip: (Double, Double) -> Boolean): StickAxis? {
+        val R = g.ballR
+        val x0 = g.left + 2; val x1 = g.right - 2; val y0 = g.top + 2; val y1 = g.bottom - 2
+        // 1) الاتجاه التقريبي: أكثر شعاع نقاطه تختلف عن الجانبين (والجانبان متشابهان: قماش)
+        val cnt = 900
+        val step = Math.PI * 2 / cnt
+        val sc = IntArray(cnt)
+        for (i in 0 until cnt) {
+            val ca = cos(i * step); val sa = sin(i * step)
+            if (-(ca * toward[0] + sa * toward[1]) < 0.005) continue
+            val ox = -sa * R * 1.15; val oy = ca * R * 1.15
+            var n = 0; var r = R * 1.5
+            while (r < R * 48) {
+                val x = cx + r * ca; val y = cy + r * sa
+                if (x < x0 || x > x1 || y < y0 || y > y1) break
+                val l = pxAt(f, x + ox, y + oy); val q = pxAt(f, x - ox, y - oy)
+                if (rgbDiff(l, q) <= 45) { val m = pxAt(f, x, y); if (skip(x, y) || (rgbDiff(m, l) >= 60 && rgbDiff(m, q) >= 60)) n++ }
+                r += 3.0
+            }
+            sc[i] = n
+        }
+        // 2) أقوى 10 اتجاهات متباعدة تُقاس كلها بدقة، ويفوز أكثرها قياساً
+        var res: StickAxis? = null
+        for (t in 0 until 10) {
+            var bi = -1
+            for (i in 0 until cnt) if (sc[i] >= 14 && (bi < 0 || sc[i] > sc[bi])) bi = i
+            if (bi < 0) break
+            val c = axisAt(f, g, cx, cy, bi * step, known, skip)
+            if (c != null && stickOk(g, c) && (res == null || c.used > res.used)) res = c
+            for (d in -6..6) sc[(bi + d + cnt) % cnt] = 0
+        }
+        return res
+    }
+
+    /**
+     * المحور بدقة: منتصف حافتي العصا على طولها، ثم مستقيم يمر بمركز البيضاء. a0: اتجاه العصا التقريبي من البيضاء.
+     * خطؤه عن خط اللعبة في التسجيلات: 0.02 درجة حين يظهر من العصا 400 بكسل، 0.04 لـ250، 0.1 لأقل من 150.
+     */
+    private fun axisAt(f: RgbFrame, g: TableGeom, cx: Double, cy: Double, a0: Double, known: FloatArray?, skip: (Double, Double) -> Boolean): StickAxis? {
+        val R = g.ballR
+        val x0 = g.left + 2; val x1 = g.right - 2; val y0 = g.top + 2; val y1 = g.bottom - 2
+        val cap = 420
+        val rs = DoubleArray(cap); val os = DoubleArray(cap); val los = DoubleArray(cap); val his = DoubleArray(cap)
+        val width = known?.copyOf() ?: FloatArray((R * 24).toInt() + 2)
+        var ang = a0
+        var res: StickAxis? = null
+        for (pass in 0..1) {
+            val ca = cos(ang); val sa = sin(ang); val nx = -sa; val ny = ca
+            var n = 0
+            val lim = if (pass == 0) R * 1.5 else R * 1.1
+            val m = (lim * 2).toInt()
+            var r = R * 1.5 - 2.0
+            while (r < R * 48 && n < cap) {
+                r += 2.0
+                val x = cx + r * ca; val y = cy + r * sa
+                if (x < x0 || x > x1 || y < y0 || y > y1) break
+                // لون القماش على الجانبين (بعيداً عن خطوطنا والكرات)
+                var ol = lim + 3; while (ol < lim + 22 && skip(x - ol * nx, y - ol * ny)) ol += 4
+                var oq = lim + 3; while (oq < lim + 22 && skip(x + oq * nx, y + oq * ny)) oq += 4
+                val bl = pxAt(f, x - ol * nx, y - ol * ny); val bq = pxAt(f, x + oq * nx, y + oq * ny)
+                if (rgbDiff(bl, bq) > 60) continue
+                // أول وآخر نقطة تختلف عن القماش على الجانبين. نقاط خطوطنا وسط العصا لا تضر، أما بجانب حافتها فتُسقط الصف
+                var lo = -1; var hi = -1; var c = 0; var hidden = 0
+                var masked = -99; var loBad = false; var hiBad = false
+                for (i in 0..2 * m) {
+                    val o = (i - m) * 0.5
+                    val sx = x + o * nx; val sy = y + o * ny
+                    if (skip(sx, sy)) { masked = i; if (lo >= 0) { hidden++; if (i - hi <= 3) hiBad = true }; continue }
+                    val p = pxAt(f, sx, sy)
+                    if (min(rgbDiff(p, bl), rgbDiff(p, bq)) >= 48) {
+                        if (lo < 0) { lo = i; loBad = i - masked <= 3 }
+                        hi = i; c++; hiBad = false
+                    }
+                }
+                if (lo < 0 || (loBad && hiBad)) continue
+                val wi = (r / 2).toInt()
+                var w = (hi - lo) * 0.5
+                if (loBad || hiBad) {
+                    // خطنا يغطي إحدى الحافتين: الأخرى + عرض العصا المعروف عند هذا البعد
+                    val wk = width.getOrElse(wi) { 0f }.toDouble()
+                    if (wk <= 0.0 || c < 3 || w > wk + 1.5 || (if (loBad) hi >= 2 * m - 1 else lo <= 1)) continue
+                    rs[n] = r
+                    if (loBad) { his[n] = (hi - m) * 0.5; los[n] = his[n] - wk } else { los[n] = (lo - m) * 0.5; his[n] = los[n] + wk }
+                    os[n] = (los[n] + his[n]) / 2; n++
+                    continue
+                }
+                if (w < 2.5 || w > R * 1.25 || lo <= 1 || hi >= 2 * m - 1 || (c + hidden) < w * 1.2) continue
+                if (pass == 1 && wi < width.size) width[wi] = w.toFloat()
+                rs[n] = r; los[n] = (lo - m) * 0.5; his[n] = (hi - m) * 0.5; os[n] = (los[n] + his[n]) / 2; n++
+            }
+            if (n < 14) return null
+            // ملاءمة متينة: o = b + r·t مع b قريب من الصفر (المحور يمر بمركز البيضاء)، ونبذ القياسات البعيدة
+            val ts = DoubleArray(n) { os[it] / rs[it] }
+            java.util.Arrays.sort(ts)
+            var t = ts[n / 2]; var b = 0.0
+            var used = 0; var sq = 0.0; var rMin = 1e9; var rMax = 0.0; var b0 = 0.0
+            for (round in 0 until 4) {
+                var srr = 0.0; var sro = 0.0; var sr = 0.0; var so = 0.0; used = 0; sq = 0.0; rMin = 1e9; rMax = 0.0
+                for (i in 0 until n) {
+                    val e = os[i] - b - rs[i] * t
+                    if (abs(e) > 1.6) continue
+                    srr += rs[i] * rs[i]; sro += rs[i] * os[i]; sr += rs[i]; so += os[i]; used++; sq += e * e
+                    rMin = min(rMin, rs[i]); rMax = max(rMax, rs[i])
+                }
+                if (used < 12) return null
+                val den0 = used * srr - sr * sr
+                b0 = if (den0 > 0) (so * srr - sr * sro) / den0 else 0.0
+                val k = used + 3.0
+                val den = k * srr - sr * sr
+                t = (k * sro - sr * so) / den
+                b = (so * srr - sr * sro) / den
+            }
+            if (pass == 1) {
+                // خط أبيض ثابت العرض = مسار مرسوم لا عصا (العصا يزداد عرضها من رأسها إلى قاعدتها)
+                var white = 0
+                for (i in 0 until n) if (isPale(pxAt(f, cx + rs[i] * ca + os[i] * nx, cy + rs[i] * sa + os[i] * ny))) white++
+                if (white >= n * 0.7) {
+                    val k = max(4, n / 3)
+                    val near = DoubleArray(k) { his[it] - los[it] }; val far = DoubleArray(k) { his[n - 1 - it] - los[n - 1 - it] }
+                    java.util.Arrays.sort(near); java.util.Arrays.sort(far)
+                    if (far[k / 2] - near[k / 2] < 2.0) return null
+                }
+                val e = ArrayList<Int>(n * 12)
+                var i = 0
+                while (i < n) {
+                    for (o in doubleArrayOf(los[i] - 1.5, los[i] + 1.0, his[i] - 1.0, his[i] + 1.5)) {
+                        val ex = (cx + rs[i] * ca + o * nx).roundToInt().coerceIn(0, f.w - 1); val ey = (cy + rs[i] * sa + o * ny).roundToInt().coerceIn(0, f.h - 1)
+                        if (skip(ex.toDouble(), ey.toDouble())) continue
+                        e.add(ex); e.add(ey); e.add(f.px[ey * f.w + ex])
+                    }
+                    i += 2
+                }
+                var aim = ang + kotlin.math.atan(t) + Math.PI
+                while (aim > Math.PI) aim -= 2 * Math.PI
+                while (aim < -Math.PI) aim += 2 * Math.PI
+                res = StickAxis(aim, rMax - rMin, b0, sqrt(sq / used), used, e.toIntArray(), width)
+            }
+            ang += kotlin.math.atan(t)
+        }
+        return res
+    }
+
+    /**
+     * العصا لم تتحرك منذ آخر قراءة: ألوان نقاط حافتيها هي نفسها (نتجاهل ما تغطيه خطوطنا الآن).
+     * إن غطت خطوطنا الحافتين كلتيهما على طولهما فالعصا تحتها ما زالت في مكانها (أي دوران أكبر من نصف درجة يكشفها).
+     * strict: لا نفترض ذلك، بل نشترط رؤية الحافتين
+     */
+    fun stickStill(f: RgbFrame, edges: IntArray, strict: Boolean, skip: (Double, Double) -> Boolean): Boolean {
+        var n = 0; var same = 0
+        var i = 0
+        while (i + 2 < edges.size) {
+            val x = edges[i]; val y = edges[i + 1]
+            if (!skip(x.toDouble(), y.toDouble())) { n++; if (rgbDiff(f.px[y * f.w + x], edges[i + 2]) <= 50) same++ }
+            i += 3
+        }
+        return if (n < 24) !strict else same >= n * 0.88
+    }
+
+    /**
      * موضع البيضاء على خط الضربة بعد انطلاقها: نبحث على الشعاع من موضعها الأصلي عن أطول امتداد أبيض بعرض الكرة،
      * ومركزه = مركز الكرة. يعيد المسافة من الموضع الأصلي (بكسلات) أو NaN إن لم تُرَ.
      */
@@ -2300,12 +2613,18 @@ object TableVision {
         val whites = whites0.map { refineCueCenter(f, g, it) }
         var cue: SeenBall? = whites.firstOrNull()
         var aim: SeenAim? = null
-        for (c in whites) {
+        for ((wi, c) in whites.withIndex()) {
             var a = detectAim(f, g, c)
             // البيضاء ملاصقة للكرة المستهدفة أو للوسادة: لا خط ظاهر، نقرأ الدائرة الشبحية أو خط الكرة المستهدفة
             if ((a == null || a.quality < 0.5 || a.fromStick) && c.white >= 0.4) {
                 val na = nearAim(f, g, c, balls)
                 if (na != null) a = na
+                if (a == null || a.fromStick) {
+                    val rg = ringNearCue(f, g, c)
+                    val own = whites0[wi]
+                    val ca = if (rg == null) null else cushionAim(f, g, c, rg, null, true) { x, y -> balls.any { it !== own && hypot(it.x - x, it.y - y) < g.ballR * 1.15 } }
+                    if (ca != null) a = ca
+                }
             }
             if (a == null) continue
             if (aim == null || a.quality > aim.quality) { aim = a; cue = c }
@@ -2328,6 +2647,11 @@ object TableVision {
                 val a = detectAim(f, g, c)?.takeIf { !it.fromStick && it.quality >= 0.9 && it.length >= g.ballR * 4 } ?: continue
                 if (aim == null || a.quality > aim.quality) { aim = a; cue = c; extraOrig = c0 }
             }
+        }
+        // خط قصير نحو وسادة: الاتجاه من العصا أدق
+        val sc0 = cue; val sa0 = aim
+        if (sc0 != null && sa0 != null && isShortToCushion(g, sa0, false)) {
+            refineShort(f, g, sc0, sa0, null) { x, y -> balls.any { hypot(it.x - sc0.x, it.y - sc0.y) > g.ballR && hypot(it.x - x, it.y - y) < g.ballR * 1.15 } }?.let { aim = it }
         }
         // خط اللعبة يمر بمركز البيضاء الحقيقي: نضعها عليه إن قيس (أدق من ملاءمة دائرتها)
         val cue0 = cue
