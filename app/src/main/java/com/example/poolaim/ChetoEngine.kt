@@ -72,6 +72,13 @@ class ChetoEngine {
 
         /** قراءتان للحلقة أقرب من هذا (≈ بكسلان على الأيقونة) تُعدّان الدوران نفسه */
         private const val SPIN_NEAR = 0.07
+
+        /** نصف قطر الكرة (بكسل) الذي قيست عنده الإزاحات التالية */
+        private const val REF_R = 17.48
+
+        /** إزاحة صورة الكرة عن خطوط اللعبة (بكسل): وسيط 1169 تلامساً في 22 تسجيلاً، نفسها لكل الألوان والمواضع */
+        private const val BALL_DX = 0.74
+        private const val BALL_DY = 0.42
     }
 
     /**
@@ -141,6 +148,7 @@ class ChetoEngine {
             }
         }
         val ring = spinIcon?.let { SpinVision.readRing(f, it) } ?: return
+        noteFineSpin(f)
         // الحلقة في المنتصف تقريباً = بلا دوران. حد الخروج من الصفر أعلى من حد الدخول إليه، فلا تتبدل القراءة بينهما
         val zero = hypot(ring.right, ring.top) < (if (spinR == 0.0 && spinT == 0.0) 0.08 else 0.055)
         val r = if (zero) 0.0 else ring.right
@@ -156,10 +164,30 @@ class ChetoEngine {
         if (spinPendN > 0 && hypot(r - spinPendR, t - spinPendT) <= SPIN_NEAR) spinPendN++ else spinPendN = 1
         spinPendR = r; spinPendT = t
         if (spinPendN >= 2) {
-            spinR = r; spinT = t; spinPendN = 0
+            spinR = r; spinT = t; spinPendN = 0; fineSpinN = 0
             spinSumR = 0.0; spinSumT = 0.0; spinSumN = 0
             trackDebug?.invoke("spin right %.3f top %.3f level %d".format(r, t, spinLevel))
         }
+    }
+
+    /** آخر قراءات الدوران الدقيقة (تُستعمل للضربة المرتدة عن وسادة ملاصقة: الدوران الجانبي هناك يغيّر الاتجاه نفسه) */
+    private val fineSpinR = DoubleArray(15)
+    private val fineSpinT = DoubleArray(15)
+    private var fineSpinN = 0
+
+    private fun noteFineSpin(f: RgbFrame) {
+        if (spinR == 0.0 && spinT == 0.0) { fineSpinN = 0; return }
+        val c = SpinVision.ringCentroid(f, spinIcon ?: return) ?: return
+        // الحلقة ما زالت تتحرك إلى موضعها بعد إغلاق النافذة
+        if (hypot(c.right - spinR, c.top - spinT) > 0.12) return
+        fineSpinR[fineSpinN % 15] = c.right; fineSpinT[fineSpinN % 15] = c.top; fineSpinN++
+    }
+
+    /** الدوران الدقيق (يمين، أعلى): وسيط آخر القراءات، وإلا القراءة العادية */
+    private fun fineSpin(): DoubleArray {
+        if ((spinR == 0.0 && spinT == 0.0) || fineSpinN < 5) return doubleArrayOf(spinR, spinT)
+        val m = min(fineSpinN, 15)
+        return doubleArrayOf(median(fineSpinR.take(m)), median(fineSpinT.take(m)))
     }
 
     /** هل قيست قوة العصا الحالية من ضربة حقيقية بعد (وإلا فهي القيمة المحفوظة أو الافتراضية) */
@@ -661,27 +689,48 @@ class ChetoEngine {
             stabilize(aim, c, cue)
             lastAim = aim
             lastContact = c
+            if (measureFine(f, geo, cue, now)) forceSim = true
         }
 
         // 5) المحاكاة: فقط إذا تغيّر شيء بقدر يُرى (لا ارتعاش في الخطوط)
         val n = balls.size
         val strength = PoolPhysics.spinStrength(spinLevel)
-        val spTop = spinT * strength; val spSide = spinR * strength
+        // نحو وسادة ملاصقة أو قريبة جداً: الدوران الجانبي يغيّر الاتجاه من أول لحظة، فيُستعمل بقراءته الدقيقة
+        val bank = bankShot(geo)
+        var spTop = spinT * strength; var spSide = spinR * strength
+        if (bank) {
+            val q = fineSpin()
+            spTop = q[1] * strength; spSide = q[0] * strength
+            // لا ارتعاش: فرق لا يُرى لا يعيد الرسم
+            if (simBank && shown && abs(spTop - simSpinT) < 0.008 && abs(spSide - simSpinS) < 0.008) { spTop = simSpinT; spSide = simSpinS }
+        }
         val v0 = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull) * speedScale
-        val changed = forceSim || !shown || sCush != simCush || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
+        val changed = forceSim || !shown || sCush != simCush || bank != simBank || spTop != simSpinT || spSide != simSpinS || n != simN || cue.x != simCx || cue.y != simCy || sObj != simObj ||
             abs(angDiff(sAng, simAng)) >= rad(0.008) ||
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
             // قرب أقصى سحب يغيّر فرق صغير في السحب السرعة كثيراً (0.998 بدل 1 = 5%): المقارنة بالسرعة أيضاً
             abs(pull - simPull) >= 0.004 || abs(v0 - simV0) >= effectivePower * 0.015 || abs(effectivePower - simPower) >= 0.5
         if (!changed) return keep
         forceSim = false
-        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0; simCush = sCush
+        simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0; simCush = sCush; simBank = bank
         simSpinT = spTop; simSpinS = spSide
-        val xs = DoubleArray(n) { geo.tX(balls[it].x) }
-        val ys = DoubleArray(n) { geo.tY(balls[it].y) }
+        // خط اللعبة يصحح موضع أول كرة فقط؛ ما بعدها (كرة ثانية، كرة بعد وسادة) يعتمد على دقة المواضع نفسها
+        val sg = lineGeom(geo, f.w, f.h)
+        val k = geo.ballR / REF_R
+        val xs = DoubleArray(n); val ys = DoubleArray(n)
+        for (i in 0 until n) if (i != cueIdx) {
+            val e = fineOf(balls[i], geo)
+            xs[i] = sg.tX((e?.x ?: balls[i].x) - BALL_DX * k); ys[i] = sg.tY((e?.y ?: balls[i].y) - BALL_DY * k)
+        }
+        // البيضاء على خط التصويب نفسه، وهو من خطوط اللعبة: بلا إزاحة
+        xs[cueIdx] = sg.tX(cue.x); ys[cueIdx] = sg.tY(cue.y)
+        if (sCush) {
+            // الضربة تبدأ من نقطة الارتداد عن الوسادة الملاصقة (مركز دائرة اللعبة): على حد الوسادة تماماً، وموضعها عليها من الدائرة
+            val cn = TableVision.cushionOf(geo, doubleArrayOf(sEndX, sEndY, 1.0))
+            xs[cueIdx] = if (cn != null && abs(cn[0]) > 0.5) PoolPhysics.clampX(cn[0] * 1e3) else sg.tX(sEndX)
+            ys[cueIdx] = if (cn != null && abs(cn[1]) > 0.5) PoolPhysics.clampY(cn[1] * 1e3) else sg.tY(sEndY)
+        }
         val ux = cos(sAng); val uy = sin(sAng)
-        // الضربة تبدأ من نقطة الارتداد عن الوسادة الملاصقة (مركز دائرة اللعبة)
-        if (sCush) { xs[cueIdx] = geo.tX(sEndX); ys[cueIdx] = geo.tY(sEndY) }
         if (sMeasured && !sNorm.isNaN() && sObj in 0 until n && !sGx.isNaN()) {
             // نضع الكرة المستهدفة حيث يقول خط اللعبة: على بعد قطر كرة من نقطة التلامس، في اتجاه خط اللعبة.
             // نقطة التلامس = إسقاط مركز الدائرة الشبحية على خط التصويب (فتلمسها البيضاء هناك بالضبط)
@@ -691,9 +740,8 @@ class ChetoEngine {
             val ox = px + 2 * geo.ballR * cos(sNorm)
             val oy = py + 2 * geo.ballR * sin(sNorm)
             // حماية: تصحيح صغير فقط (خطأ قراءة)، لا نقل الكرة إلى مكان آخر
-            val o = balls[sObj]
-            if (hypot(ox - o.x, oy - o.y) <= geo.ballR * 0.5) {
-                xs[sObj] = geo.tX(ox); ys[sObj] = geo.tY(oy)
+            if (hypot(sg.tX(ox) - xs[sObj], sg.tY(oy) - ys[sObj]) <= PoolPhysics.BALL_R * 0.5) {
+                xs[sObj] = sg.tX(ox); ys[sObj] = sg.tY(oy)
             }
         }
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
@@ -770,12 +818,12 @@ class ChetoEngine {
                 if (!p.moved || (p.index != cueIdx && p.index != sObj)) continue
                 val lim = skips[p.index]
                 if (lim <= R * 1.1) continue
-                skips[p.index] = min(lim, leaveGameLines(p, geo, segs, circles, R))
+                skips[p.index] = min(lim, leaveGameLines(p, sg, segs, circles, R))
             }
         }
         shown = true
         retireFrame()
-        val frame = Frame(geo, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
+        val frame = Frame(sg, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
     }
@@ -992,7 +1040,7 @@ class ChetoEngine {
     private var maskIdx = IntArray(0)
     private var maskN = 0
 
-    private fun buildMask(f: RgbFrame, g: TableGeom, cue: SeenBall): (Double, Double) -> Boolean {
+    private fun buildMask(f: RgbFrame, g: TableGeom, cue: SeenBall, withBalls: Boolean = true): (Double, Double) -> Boolean {
         if (mask.size != f.w * f.h) { mask = ByteArray(f.w * f.h); maskN = 0 }
         for (i in 0 until maskN) mask[maskIdx[i]] = 0
         maskN = 0
@@ -1011,7 +1059,7 @@ class ChetoEngine {
             }
         }
         val R = g.ballR
-        for (b in balls) if (b !== cue) disc(b.x, b.y, R * 1.15)
+        if (withBalls) for (b in balls) if (b !== cue) disc(b.x, b.y, R * 1.15)
         // الصورة الملتقطة متأخرة: قد تظهر فيها خطوط رُسمت قبل لحظات واستُبدلت
         if (shown) lastFrame?.let { maskFrame(it, R, ::disc) }
         for ((fr, until) in oldFrames) if (lastNow - until < 150L) maskFrame(fr, R, ::disc)
@@ -1068,6 +1116,85 @@ class ChetoEngine {
         return a
     }
 
+    // ---------- مواضع الكرات الدقيقة ----------
+
+    /** البيضاء ملاصقة للوسادة ومصوّبة نحوها، أو خط اللعبة قصير جداً وينتهي عند وسادة */
+    private fun bankShot(g: TableGeom): Boolean =
+        sCush || (!sStick && !sGx.isNaN() && sNorm.isNaN() && sAimLen <= g.ballR * 4.5 && TableVision.cushionOf(g, doubleArrayOf(sGx, sGy, 1.0)) != null)
+
+    /** موضع كرة بدقة نصف بكسل: وسيط حتى 9 قراءات */
+    private class FineBall(val color: Int) {
+        val xs = DoubleArray(9); val ys = DoubleArray(9); var n = 0; var x = 0.0; var y = 0.0; var off = 0
+        fun add(px: Double, py: Double) {
+            xs[n] = px; ys[n] = py; n++
+            val a = xs.copyOf(n); val b = ys.copyOf(n); a.sort(); b.sort()
+            x = (a[(n - 1) / 2] + a[n / 2]) / 2; y = (b[(n - 1) / 2] + b[n / 2]) / 2
+        }
+    }
+
+    private val fine = ArrayList<FineBall>()
+    /** كرات لا تُقرأ بدقة (مغطاة، عند فوهة جيب): ثلاث محاولات ثم يُكتفى بموضعها العادي */
+    private val fineFail = HashMap<SeenBall, Int>()
+    private var fineAt = 0
+    private var fineCheckAt = 0L
+
+    private fun fineOf(b: SeenBall, g: TableGeom): FineBall? =
+        fine.firstOrNull { it.n > 0 && it.color == b.lineColor && hypot(it.x - b.x, it.y - b.y) < g.ballR * 0.6 }
+
+    /**
+     * يقيس مواضع الكرات الدقيقة: كلها أول مرة، ثم ثلاث كرات في كل إطار حتى 9 قراءات لكل كرة، ثم كرة كل ربع ثانية للتأكد أنها لم تُنقل.
+     * يعيد true إذا تغيّر موضع مستعمل بأكثر من 0.15 بكسل (تُعاد المحاكاة).
+     */
+    private fun measureFine(f: RgbFrame, g: TableGeom, cue: SeenBall, now: Long): Boolean {
+        fine.removeAll { e -> balls.none { it !== cue && it.lineColor == e.color && hypot(it.x - e.x, it.y - e.y) < g.ballR * 0.6 } }
+        val todo = balls.filter { it !== cue }
+        if (todo.isEmpty()) return false
+        val verify = todo.all { (fineOf(it, g)?.n ?: 0) >= 9 || (fineFail[it] ?: 0) >= 3 }
+        if (verify && now - fineCheckAt < 250L) return false
+        fineCheckAt = now
+        val skip = buildMask(f, g, cue, false)
+        var budget = if (verify) 1 else 3
+        var changed = false
+        val from = fineAt
+        for (k in todo.indices) {
+            val b = todo[(from + k) % todo.size]
+            val e = fineOf(b, g)
+            if (e != null) {
+                if (budget == 0 || (!verify && e.n >= 9)) continue
+                budget--
+                if (budget == 0) fineAt = (from + k + 1) % todo.size
+            } else if ((fineFail[b] ?: 0) >= 3) continue
+            val fx = e?.x ?: b.x; val fy = e?.y ?: b.y
+            // خطوطنا تغطي معظم حافة الكرة: القراءة بلا إخفائها (الملاءمة تنبذ ما يخالف الدائرة) أفضل من لا شيء، للمرة الأولى فقط
+            val c = TableVision.fineCenter(f, g, fx, fy, skip) ?: (if (e == null) TableVision.fineCenter(f, g, fx, fy) { _, _ -> false } else null)
+            if (c == null) { if (e == null) fineFail[b] = (fineFail[b] ?: 0) + 1; continue }
+            if (e == null) { fine.add(FineBall(b.lineColor).also { it.add(c[0], c[1]) }); changed = true; continue }
+            // كرة نُقلت باليد مسافة صغيرة: ثلاث قراءات بعيدة عن المحفوظ تبدأ من جديد
+            if (hypot(c[0] - e.x, c[1] - e.y) > 2.0) {
+                if (++e.off >= 3) { e.n = 0; e.off = 0; e.add(c[0], c[1]); changed = true }
+                continue
+            }
+            e.off = 0
+            if (e.n < 9) { val ox = e.x; val oy = e.y; e.add(c[0], c[1]); if (hypot(e.x - ox, e.y - oy) > 0.15) changed = true }
+        }
+        return changed
+    }
+
+    /**
+     * أبعاد الطاولة كما ترسم بها اللعبة خطوطها ودائرتها، وبها تقع نقاط الارتداد ومواضع الكرات في إطار واحد. حواف الوسائد المقروءة
+     * تختلف عنها قليلاً (حتى 0.27% في الطاولات المزخرفة)، أما الدائرة عند الوسائد الأربع فواقعة على نفس البكسل (± 0.1) في كل
+     * التسجيلات الـ28 وكل الطاولات: الطاولة لا تتغير مع ارتفاع الشاشة. فإن وافقت القراءة هذه الأبعاد أُخذت بها تماماً، وإلا (شاشة
+     * بترتيب آخر) تُصحح القراءة بالفرق المعتاد.
+     */
+    private fun lineGeom(g: TableGeom, w: Int, h: Int): TableGeom {
+        val k = g.ballR / REF_R
+        val u = h / 864.0
+        val s0 = 4.594 * u; val x0 = (w - 1920 * u) / 2 + 959.54 * u; val y0 = 496.36 * u
+        if (abs(g.scale / s0 - 1) < 0.004 && abs(g.cx - x0) < 1.6 * u && abs(g.cy - y0) < 1.6 * u)
+            return TableGeom(x0, y0, s0, g.feltHue, g.feltSat, g.feltVal, g.fromSaved, g.fromClusters)
+        return TableGeom(g.cx + 0.55 * k, g.cy + 0.41 * k, g.scale * 0.9988, g.feltHue, g.feltSat, g.feltVal, g.fromSaved, g.fromClusters)
+    }
+
     /** خط قصير ينتهي عند وسادة: نفس التصويب باتجاه العصا (إن قُرئت)، وإلا كما هو */
     private fun readShort(f: RgbFrame, g: TableGeom, cue: SeenBall, aim: SeenAim, pulling: Boolean): SeenAim {
         val la = lastAim?.takeIf { shown && it.stickEdges != null }
@@ -1113,6 +1240,7 @@ class ChetoEngine {
     /** التصويب نحو الوسادة الملاصقة للبيضاء، ومركز دائرة اللعبة عندها (نقطة الارتداد) */
     private var sCush = false
     private var simCush = false
+    private var simBank = false
     private var sEndX = 0.0
     private var sEndY = 0.0
     private var cushFullAt = 0L
@@ -1188,6 +1316,7 @@ class ChetoEngine {
         if (!shown) return keep
         retireFrame()
         shown = false
+        fine.clear(); fineFail.clear()
         forceSim = true
         sAng = Double.NaN
         hiddenAt = now

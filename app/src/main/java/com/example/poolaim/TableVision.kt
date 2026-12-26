@@ -762,6 +762,124 @@ object TableVision {
         return out
     }
 
+    /** لون الصورة بين البكسلات (مركز البكسل عند +0.5): أحمر/أخضر/أزرق في out */
+    private fun rgbAt(f: RgbFrame, x: Double, y: Double, out: DoubleArray) {
+        val fx = (x - 0.5).coerceIn(0.0, f.w - 1.001); val fy = (y - 0.5).coerceIn(0.0, f.h - 1.001)
+        val ix = fx.toInt(); val iy = fy.toInt(); val ax = fx - ix; val ay = fy - iy
+        val a = f.px[iy * f.w + ix]; val b = f.px[iy * f.w + ix + 1]; val c = f.px[(iy + 1) * f.w + ix]; val d = f.px[(iy + 1) * f.w + ix + 1]
+        val wa = (1 - ax) * (1 - ay); val wb = ax * (1 - ay); val wc = (1 - ax) * ay; val wd = ax * ay
+        out[0] = ((a shr 16) and 255) * wa + ((b shr 16) and 255) * wb + ((c shr 16) and 255) * wc + ((d shr 16) and 255) * wd
+        out[1] = ((a shr 8) and 255) * wa + ((b shr 8) and 255) * wb + ((c shr 8) and 255) * wc + ((d shr 8) and 255) * wd
+        out[2] = (a and 255) * wa + (b and 255) * wb + (c and 255) * wc + (d and 255) * wd
+    }
+
+    private const val FINE_RAYS = 72
+    private val FINE_COS = DoubleArray(FINE_RAYS) { cos(it * 2 * Math.PI / FINE_RAYS) }
+    private val FINE_SIN = DoubleArray(FINE_RAYS) { sin(it * 2 * Math.PI / FINE_RAYS) }
+
+    /**
+     * مركز كرة ملوّنة بدقة نصف بكسل: ظل الكرة على القماش كان يُحسب جزءاً منها فيبتعد مركزها حتى 3 بكسلات (الكرات الداكنة خصوصاً).
+     * الظل قماش أغمق بنفس لونه، فحافة الكرة حيث ينتهي ما ليس «قماشاً مظللاً»؛ ثم دائرة بنصف قطر الكرة المعروف. السوداء لا يميزها
+     * اللون عن الظل فتُؤخذ حافتها من السطوع. مقيسة على 1187 قراءة من 22 تسجيلاً مقابل خطوط اللعبة: الخطأ الوسيط 1.09 ← 0.43 بكسل، وأسوأ العُشر 2.56 ← 1.0.
+     * skip: بكسلات لا تُقرأ (خطوطنا المرسومة). النتيجة (x, y) أو null.
+     */
+    fun fineCenter(f: RgbFrame, g: TableGeom, bx: Double, by: Double, skip: (Double, Double) -> Boolean): DoubleArray? {
+        val R = g.ballR
+        if (bx < R * 2 || by < R * 2 || bx > f.w - R * 2 || by > f.h - R * 2) return null
+        val c = DoubleArray(3)
+        // لون القماش حول الكرة
+        val fr = DoubleArray(FINE_RAYS * 3); val fg = DoubleArray(FINE_RAYS * 3); val fb = DoubleArray(FINE_RAYS * 3); var fn = 0
+        for (q in doubleArrayOf(1.5, 1.65, 1.8)) for (a in 0 until FINE_RAYS) {
+            val x = bx + q * R * FINE_COS[a]; val y = by + q * R * FINE_SIN[a]
+            if (skip(x, y)) continue
+            rgbAt(f, x, y, c); fr[fn] = c[0]; fg[fn] = c[1]; fb[fn] = c[2]; fn++
+        }
+        if (fn < 30) return null
+        java.util.Arrays.sort(fr, 0, fn); java.util.Arrays.sort(fg, 0, fn); java.util.Arrays.sort(fb, 0, fn)
+        var ur = fr[fn / 2]; var ug = fg[fn / 2]; var ub = fb[fn / 2]
+        val fl = sqrt(ur * ur + ug * ug + ub * ub)
+        if (fl < 20) return null
+        ur /= fl; ug /= fl; ub /= fl
+        // كرة سوداء: داخلها داكن وبلا لون
+        val vs = DoubleArray(FINE_RAYS * 13); val ds = DoubleArray(FINE_RAYS * 13); var vn = 0
+        for (k in 0 until 13) for (a in 0 until FINE_RAYS) {
+            val q = (0.2 + k * 0.05) * R
+            rgbAt(f, bx + q * FINE_COS[a], by + q * FINE_SIN[a], c)
+            val l = c[0] * ur + c[1] * ug + c[2] * ub
+            val e0 = c[0] - l * ur; val e1 = c[1] - l * ug; val e2 = c[2] - l * ub
+            vs[vn] = max(c[0], max(c[1], c[2])); ds[vn] = sqrt(e0 * e0 + e1 * e1 + e2 * e2); vn++
+        }
+        java.util.Arrays.sort(vs); java.util.Arrays.sort(ds)
+        val black = vs[vn / 2] < 75 && ds[vn / 2] < 30
+        // حد منخفض للحافة: رقم الكرة الأبيض قرب حافتها كان يجعل حدّه أعلى من لون الكرة نفسها
+        val rim = (if (black) 1.0 else 0.995) * R
+        val r0 = 0.70 * R; val dr = 0.25; val nr = ((1.32 - 0.70) * R / dr).toInt() + 1
+        val nh = (0.18 * R / dr).toInt()
+        val row = DoubleArray(nr); val bad = BooleanArray(nr)
+        val ea = IntArray(FINE_RAYS); val ev = DoubleArray(FINE_RAYS)
+        var x = bx; var y = by; var good = 0
+        for (iter in 0 until 7) {
+            var n = 0
+            for (a in 0 until FINE_RAYS) {
+                var hi = 0.0; var masked = 0
+                for (k in 0 until nr) {
+                    val r = r0 + k * dr
+                    val px = x + r * FINE_COS[a]; val py = y + r * FINE_SIN[a]
+                    bad[k] = skip(px, py); if (bad[k] && k < nh) masked++
+                    rgbAt(f, px, py, c)
+                    val l = c[0] * ur + c[1] * ug + c[2] * ub
+                    row[k] = if (black) max(0.0, fl - l) else {
+                        val e0 = c[0] - l * ur; val e1 = c[1] - l * ug; val e2 = c[2] - l * ub
+                        sqrt(e0 * e0 + e1 * e1 + e2 * e2) + 0.8 * max(0.0, l - fl)
+                    }
+                    if (k < nh) hi += row[k]
+                }
+                if (masked > 0) continue
+                hi /= nh
+                val lvl = if (black) 0.8 * fl else max(26.0, 0.55 * min(hi, 60.0))
+                if (hi < (if (black) lvl else 26.0)) continue
+                // أقرب نزول تحت الحد إلى محيط الكرة المتوقع
+                var best = Double.NaN
+                for (k in 0 until nr - 1) if (row[k] >= lvl && row[k + 1] < lvl) {
+                    if (bad[k] || bad[k + 1]) { best = Double.NaN; break }
+                    val e = r0 + k * dr + dr * (row[k] - lvl) / (row[k] - row[k + 1]) - rim
+                    if (best.isNaN() || abs(e) < abs(best)) best = e
+                }
+                if (best.isNaN()) continue
+                ea[n] = a; ev[n] = best; n++
+            }
+            if (n < 14) return null
+            // دائرة بنصف قطر الكرة (يتغير قليلاً: حافة الكرات الفاتحة تبدو أوسع): الإزاحة التي توافق معظم الحافة، وما خالفها
+            // (كرة ملاصقة، عصا، ظل) يفقد وزنه
+            var dx = 0.0; var dy = 0.0; var dq = 0.0; var s0 = 2.0
+            for (round in 0 until 14) {
+                var a = 0.3; var b = 0.0; var d = 0.3; var u = 0.0; var v = 0.0; var p = 0.0; var q1 = 0.0; var sw = if (black) 1e9 else 8.0; var t1 = 0.0
+                for (i in 0 until n) {
+                    val co = FINE_COS[ea[i]]; val si = FINE_SIN[ea[i]]
+                    var q = (ev[i] - dx * co - dy * si - dq) / s0
+                    if (black && q > 0) q *= 2.5
+                    val t = 1 / (1 + q * q); val w = t * t
+                    a += w * co * co; b += w * co * si; d += w * si * si; u += w * co * ev[i]; v += w * si * ev[i]
+                    p += w * co; q1 += w * si; sw += w; t1 += w * ev[i]
+                }
+                // حذف مجهول نصف القطر ثم حل الإزاحة
+                val a2 = a - p * p / sw; val b2 = b - p * q1 / sw; val d2 = d - q1 * q1 / sw
+                val u2 = u - p * t1 / sw; val v2 = v - q1 * t1 / sw
+                val det = a2 * d2 - b2 * b2
+                if (det < 1e-9) return null
+                dx = (u2 * d2 - v2 * b2) / det; dy = (a2 * v2 - b2 * u2) / det
+                dq = (t1 - p * dx - q1 * dy) / sw
+                s0 = max(0.9, s0 * 0.8)
+            }
+            good = 0
+            for (i in 0 until n) if (abs(ev[i] - dx * FINE_COS[ea[i]] - dy * FINE_SIN[ea[i]] - dq) < 0.8) good++
+            x += dx; y += dy
+            if (iter >= 2 && hypot(dx, dy) < 0.05) break
+        }
+        if (good < 14 || hypot(x - bx, y - by) > R * 0.55) return null
+        return doubleArrayOf(x, y)
+    }
+
     /** داخل مكان الكرة قماش مكشوف موحد اللون: لا كرة هناك يقيناً (الكرة بلون القماش عليها لمعة ورقم وظل، فلونها غير موحد) */
     fun bareFelt(f: RgbFrame, g: TableGeom, cx: Double, cy: Double): Boolean {
         val rr = g.ballR * 0.75; val r2 = rr * rr

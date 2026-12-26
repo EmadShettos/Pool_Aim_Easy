@@ -158,6 +158,31 @@ object SpinVision {
     }
 
     /**
+     * موضع الحلقة من مركز ثقل لونها الأحمر: أدق من حدودها (بكسل واحد في حدودها = 0.03 من الدوران الجانبي، يغيّر الارتداد عن
+     * وسادة ملاصقة ربع درجة). تُطرح قراءته والحلقة في المنتصف تماماً. النتيجة (يمين، أعلى) كما في readRing.
+     */
+    fun ringCentroid(f: RgbFrame, ic: Icon): Ring? {
+        var sw = 0.0; var sx = 0.0; var sy = 0.0
+        val r2 = (ic.r + 0.5) * (ic.r + 0.5)
+        for (y in max(0, (ic.cy - ic.r).toInt())..min(f.h - 1, (ic.cy + ic.r).toInt())) for (x in max(0, (ic.cx - ic.r).toInt())..min(f.w - 1, (ic.cx + ic.r).toInt())) {
+            val dx = x + 0.5 - ic.cx; val dy = y + 0.5 - ic.cy
+            if (dx * dx + dy * dy > r2) continue
+            val c = f.px[y * f.w + x]
+            val r = (c shr 16) and 255
+            val v = r - max((c shr 8) and 255, c and 255) - 40
+            if (v <= 0 || r <= 120) continue
+            sw += v; sx += v * dx; sy += v * dy
+        }
+        if (sw < 400) return null
+        val m = ic.r * RING_MAX
+        val rx = sx / sw / m - 0.025; val ry = -sy / sw / m + 0.025
+        val len = hypot(rx, ry)
+        if (len > 1.25) return null
+        val k = if (len > 1.0) 1.0 / len else 1.0
+        return Ring(rx * k, ry * k)
+    }
+
+    /**
      * درجة دوران العصا من نافذة الدوران المفتوحة: عدد الخانات المضاءة (خضراء + بنفسجية) من 10 خانات أو أكثر
      * بمسافات متساوية. -1 = النافذة غير ظاهرة.
      */
