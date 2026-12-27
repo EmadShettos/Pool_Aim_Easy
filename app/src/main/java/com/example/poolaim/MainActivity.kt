@@ -630,13 +630,13 @@ class MainActivity : Activity() {
             "٢) اسمح بتسجيل الشاشة واضغط «ابدأ الآن». شيتو يرى الطاولة فقط، ولا يُحفظ ولا يُرسل أي شيء. بعدها تُفتح اللعبة تلقائياً.\n" +
             "٣) في أول مرة تظهر قائمة شيتو: اختر مستوى «القوة» لعصاك بزرّي − و + (تجده في معلومات العصا داخل اللعبة).\n" +
             "٤) صوّب كالمعتاد، وشيتو يرسم مسار الكرة البيضاء والكرة المستهدفة والارتدادات تلقائياً حسب قوة السحب.\n" +
-            "٥) اضغط أيقونة شيتو العائمة لفتح القائمة: القوة (تلقائي أو يدوي)، إظهار الخطوط أو إخفاؤها، تمييز الخط غير المضمون، وإيقاف شيتو. ويمكنك سحب الأيقونة لأي مكان."
+            "٥) اضغط أيقونة شيتو العائمة لفتح القائمة: القوة (تلقائي أو يدوي)، إظهار الخطوط أو إخفاؤها، تمييز الخط غير المضمون، إبقاء الخطوط بعد التسديدة حتى تقف الكرات، وإيقاف شيتو. ويمكنك سحب الأيقونة لأي مكان."
         } else {
             "1) In \"Auto-Prediction Games\" on the home screen, tap your game's icon. The number on the icon is your game version: purple = supported, red = not supported yet.\n" +
             "2) Allow screen capture and tap Start now. Cheto only looks at the table; nothing is saved or sent. The game then opens automatically.\n" +
             "3) The first time, the Cheto menu appears: set your cue's Force level with − and + (shown in the cue info in the game).\n" +
             "4) Aim as usual, and Cheto draws the cue ball path, the target ball path and the bounces automatically from how far you pull.\n" +
-            "5) Tap the floating Cheto icon to open its menu: power (Auto or Manual), show or hide the lines, mark uncertain lines, and Stop Cheto. You can drag the icon anywhere."
+            "5) Tap the floating Cheto icon to open its menu: power (Auto or Manual), show or hide the lines, mark uncertain lines, keep the lines after the shot until the balls stop, and Stop Cheto. You can drag the icon anywhere."
         }
         card.addView(label(chetoText, 13f, soft, false, false),
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })

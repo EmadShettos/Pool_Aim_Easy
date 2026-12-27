@@ -710,6 +710,13 @@ object PoolPhysics {
                             b.x = clampX(b.x + nx * gap / 2); b.y = clampY(b.y + ny * gap / 2)
                         }
                     }
+                    // المزاحة ملاصقة لوسادة فلم تتحرك: تبتعد الأخرى (وإلا بقيتا متداخلتين، فتعبر إحداهما الأخرى بلا اصطدام)
+                    val ex = b.x - a.x; val ey = b.y - a.y
+                    val left = need - sqrt(ex * ex + ey * ey)
+                    if (left > 1e-9) {
+                        if (cue != j) { a.x = clampX(a.x - nx * left); a.y = clampY(a.y - ny * left) }
+                        if (cue != i) { b.x = clampX(b.x + nx * left); b.y = clampY(b.y + ny * left) }
+                    }
                 }
             }
         }

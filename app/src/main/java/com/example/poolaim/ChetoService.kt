@@ -77,6 +77,8 @@ class ChetoService : Service() {
         private const val PREF_FAB_YF = "cheto_fab_yf"
         // تمييز الأجزاء غير المضمونة من المسارات (متقطعة)
         private const val PREF_MARK_UNCERTAIN = "cheto_mark_uncertain"
+        /** إبقاء خطوط الضربة بعد الإفلات حتى تقف الكرات (مطفأ افتراضياً) */
+        private const val PREF_KEEP_LINES = "cheto_keep_after_shot"
 
         @Volatile
         var running = false
@@ -275,7 +277,9 @@ class ChetoService : Service() {
     private var powerText: TextView? = null
     private var linesText: TextView? = null
     private var uncertainText: TextView? = null
+    private var keepText: TextView? = null
     private var markUncertain = true
+    private var keepLines = false
     private var linesOn = true
     private var powerMode = 0
     private var fabRight = true
@@ -317,6 +321,8 @@ class ChetoService : Service() {
         fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
         markUncertain = sp.getBoolean(PREF_MARK_UNCERTAIN, true)
         run { val v = markUncertain; workerH?.post { engine.markUncertain = v } }
+        keepLines = sp.getBoolean(PREF_KEEP_LINES, false)
+        applyKeepLines()
         applyPowerMode()
         val isAr = Lang.isAr(this)
 
@@ -402,6 +408,13 @@ class ChetoService : Service() {
             workerH?.post { engine.markUncertain = v }
             refreshFab()
         }
+        // خطوط الضربة تبقى ثابتة بعد الإفلات حتى تقف الكرات أو يبدأ دور جديد
+        val keep = chip("") {
+            keepLines = !keepLines
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_KEEP_LINES, keepLines).apply()
+            applyKeepLines()
+            refreshFab()
+        }.apply { maxLines = 2 }
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
         fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
         pnl.addView(full(hint))
@@ -410,6 +423,7 @@ class ChetoService : Service() {
         pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
         pnl.addView(gap()); pnl.addView(full(lines))
         pnl.addView(gap()); pnl.addView(full(uncertain))
+        pnl.addView(gap()); pnl.addView(full(keep))
         pnl.addView(gap()); pnl.addView(full(stop))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
@@ -421,7 +435,7 @@ class ChetoService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.title = "ChetoMenu"
-        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep
         askHintV = hint
         autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         arrangeFab()
@@ -546,6 +560,15 @@ class ChetoService : Service() {
         if (h != null) h.post { engine.manualPower = mp } else engine.manualPower = mp
     }
 
+    /** المحرك يعمل على خيط الرؤية. الإطفاء والخطوط مثبتة يزيلها فوراً */
+    private fun applyKeepLines() {
+        val v = keepLines
+        workerH?.post {
+            engine.keepAfterShot = v
+            if (!v && engine.isFrozen) present(engine.tick(SystemClock.uptimeMillis()))
+        }
+    }
+
     private fun refreshFab() {
         val isAr = Lang.isAr(this)
         val manual = powerMode in 1..10
@@ -576,6 +599,12 @@ class ChetoService : Service() {
             if (isAr) "غير المضمون: كالباقي" else "Uncertain: like the rest"
         }
         paint(uncertainText, markUncertain)
+        keepText?.text = if (keepLines) {
+            if (isAr) "إبقاء الخطوط بعد التسديدة: نعم" else "Keep lines after the shot: on"
+        } else {
+            if (isAr) "إبقاء الخطوط بعد التسديدة: لا" else "Keep lines after the shot: off"
+        }
+        paint(keepText, keepLines)
     }
 
     // ---------- التقاط الشاشة ----------
@@ -693,6 +722,22 @@ class ChetoService : Service() {
         val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
         if (tableSeen) lastTableAt = now
+        present(r)
+        // الخطوط مثبتة بعد التسديدة: مراقبة دورية حتى لو توقفت الإطارات (شاشة ساكنة)
+        if (engine.isFrozen && !ticking) { ticking = true; workerH?.postDelayed(frozenTick, 200L) }
+    }
+
+    // على خيط الرؤية فقط
+    private var ticking = false
+    private val frozenTick = object : Runnable {
+        override fun run() {
+            if (!running || !engine.isFrozen) { ticking = false; return }
+            present(engine.tick(SystemClock.uptimeMillis()))
+            workerH?.postDelayed(this, 200L)
+        }
+    }
+
+    private fun present(r: ChetoEngine.Result) {
         when (r.kind) {
             ChetoEngine.Kind.KEEP -> Unit
             ChetoEngine.Kind.HIDE -> main.post { overlay?.show(null, realW, realH) }
