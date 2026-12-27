@@ -147,8 +147,8 @@ class NetworkGate(private val ctx: Context, private val wm: WindowManager) {
         show(
             spinner = false,
             title = if (ar()) "لا يوجد اتصال بالإنترنت" else "No internet connection",
-            msg = if (ar()) "فعّل بيانات الهاتف أو شبكة الواي فاي ثم اضغط Start مرة أخرى."
-            else "Turn on mobile data or Wi-Fi, then tap Start again.",
+            msg = if (ar()) "فعّل بيانات الهاتف أو شبكة الواي فاي ثم اضغط «التصويب اليدوي» مرة أخرى."
+            else "Turn on mobile data or Wi-Fi, then tap Manual Aim again.",
             touchable = true,
             button = if (ar()) "حسناً" else "OK",
             onButton = { close() }

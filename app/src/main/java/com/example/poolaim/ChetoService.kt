@@ -1,0 +1,888 @@
+package com.example.poolaim
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.TextView
+import android.widget.LinearLayout
+import android.view.MotionEvent
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
+import android.graphics.Color
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * وضع «شيتو»: التنبؤ التلقائي بمسارات كل الكرات فوق اللعبة.
+ *
+ * يقرأ الشاشة فقط (بإذن تسجيل الشاشة من النظام) ولا يلمس اللعبة إطلاقاً.
+ * كل إطار ملتقط يذهب إلى ChetoEngine (ملف Kotlin خالص مختبر على تسجيلات لعب حقيقية)،
+ * والنتيجة تُرسم في نافذة شفافة لا تستقبل اللمس، فيلعب المستخدم بشكل طبيعي.
+ */
+class ChetoService : Service() {
+
+    companion object {
+        const val EXTRA_CODE = "cheto_code"
+        const val EXTRA_DATA = "cheto_data"
+        const val ACTION_STOP = "com.example.poolaim.CHETO_STOP"
+        private const val NOTIF_ID = 7
+        private const val MAX_LONG_SIDE = 1920
+        /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
+        // مفتاح جديد: القيم المحفوظة من النسخ السابقة قيست بقراءة شريط قوة خاطئة، فلا نستعيدها
+        // v4: القيمة المحفوظة سابقاً قد تكون منحرفة (تعلّمها من طاولات بأبعاد مقروءة خطأ)، فنبدأ من عصا المبتدئين
+        // v5: قياسات من إطارين أو ثلاثة فقط كانت مضخّمة (~20%) وقد غيّرت العصا خطأً في 261، فنبدأ من عصا المبتدئين
+        private const val PREF_CUE_POWER = "cheto_cue_power_v5"
+        /** درجة دوران العصا كما قُرئت آخر مرة من نافذة الدوران */
+        private const val PREF_SPIN_LEVEL = "cheto_spin_level"
+        /** أبعاد الطاولة المؤكدة: "عرض,ارتفاع,cx,cy,scale,عدد مرات التأكيد" بأبعاد صورة الالتقاط
+         *  (v2: ما حُفظ في 259 قد يكون من طاولة قُرئت أبعادها خطأ، فنبدأ من جديد) */
+        private const val PREF_TABLE_GEOM = "cheto_table_geom_v2"
+        /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
+        private const val PREF_POWER_MODE = "cheto_power_mode"
+        /** إغلاق تلقائي بعد هذه المدة بلا طاولة */
+        private const val AUTO_STOP_MS = 15 * 60_000L
+        /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
+        private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
+        /** سؤال مستوى العصا مرة واحدة عند أول تشغيل (الوضع الأساسي «يدوي») */
+        private const val PREF_CUE_ASKED = "cheto_cue_level_asked_v1"
+        /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
+        private const val PREF_FAB_RIGHT = "cheto_fab_right"
+        private const val PREF_FAB_YF = "cheto_fab_yf"
+        // تمييز الأجزاء غير المضمونة من المسارات (متقطعة)
+        private const val PREF_MARK_UNCERTAIN = "cheto_mark_uncertain"
+        /** إبقاء خطوط الضربة بعد الإفلات حتى تقف الكرات (مطفأ افتراضياً) */
+        private const val PREF_KEEP_LINES = "cheto_keep_after_shot"
+
+        @Volatile
+        var running = false
+            private set
+
+        fun stop(ctx: Context) {
+            runCatching { ctx.stopService(Intent(ctx, ChetoService::class.java)) }
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var worker: HandlerThread? = null
+    private var workerH: Handler? = null
+
+    private var projection: MediaProjection? = null
+    private var vdisplay: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var capW = 0
+    private var capH = 0
+    private var realW = 0
+    private var realH = 0
+
+    private var wm: WindowManager? = null
+    private var overlay: ChetoOverlayView? = null
+
+    // حالة الرؤية (تُستخدم على خيط العامل فقط)
+    private val busy = AtomicBoolean(false)
+    private var bytes = ByteArray(0)
+    private var pixels = IntArray(0)
+    private var lastFrameAt = 0L
+    private val engine = ChetoEngine()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startAsForeground()
+        if (projection != null) return START_NOT_STICKY
+        val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_DATA)
+        }
+        if (data == null) { stopSelf(); return START_NOT_STICKY }
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val mp = runCatching { mpm.getMediaProjection(code, data) }.getOrNull()
+        if (mp == null) { stopSelf(); return START_NOT_STICKY }
+        projection = mp
+        mp.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { main.post { stopSelf() } }
+        }, main)
+        running = true
+        // قوة العصا من آخر قياس (إن وُجد)، ثم تُقاس من جديد تلقائياً مع كل ضربة
+        engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
+        engine.onCuePower = { onCuePowerMeasured(it) }
+        engine.restoreSpinLevel(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getInt(PREF_SPIN_LEVEL, 0))
+        engine.onSpinLevel = { getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_SPIN_LEVEL, it).apply() }
+        runCatching {
+            val t = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getString(PREF_TABLE_GEOM, null)?.split(',')
+            if (t != null && t.size == 6) engine.restoreGeom(t[0].toInt(), t[1].toInt(), t[2].toDouble(), t[3].toDouble(), t[4].toDouble(), t[5].toInt())
+        }
+        engine.onGeomSaved = { w, h, g, hits ->
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
+                .putString(PREF_TABLE_GEOM, "$w,$h,${g.cx},${g.cy},${g.scale},$hits").apply()
+        }
+        val t = HandlerThread("cheto-vision").apply { start() }
+        worker = t
+        workerH = Handler(t.looper)
+        addOverlay()
+        addFab()
+        setupCapture()
+        main.postDelayed(rotationWatch, 500L)
+        return START_NOT_STICKY
+    }
+
+    /** حذف التطبيق من قائمة التطبيقات الأخيرة = إغلاق شيتو بالكامل (الخطوط والأيقونة والإشعار) */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        running = false
+        // الإشعار يُحذف دائماً عند الإغلاق
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) }
+        main.removeCallbacks(rotationWatch)
+        runCatching { vdisplay?.release() }
+        vdisplay = null
+        runCatching { reader?.close() }
+        reader = null
+        runCatching { projection?.stop() }
+        projection = null
+        overlay?.let { v -> runCatching { wm?.removeView(v) } }
+        overlay = null
+        fab?.let { v -> runCatching { wm?.removeView(v) } }
+        fab = null
+        worker?.quitSafely()
+        worker = null
+        workerH = null
+        super.onDestroy()
+    }
+
+    // ---------- إشعار الخدمة (مع زر إيقاف) ----------
+
+    private fun buildNotification(): Notification {
+        val ch = "cheto"
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val isAr = Lang.isAr(this)
+        nm.createNotificationChannel(NotificationChannel(ch, if (isAr) "شيتو - التنبؤ التلقائي" else "Cheto auto prediction", NotificationManager.IMPORTANCE_LOW))
+        val stopPi = PendingIntent.getService(
+            this, 0, Intent(this, ChetoService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        // قوة العصا تُكتشف تلقائياً من أول ضربة ثم تتحدث مع كل ضربة
+        val level = PoolPhysics.cueLevelOf(engine.cuePower)
+        val text = when {
+            powerMode in 1..10 && isAr -> "قوة العصا (يدوي): $powerMode من 10"
+            powerMode in 1..10 -> "Cue power (manual): $powerMode of 10"
+            (engine.cuePowerMeasured || engine.cuePowerRestored) && isAr -> "قوة العصا (تلقائي): $level من 10"
+            engine.cuePowerMeasured || engine.cuePowerRestored -> "Cue power (auto): $level of 10"
+            isAr -> "صوّب والمسارات تظهر تلقائياً؛ لدقة الارتدادات اختر قوة عصاك (يدوي)"
+            else -> "Aim and paths appear automatically; for accurate rebounds set your cue power (Manual)"
+        }
+        return Notification.Builder(this, ch)
+            .setContentTitle(if (isAr) "شيتو يعمل: التنبؤ التلقائي" else "Cheto is running: auto prediction")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null, if (isAr) "إيقاف شيتو" else "Stop Cheto", stopPi).build())
+            .build()
+    }
+
+    private fun startAsForeground() {
+        val n = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIF_ID, n)
+        }
+    }
+
+    /** قوة العصا المقاسة: تُحفظ للجلسات القادمة وتظهر في الإشعار */
+    private fun onCuePowerMeasured(p: Double) {
+        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putFloat(PREF_CUE_POWER, p.toFloat()).apply()
+        main.post {
+            if (!running) return@post
+            refreshFab()
+            runCatching {
+                (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
+            }
+        }
+    }
+
+    // ---------- نافذة الرسم (لا تستقبل اللمس) ----------
+
+    private fun addOverlay() {
+        val w = getSystemService(WINDOW_SERVICE) as WindowManager
+        wm = w
+        val v = ChetoOverlayView(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        // أندرويد 12+ يمرّر اللمس عبر النوافذ العائمة فقط إذا كانت شفافيتها 0.8 أو أقل
+        lp.alpha = 0.8f
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        lp.title = "Cheto"
+        runCatching { w.addView(v, lp) }.onSuccess { overlay = v }
+    }
+
+    // ---------- الأيقونة العائمة: أيقونة التطبيق، تلتصق بأقرب حافة (يسار/يمين)، وتفتح قائمة الإعدادات ----------
+
+    private var fab: LinearLayout? = null
+    private var fabLp: WindowManager.LayoutParams? = null
+    private var fabIcon: View? = null
+    private var panel: LinearLayout? = null
+    private var powerText: TextView? = null
+    private var linesText: TextView? = null
+    private var uncertainText: TextView? = null
+    private var keepText: TextView? = null
+    private var markUncertain = true
+    private var keepLines = false
+    private var linesOn = true
+    private var powerMode = 0
+    private var fabRight = true
+    private var fabYFrac = 0.5f
+    private var autoChipV: TextView? = null
+    private var manualChipV: TextView? = null
+    private var levelRowV: LinearLayout? = null
+    private var autoInfoV: TextView? = null
+    private var askHintV: TextView? = null
+
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
+
+    private fun chip(t: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = t
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        maxLines = 1
+        setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+        background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(0xFF374151.toInt()) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun full(v: View): View {
+        v.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        return v
+    }
+
+    private fun addFab() {
+        val w = wm ?: return
+        val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+        // الوضع الأساسي «يدوي»: مستوى العصا الذي يختاره المستخدم أدق من أي قياس تلقائي.
+        // عند أول تشغيل لهذه النسخة نفتح القائمة مرة واحدة ليحدد مستوى عصاه
+        val askCue = !sp.getBoolean(PREF_CUE_ASKED, false)
+        powerMode = if (askCue) sp.getInt(PREF_MANUAL_LEVEL, 1).coerceIn(1, 10)
+        else sp.getInt(PREF_POWER_MODE, sp.getInt(PREF_MANUAL_LEVEL, 1)).coerceIn(0, 10)
+        if (askCue) sp.edit().putInt(PREF_POWER_MODE, powerMode).putInt(PREF_MANUAL_LEVEL, powerMode).putBoolean(PREF_CUE_ASKED, true).apply()
+        fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
+        fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
+        markUncertain = sp.getBoolean(PREF_MARK_UNCERTAIN, true)
+        run { val v = markUncertain; workerH?.post { engine.markUncertain = v } }
+        keepLines = sp.getBoolean(PREF_KEEP_LINES, false)
+        applyKeepLines()
+        applyPowerMode()
+        val isAr = Lang.isAr(this)
+
+        // الأيقونة: أيقونة التطبيق داخل دائرة
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.pool_aim_icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF111827.toInt())
+                setStroke(dp(2f), 0xFFA78BFA.toInt())
+            }
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f))
+            contentDescription = if (isAr) "قائمة شيتو" else "Cheto menu"
+        }
+
+        // القائمة: عرض ثابت مناسب للنص العربي، وتفتح نحو داخل الشاشة
+        val pnl = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(12f))
+            background = GradientDrawable().apply { cornerRadius = dp(14f).toFloat(); setColor(0xF0111827.toInt()) }
+            layoutParams = LinearLayout.LayoutParams(dp(236f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f); marginEnd = dp(6f)
+            }
+            visibility = View.GONE
+        }
+        val hint = TextView(this).apply {
+            text = if (isAr) "اختر مستوى «القوة» لعصاك بزرّي − و + (يظهر في معلومات العصا داخل اللعبة)، ثم اضغط الأيقونة لإغلاق القائمة"
+            else "Set your cue's Force level with − and + (shown in the cue info in the game), then tap the icon to close"
+            setTextColor(0xFFFDE68A.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6f))
+            visibility = if (askCue) View.VISIBLE else View.GONE
+        }
+        val title = TextView(this).apply {
+            text = if (isAr) "قوة العصا (اختيار واحد فقط)" else "Cue power (one choice)"
+            setTextColor(0xFFD1D5DB.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+        }
+        // اختيار واحد فقط: تلقائي أو يدوي، والمختار مضاء
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val autoChip = chip(if (isAr) "تلقائي" else "Auto") { setPowerMode(0) }
+        val manualChip = chip(if (isAr) "يدوي" else "Manual") {
+            if (powerMode == 0) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+                .getInt(PREF_MANUAL_LEVEL, PoolPhysics.cueLevelOf(engine.cuePower)).coerceIn(1, 10))
+        }
+        autoChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        manualChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
+        modeRow.addView(autoChip)
+        modeRow.addView(manualChip)
+        // يدوي: المستوى 1..10 بزرّي − و +
+        val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val value = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        levelRow.addView(chip("−") { if (powerMode in 2..10) setPowerMode(powerMode - 1) })
+        levelRow.addView(value)
+        levelRow.addView(chip("+") { if (powerMode in 1..9) setPowerMode(powerMode + 1) })
+        // تلقائي: المستوى المقاس من ضرباتك (للعرض فقط)
+        val autoInfo = TextView(this).apply {
+            setTextColor(0xFFA7F3D0.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+        }
+        val lines = chip("") {
+            linesOn = !linesOn
+            overlay?.visibility = if (linesOn) View.VISIBLE else View.INVISIBLE
+            refreshFab()
+        }
+        // ما يتغيّر بفرق تصويب عُشر درجة (بعد ارتدادات أو تصادمات متتالية) يُرسم متقطعاً: لا تعتمد عليه
+        val uncertain = chip("") {
+            markUncertain = !markUncertain
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_MARK_UNCERTAIN, markUncertain).apply()
+            val v = markUncertain
+            workerH?.post { engine.markUncertain = v }
+            refreshFab()
+        }
+        // خطوط الضربة تبقى ثابتة بعد الإفلات حتى تقف الكرات أو يبدأ دور جديد
+        val keep = chip("") {
+            keepLines = !keepLines
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_KEEP_LINES, keepLines).apply()
+            applyKeepLines()
+            refreshFab()
+        }.apply { maxLines = 2 }
+        val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
+        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
+        pnl.addView(full(hint))
+        pnl.addView(full(title))
+        pnl.addView(gap()); pnl.addView(full(modeRow))
+        pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
+        pnl.addView(gap()); pnl.addView(full(lines))
+        pnl.addView(gap()); pnl.addView(full(uncertain))
+        pnl.addView(gap()); pnl.addView(full(keep))
+        pnl.addView(gap()); pnl.addView(full(stop))
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.title = "ChetoMenu"
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep
+        askHintV = hint
+        autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
+        arrangeFab()
+
+        // السحب لأي مكان، وعند رفع الإصبع تلتصق بأقرب حافة (يسار أو يمين)
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        icon.setOnTouchListener { v, e ->
+            val p = fabLp ?: return@setOnTouchListener false
+            val real = realSize()
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; moved = false
+                    startX = if (fabRight) real.x - dp(46f) else 0
+                    startY = p.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!moved && hypot(dx, dy) > dp(8f)) {
+                        moved = true
+                        // لا نعيد ترتيب العناصر أثناء اللمس (كان يُغلق شيتو): نخفي القائمة فقط، فتبقى الأيقونة وحدها
+                        panel?.visibility = View.GONE
+                        askHintV?.visibility = View.GONE
+                        p.gravity = Gravity.TOP or Gravity.START
+                    }
+                    if (moved) {
+                        p.x = (startX + dx.roundToInt()).coerceIn(0, real.x - dp(46f))
+                        p.y = (startY + dy.roundToInt()).coerceIn(0, (real.y - dp(46f)).coerceAtLeast(0))
+                        runCatching { wm?.updateViewLayout(fab, p) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (moved) {
+                        fabRight = p.x + dp(23f) > real.x / 2
+                        fabYFrac = if (real.y > dp(46f)) p.y.toFloat() / (real.y - dp(46f)) else 0.5f
+                        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
+                            .putBoolean(PREF_FAB_RIGHT, fabRight).putFloat(PREF_FAB_YF, fabYFrac).apply()
+                        // بعد انتهاء اللمس (لا أثناءه): الالتصاق بالحافة
+                        main.post { arrangeFab() }
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        v.performClick()
+                        main.post { togglePanel() }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        icon.setOnClickListener { }
+        runCatching { w.addView(root, lp) }.onFailure { fab = null }
+        refreshFab()
+        if (askCue && fab != null) main.post { if (panel?.visibility != View.VISIBLE) togglePanel() }
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
+    }
+
+    /** ترتيب الأيقونة والقائمة: القائمة دائماً نحو داخل الشاشة */
+    private fun arrangeChildren(right: Boolean) {
+        val root = fab ?: return
+        val icon = fabIcon ?: return
+        val pnl = panel ?: return
+        // الترتيب الصحيح موجود: لا نلمس العناصر
+        if (root.childCount == 2 && root.getChildAt(if (right) 1 else 0) === icon) return
+        root.removeAllViews()
+        if (right) { root.addView(pnl); root.addView(icon) } else { root.addView(icon); root.addView(pnl) }
+    }
+
+    /** يضع الأيقونة ملتصقة بحافتها، على نفس النسبة من ارتفاع الشاشة (يبقى صحيحاً بعد تدوير الشاشة) */
+    private fun arrangeFab() {
+        val p = fabLp ?: return
+        val real = realSize()
+        arrangeChildren(fabRight)
+        p.gravity = Gravity.TOP or (if (fabRight) Gravity.END else Gravity.START)
+        p.x = 0
+        p.y = (fabYFrac * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
+        if (fab?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(fab, p) }
+        fitPanel()
+    }
+
+    /** إن كانت القائمة المفتوحة ستخرج من أسفل الشاشة نرفعها */
+    private fun fitPanel() {
+        val root = fab ?: return
+        val p = fabLp ?: return
+        if (panel?.visibility != View.VISIBLE) return
+        root.post {
+            val real = realSize()
+            val over = p.y + root.height - real.y
+            if (over > 0) {
+                p.y = (p.y - over).coerceAtLeast(0)
+                runCatching { wm?.updateViewLayout(root, p) }
+            }
+        }
+    }
+
+    private fun togglePanel() {
+        val pnl = panel ?: return
+        if (pnl.visibility == View.VISIBLE) {
+            pnl.visibility = View.GONE
+            askHintV?.visibility = View.GONE
+            arrangeFab()
+            return
+        }
+        refreshFab()
+        pnl.visibility = View.VISIBLE
+        fitPanel()
+    }
+
+    private fun setPowerMode(m: Int) {
+        powerMode = m.coerceIn(0, 10)
+        val ed = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_MODE, powerMode)
+        if (powerMode in 1..10) ed.putInt(PREF_MANUAL_LEVEL, powerMode)
+        ed.apply()
+        applyPowerMode()
+        refreshFab()
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
+    }
+
+    /** المحرك يعمل على خيط الرؤية: نمرّر له الاختيار هناك */
+    private fun applyPowerMode() {
+        val mp = if (powerMode in 1..10) PoolPhysics.cueMaxPower(powerMode) else Double.NaN
+        val h = workerH
+        if (h != null) h.post { engine.manualPower = mp } else engine.manualPower = mp
+    }
+
+    /** المحرك يعمل على خيط الرؤية. الإطفاء والخطوط مثبتة يزيلها فوراً */
+    private fun applyKeepLines() {
+        val v = keepLines
+        workerH?.post {
+            engine.keepAfterShot = v
+            if (!v && engine.isFrozen) present(engine.tick(SystemClock.uptimeMillis()))
+        }
+    }
+
+    private fun refreshFab() {
+        val isAr = Lang.isAr(this)
+        val manual = powerMode in 1..10
+        fun paint(v: TextView?, on: Boolean) {
+            (v?.background as? GradientDrawable)?.setColor(if (on) 0xFF7C3AED.toInt() else 0xFF374151.toInt())
+            v?.alpha = if (on) 1f else 0.75f
+        }
+        paint(autoChipV, !manual)
+        paint(manualChipV, manual)
+        levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
+        autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
+        powerText?.text = if (manual) "$powerMode / 10" else ""
+        val lv = PoolPhysics.cueLevelOf(engine.cuePower)
+        autoInfoV?.text = when {
+            engine.cuePowerMeasured && isAr -> "المقاسة من ضرباتك: $lv / 10"
+            engine.cuePowerMeasured -> "Measured from your shots: $lv / 10"
+            isAr -> "لم تُعرف بعد (الآن $lv / 10): ثبّت القوة لحظة قبل الإفلات لتُعرف من أول ضربة"
+            else -> "Not detected yet (now $lv / 10): hold the power still a moment before releasing"
+        }
+        linesText?.text = if (linesOn) {
+            if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
+        } else {
+            if (isAr) "الخطوط: مخفية" else "Lines: hidden"
+        }
+        uncertainText?.text = if (markUncertain) {
+            if (isAr) "غير المضمون: متقطع" else "Uncertain: dashed"
+        } else {
+            if (isAr) "غير المضمون: كالباقي" else "Uncertain: like the rest"
+        }
+        paint(uncertainText, markUncertain)
+        keepText?.text = if (keepLines) {
+            if (isAr) "إبقاء الخطوط بعد التسديدة: نعم" else "Keep lines after the shot: on"
+        } else {
+            if (isAr) "إبقاء الخطوط بعد التسديدة: لا" else "Keep lines after the shot: off"
+        }
+        paint(keepText, keepLines)
+    }
+
+    // ---------- التقاط الشاشة ----------
+
+    private fun realSize(): Point {
+        val dm = getSystemService(DisplayManager::class.java)
+        val d = dm.getDisplay(Display.DEFAULT_DISPLAY)
+        val p = Point()
+        @Suppress("DEPRECATION")
+        d.getRealSize(p)
+        return p
+    }
+
+    private fun setupCapture() {
+        val mp = projection ?: return
+        val p = realSize()
+        realW = p.x; realH = p.y
+        val k = min(1.0, MAX_LONG_SIDE.toDouble() / max(realW, realH))
+        capW = (realW * k).roundToInt() and 1.inv()
+        capH = (realH * k).roundToInt() and 1.inv()
+        val r = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        r.setOnImageAvailableListener({ onFrame(it) }, workerH)
+        reader = r
+        vdisplay = runCatching {
+            mp.createVirtualDisplay(
+                "cheto", capW, capH, resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, workerH
+            )
+        }.getOrNull()
+        if (vdisplay == null) stopSelf()
+    }
+
+    /** دوران الشاشة (اللعبة أفقية): نعيد ضبط مقاس الالتقاط ليطابق الشاشة دائماً */
+    private val rotationWatch = object : Runnable {
+        override fun run() {
+            if (!running) return
+            // لا طاولة 15 دقيقة (خرج من اللعبة ونسي شيتو يعمل): نغلقه تلقائياً توفيراً للبطارية
+            if (SystemClock.uptimeMillis() - lastTableAt > AUTO_STOP_MS) { stopSelf(); return }
+            val p = realSize()
+            if (p.x != realW || p.y != realH) {
+                // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
+                arrangeFab()
+                val vd = vdisplay
+                if (vd != null) {
+                    realW = p.x; realH = p.y
+                    val k = min(1.0, MAX_LONG_SIDE.toDouble() / max(realW, realH))
+                    val nw = (realW * k).roundToInt() and 1.inv()
+                    val nh = (realH * k).roundToInt() and 1.inv()
+                    val old = reader
+                    val r = ImageReader.newInstance(nw, nh, PixelFormat.RGBA_8888, 2)
+                    r.setOnImageAvailableListener({ onFrame(it) }, workerH)
+                    capW = nw; capH = nh
+                    vd.resize(nw, nh, resources.displayMetrics.densityDpi)
+                    vd.surface = r.surface
+                    reader = r
+                    workerH?.post {
+                        engine.reset()
+                        runCatching { old?.close() }
+                    }
+                    overlay?.clear()
+                }
+            }
+            main.postDelayed(this, 500L)
+        }
+    }
+
+    private fun onFrame(r: ImageReader) {
+        val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
+        try {
+            val now = SystemClock.uptimeMillis()
+            // حتى 15 إطاراً في الثانية أثناء وجود طاولة، و4 فقط خارجها (توفير البطارية)؛
+            // ولنصف ثانية بعد كل ضربة كل الإطارات (قياس سرعة البيضاء = قوة العصا)
+            // وأثناء سحب العصا 30 إطاراً في الثانية (القوة تتحدث بسلاسة، والتصويب لا يُعاد حسابه كل إطار)
+            val gap = if (engine.wantsFastFrames) 0L else if (engine.isPulling) 33L else if (tableSeen) 66L else 250L
+            if (now - lastFrameAt < gap || !busy.compareAndSet(false, true)) return
+            lastFrameAt = now
+            try {
+                val w = img.width; val h = img.height
+                val plane = img.planes[0]
+                val buf = plane.buffer
+                val ps = plane.pixelStride; val rs = plane.rowStride
+                val need = buf.remaining()
+                if (bytes.size < need) bytes = ByteArray(need)
+                buf.get(bytes, 0, need)
+                if (pixels.size != w * h) pixels = IntArray(w * h)
+                val px = pixels; val b = bytes
+                for (y in 0 until h) {
+                    var o = y * rs
+                    val row = y * w
+                    for (x in 0 until w) {
+                        px[row + x] = ((b[o].toInt() and 255) shl 16) or ((b[o + 1].toInt() and 255) shl 8) or (b[o + 2].toInt() and 255)
+                        o += ps
+                    }
+                }
+                // طابع الصورة الدقيق (نانوثانية) لقياس السرعة
+                process(RgbFrame(w, h, px), now, img.timestamp / 1e9)
+            } finally {
+                busy.set(false)
+            }
+        } catch (e: Throwable) {
+            // إطار تالف أو تغيّر المقاس أثناء القراءة، أو نفاد ذاكرة لحظي: نتجاهل الإطار ولا تتوقف الخدمة أبداً
+            if (e is OutOfMemoryError) { bytes = ByteArray(0); pixels = IntArray(0) }
+        } finally {
+            runCatching { img.close() }
+        }
+    }
+
+    // ---------- العقل: ChetoEngine (نفس الكود الذي نختبره على تسجيلات حقيقية) ----------
+
+    private var tableSeen = false
+
+    @Volatile private var lastTableAt = SystemClock.uptimeMillis()
+
+    private fun process(f: RgbFrame, now: Long, frameTime: Double) {
+        val r = engine.process(f, now, frameTime)
+        tableSeen = engine.hasTable
+        if (tableSeen) lastTableAt = now
+        present(r)
+        // الخطوط مثبتة بعد التسديدة: مراقبة دورية حتى لو توقفت الإطارات (شاشة ساكنة)
+        if (engine.isFrozen && !ticking) { ticking = true; workerH?.postDelayed(frozenTick, 200L) }
+    }
+
+    // على خيط الرؤية فقط
+    private var ticking = false
+    private val frozenTick = object : Runnable {
+        override fun run() {
+            if (!running || !engine.isFrozen) { ticking = false; return }
+            present(engine.tick(SystemClock.uptimeMillis()))
+            workerH?.postDelayed(this, 200L)
+        }
+    }
+
+    private fun present(r: ChetoEngine.Result) {
+        when (r.kind) {
+            ChetoEngine.Kind.KEEP -> Unit
+            ChetoEngine.Kind.HIDE -> main.post { overlay?.show(null, realW, realH) }
+            ChetoEngine.Kind.SHOW -> {
+                val fr = r.frame
+                main.post { overlay?.show(fr, realW, realH) }
+            }
+        }
+    }
+}
+
+/** نافذة الرسم: مسار كل كرة بلونها الحقيقي (البيضاء بالأبيض)، وأماكن توقفها، والجيوب التي ستدخلها. */
+class ChetoOverlayView(ctx: Context) : View(ctx) {
+    private var fr: ChetoEngine.Frame? = null
+    private var realW = 0
+    private var realH = 0
+    private val loc = IntArray(2)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    // الجزء غير المضمون من المسار (يتغيّر بفرق تصويب عُشر درجة): متقطع وأخف
+    private val lineDash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
+    }
+    private val ringDash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var dashFor = -1f
+    private val path = Path()
+    private val pathDash = Path()
+    private val keepOut = Path()
+
+    fun show(f: ChetoEngine.Frame?, rw: Int, rh: Int) {
+        fr = f; realW = rw; realH = rh
+        invalidate()
+    }
+
+    fun clear() { fr = null; invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val f = fr ?: return
+        if (f.capW <= 0 || f.capH <= 0 || realW <= 0) return
+        getLocationOnScreen(loc)
+        val sx = realW.toFloat() / f.capW
+        val sy = realH.toFloat() / f.capH
+        val g = f.geom
+        val dens = resources.displayMetrics.density
+        // خطوط سميكة وواضحة بعرض ثابت (مستقلة عن إعدادات الوضع اليدوي): 3.4dp للمسارات و3dp للحلقات
+        line.strokeWidth = max(5f, 3.4f * dens)
+        ring.strokeWidth = max(4f, 3.0f * dens)
+        if (dashFor != line.strokeWidth) {
+            dashFor = line.strokeWidth
+            val lw = line.strokeWidth
+            lineDash.strokeWidth = lw
+            lineDash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(lw * 2.2f, lw * 1.8f), 0f)
+            ringDash.strokeWidth = ring.strokeWidth
+            ringDash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(ring.strokeWidth * 1.6f, ring.strokeWidth * 1.6f), 0f)
+        }
+        val rPx = (g.ballR * sx).toFloat()
+        fun px(x: Double) = (g.pxX(x) * sx).toFloat() - loc[0]
+        fun py(y: Double) = (g.pxY(y) * sy).toFloat() - loc[1]
+        // خطوط اللعبة ودائرتها لا نرسم فوقها (يمر خطنا تحتها)، وإلا قطعناها في الصورة الملتقطة فلا تُقرأ
+        keepOut.reset()
+        val ox = loc[0].toFloat(); val oy = loc[1].toFloat()
+        val ks = f.keepSegs
+        var i = 0
+        while (i + 3 < ks.size) {
+            val x1 = ks[i] * sx - ox; val y1 = ks[i + 1] * sy - oy
+            val x2 = ks[i + 2] * sx - ox; val y2 = ks[i + 3] * sy - oy
+            val len = hypot(x2 - x1, y2 - y1)
+            if (len > 0.5f) {
+                val hw = f.keepHalf * sx
+                val ux = (x2 - x1) / len; val uy = (y2 - y1) / len
+                val nx = -uy * hw; val ny = ux * hw
+                val ex = ux * hw * 0.5f; val ey = uy * hw * 0.5f
+                keepOut.moveTo(x1 - ex + nx, y1 - ey + ny)
+                keepOut.lineTo(x2 + ex + nx, y2 + ey + ny)
+                keepOut.lineTo(x2 + ex - nx, y2 + ey - ny)
+                keepOut.lineTo(x1 - ex - nx, y1 - ey - ny)
+                keepOut.close()
+            }
+            i += 4
+        }
+        val kc = f.keepCircles
+        i = 0
+        while (i + 2 < kc.size) {
+            keepOut.addCircle(kc[i] * sx - ox, kc[i + 1] * sy - oy, kc[i + 2] * sx, Path.Direction.CW)
+            i += 3
+        }
+        val clipped = !keepOut.isEmpty
+        if (clipped) {
+            c.save()
+            c.clipOutPath(keepOut)
+        }
+        for (p in f.pred.paths) {
+            if (!p.moved) continue
+            val col = if (p.index == f.cue) 0xFFFFFFFF.toInt() else (0xFF000000.toInt() or (f.colors.getOrNull(p.index) ?: 0xFFFFFF))
+            line.color = col
+            ring.color = col
+            lineDash.color = (col and 0x00FFFFFF) or 0xC8000000.toInt()
+            ringDash.color = lineDash.color
+            // بداية المسار التي ترسمها اللعبة بنفسها (أو تغطيها الكرة) لا نرسم فوقها: نمشي عليها عبر الأضلاع حتى نتجاوزها
+            val skip = ((f.skips.getOrNull(p.index) ?: 0.0) * sx).toFloat()
+            // ما بعد الطول الموثوق: متقطع
+            val tu = f.trust.getOrNull(p.index) ?: Double.POSITIVE_INFINITY
+            val trustPx = if (tu.isInfinite()) Float.MAX_VALUE else (tu * g.scale * sx).toFloat()
+            var walked = 0f
+            path.reset(); pathDash.reset()
+            for (leg in p.legs) {
+                val n = leg.size / 2
+                if (n < 2) continue
+                var ax = px(leg[0]); var ay = py(leg[1])
+                // خط متصل داخل الضلع الواحد (انحناء سلس وتقطيع منتظم)
+                var solidOpen = false; var dashOpen = false
+                for (k in 1 until n) {
+                    val bx = px(leg[k * 2]); val by = py(leg[k * 2 + 1])
+                    val seg = hypot(bx - ax, by - ay)
+                    if (seg > 0f) {
+                        val e = walked + seg
+                        // جزء ثابت: [max(skip, walked), min(trust, e)]
+                        val s0 = max(skip, walked); val s1 = min(trustPx, e)
+                        if (s1 > s0) {
+                            val t0 = (s0 - walked) / seg; val t1 = (s1 - walked) / seg
+                            if (!solidOpen || s0 > walked) path.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0)
+                            path.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1)
+                            solidOpen = s1 >= e
+                        } else solidOpen = false
+                        // جزء متقطع: [max(skip, trust, walked), e]
+                        val d0 = max(max(skip, trustPx), walked)
+                        if (e > d0) {
+                            val t0 = (d0 - walked) / seg
+                            if (!dashOpen || d0 > walked) pathDash.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0)
+                            pathDash.lineTo(bx, by)
+                            dashOpen = true
+                        } else dashOpen = false
+                    }
+                    walked += seg
+                    ax = bx; ay = by
+                }
+            }
+            if (!path.isEmpty) c.drawPath(path, line)
+            if (!pathDash.isEmpty) c.drawPath(pathDash, lineDash)
+            // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته (متقطعة إن لم يكن مضموناً)
+            val sure = trustPx >= walked
+            c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, if (sure) ring else ringDash)
+        }
+        if (clipped) c.restore()
+    }
+}

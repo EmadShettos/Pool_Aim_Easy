@@ -10,7 +10,9 @@ const FUNCTION_PATH = "/functions/v1/telegram-bot";
 const REGION = "eu-central-1"; // Binance لا يقبل الطلبات من خوادم أمريكية
 const TXID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const INPUT_TTL = 15 * 60e3; // أوضاع الإدخال الحساسة (رد المدير، رسالة الدعم...) تنتهي بعد 15 دقيقة
-const TIMED_STEPS = new Set(["sup", "a_rp", "a_find", "a_msg", "a_dev", "a_keyd", "a_bc", "a_bc_ok", "a_cp", "a_cp_ok", "s_val", "s_confirm", "s_dadd"]);
+const TIMED_STEPS = new Set(["sup", "a_rp", "a_find", "a_msg", "a_dev", "a_keyd", "a_bc", "a_bc_ok", "a_cp", "a_cp_ok", "s_val", "s_confirm", "s_dadd", "s_gv"]);
+// إصدار لعبة مدعوم: 56.36.3 أو 56.* أو 56.36.* أو *
+const GAME_VERSION_RE = /^(\*|\d{1,4}(\.(\d{1,6}|\*)){0,3})$/;
 // منشورات القناة: الأزرار المتاحة تحت المنشور (كلها روابط تفتح البوت على صفحتها) ولغتها
 const CP_BUTTONS = ["buy", "prices", "download", "support"];
 const CP_LANGS = ["ar", "en", "both"];
@@ -1315,9 +1317,41 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
       [btn(A.cfg_plans, "s:pl"), btn(A.cfg_custom, "s:cu")],
       [btn(A.cfg_disc, "s:dc"), btn(A.cfg_methods, "s:me")],
       [btn(A.cfg_links, "s:ln"), btn(A.cfg_texts, "s:tx")],
+      [btn(A.cfg_games, "s:gm")],
       [btn(A.cfg_history, "s:hi")],
       [btn(A.back, "admin")]
     ]);
+  }
+
+  // ---------- الألعاب المدعومة (زر اللعبة في التطبيق) ----------
+  async function loadGame(id) {
+    const list = await db.rpc("get_supported_games", {});
+    return (Array.isArray(list) ? list : []).find((g) => g && g.id === id) || null;
+  }
+
+  async function settingsGames(ctx, prefix) {
+    const g = await loadGame("8bp");
+    if (!g) return show(ctx, ctx.L.error, [[btn(A.cfg_back, "s:m")]]);
+    await setState(ctx, {});
+    return show(ctx, (prefix ? prefix + "\n\n" : "") + A.cfg_games_title(g), [
+      [btn(A.cfg_games_edit, "s:gv")],
+      [btn(g.enabled ? A.cfg_games_off : A.cfg_games_on, "s:gt")],
+      [btn(A.cfg_back, "s:m")]
+    ]);
+  }
+
+  async function onGameVersions(ctx, text) {
+    const parts = String(text || "").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean);
+    const bad = parts.find((v) => !GAME_VERSION_RE.test(v) || /\*./.test(v));
+    if (!parts.length || parts.length > 20 || bad) return tg.send(ctx.chatId, A.cfg_games_bad(bad || ""));
+    try {
+      await db.rpc("bot_admin_game_save", { p_admin: ctx.userId, p_game: "8bp", p_versions: parts, p_enabled: null });
+    } catch (e) {
+      if (e instanceof DbError && e.is("bad version")) return tg.send(ctx.chatId, A.cfg_games_bad(""));
+      throw e;
+    }
+    ctx.cbMsg = null;
+    return settingsGames(ctx, A.cfg_games_saved);
   }
 
   async function settingsPlans(ctx) {
@@ -1522,6 +1556,18 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
     if (data === "s:tx") return settingsTexts(ctx);
     if ((m = data.match(/^s:x:([a-z_]{3,20})$/))) return settingsText(ctx, m[1]);
     if (data === "s:hi") return settingsHistory(ctx);
+    if (data === "s:gm") return settingsGames(ctx);
+    if (data === "s:gv") {
+      const g = await loadGame("8bp");
+      await setState(ctx, { step: "s_gv", at: now() });
+      return tg.send(ctx.chatId, A.cfg_games_ask(g ? g.versions : []), markup([[btn(A.cancel, "s:gm")]]));
+    }
+    if (data === "s:gt") {
+      const g = await loadGame("8bp");
+      if (!g) return settingsGames(ctx);
+      await db.rpc("bot_admin_game_save", { p_admin: ctx.userId, p_game: "8bp", p_versions: null, p_enabled: !g.enabled });
+      return settingsGames(ctx, A.cfg_games_saved);
+    }
     if ((m = data.match(/^s:e:([A-Za-z0-9_.]{3,40})$/))) return startEdit(ctx, m[1]);
 
     // التبديلات (إظهار/إخفاء، تشغيل/إيقاف، ظهور الكود في الموقع)
@@ -1863,6 +1909,9 @@ export function createBot({ tg, db, binance, fetchImpl = fetch, now = () => Date
         if (!ctx.isAdmin) return home(ctx);
         if (st.code) return tg.send(ctx.chatId, A.cfg_disc_pick, markup([[btn(A.cfg_disc_both, "s:dv:1")], [btn(A.cfg_disc_bot, "s:dv:0")], [btn(A.cancel, "s:dc")]]));
         return onDiscountInput(ctx, text);
+      case "s_gv":
+        if (!ctx.isAdmin) return home(ctx);
+        return onGameVersions(ctx, text);
       case "a_cp":
       case "a_cp_ok":
         if (!ctx.isAdmin) return home(ctx);
