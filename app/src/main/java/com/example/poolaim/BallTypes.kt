@@ -234,28 +234,85 @@ object BallTypes {
     }
 
     /**
-     * طاولة التدريب (لاعب واحد بلا خصم): أزرارها الأربعة أعلى يمين الشاشة، «إعادة محاولة الضربة» البرتقالي ثم ثلاثة أزرار زرقاء.
-     * لا تظهر هذه الأزرار في أي مباراة. القاعدة إثبات لا استنتاج: غياب خانات اللاعبين وحده لا يعني تدريباً، وأي شك = ليست تدريباً.
+     * طاولة تدريب، أي لا خصم على الإنترنت. نوعان:
+     * 1) وحدك: أزرار زرقاء أعلى اليمين (تعديل، مشاركة، تنزيل). زر «إعادة محاولة الضربة» البرتقالي لا يُعتمد عليه، فقد لا يظهر.
+     * 2) «اللاعب الأول / اللاعب الثاني» على الهاتف نفسه بلا إنترنت.
+     * القاعدة إثبات لا استنتاج: أي شك = ليست تدريباً.
      */
-    fun isPractice(f: RgbFrame, g: TableGeom): Boolean {
-        if (g.pxY(-99.0) < 0) return false
-        fun at(x: Double, y: Double): Int {
-            val px = g.pxX(x).roundToInt(); val py = g.pxY(y).roundToInt()
-            return if (px in 0 until f.w && py in 0 until f.h) f.px[py * f.w + px] else 0xFFFFFF
+    fun isPractice(f: RgbFrame, g: TableGeom): Boolean = isSolo(f, g) || isLocal(f, g)
+
+    private fun at(f: RgbFrame, g: TableGeom, x: Double, y: Double): Int {
+        val px = g.pxX(x).roundToInt(); val py = g.pxY(y).roundToInt()
+        return if (px in 0 until f.w && py in 0 until f.h) f.px[py * f.w + px] else -1
+    }
+
+    private fun buttonBlue(c: Int): Boolean {
+        val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255
+        return c >= 0 && b > 130 && b - r > 100 && b - q > 55 && q > r
+    }
+
+    /** ثلاثة أزرار زرقاء متجاورة بعرضها وفراغاتها المعروفة، أينما كانت في النصف الأيمن من الشريط */
+    private fun isSolo(f: RgbFrame, g: TableGeom): Boolean {
+        val y0 = -98.0; val y1 = -87.2; val step = 0.4; val n = 400
+        // مقاطع زرقاء على السطر العلوي للأزرار (فوق النص والرسوم)
+        val from = ArrayList<Double>(); val to = ArrayList<Double>()
+        var start = Double.NaN; var end = 0.0
+        for (i in 0..n) {
+            val x = i * step
+            if (i < n && buttonBlue(at(f, g, x, y0))) { if (start.isNaN()) start = x; end = x }
+            else if (!start.isNaN() && (i == n || x - end > 1.6)) { from.add(start); to.add(end); start = Double.NaN }
         }
-        fun blue(c: Int): Boolean { val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255; return b > 130 && b - r > 100 && b - q > 55 && q > r }
-        // البرتقالي يصبح بنياً معتماً قبل أول ضربة
-        fun orange(c: Int): Boolean { val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255; return r > 85 && r > q * 1.5 && q > b && b < r * 0.35 }
-        fun share(x0: Double, x1: Double, test: (Int) -> Boolean): Double {
-            var on = 0; var n = 0
-            for (y in doubleArrayOf(-98.0, -87.2)) for (i in 0..12) { n++; if (test(at(x0 + (x1 - x0) * i / 12.0, y))) on++ }
-            return on.toDouble() / n
+        fun dark(x: Double, y: Double): Boolean { val c = at(f, g, x, y); return c >= 0 && max((c shr 16) and 255, max((c shr 8) and 255, c and 255)) <= 110 }
+        for (i in 0..from.size - 3) {
+            // «تعديل» عريض (قد يختلف عرضه مع لغة اللعبة)، ثم زران متساويان
+            if (to[i] - from[i] !in 22.0..45.0 || to[i + 1] - from[i + 1] !in 12.5..17.5 || to[i + 2] - from[i + 2] !in 12.5..17.5) continue
+            if (from[i + 1] - to[i] !in 3.0..7.5 || from[i + 2] - to[i + 1] !in 3.0..7.5) continue
+            var on = 0; var all = 0
+            for (k in i..i + 2) for (j in 0..12) { all++; if (buttonBlue(at(f, g, from[k] + 1.0 + (to[k] - from[k] - 2.0) * j / 12.0, y1))) on++ }
+            if (on < all * 0.8) continue
+            // الفراغ بين الأزرار داكن: أزرار منفصلة لا شريط واحد
+            if (dark((to[i] + from[i + 1]) / 2, -92.8) && dark((to[i + 1] + from[i + 2]) / 2, -92.8)) return true
         }
-        if (share(8.0, 55.5, ::orange) < 0.8) return false
-        if (share(66.0, 91.0, ::blue) < 0.8 || share(100.0, 112.0, ::blue) < 0.8 || share(120.5, 132.5, ::blue) < 0.8) return false
-        // الفراغ بين الأزرار داكن: أزرار منفصلة لا شريط واحد
-        for (x in doubleArrayOf(61.0, 95.7, 116.2)) { val c = at(x, -92.8); if (max((c shr 16) and 255, max((c shr 8) and 255, c and 255)) > 110) return false }
-        return true
+        return false
+    }
+
+    // الصورة الافتراضية (ظل رأس أزرق وعلامة استفهام): L فاتح، D ظل، . حافة أو علامة الاستفهام
+    private val silhouette = arrayOf(
+        "LL.DDDDDD..LL", "LLDDDDDDDD.LL", "LLDDDDDDDDDLL", "L.DDDDDDDDDLL", "LLDDDDDDDDDLL", "L.DDDDDDDDDLL", "LL.DDDDDDD.LL",
+        "LLL.DDDDD.LLL", "LLLL.DDD.LLLL", "LLLL.DDD.LLLL", "LLLLD...DLLLL", "LLLLD...DLLLL", "LLLLD...DLLLL"
+    )
+
+    private fun isGuest(f: RgbFrame, g: TableGeom, cx: Double): Boolean {
+        var light = 0; var lightAll = 0; var shade = 0; var shadeAll = 0
+        for (r in silhouette.indices) for (k in 0..12) {
+            val t = silhouette[r][k]; if (t == '.') continue
+            val c = at(f, g, cx + (k - 6) * 1.306, -92.59 + (r - 6) * 1.306); if (c < 0) return false
+            val rd = (c shr 16) and 255; val gr = (c shr 8) and 255; val b = c and 255
+            if (t == 'L') { lightAll++; if (b > 215 && gr in 145..235 && rd in 35..180 && b - rd > 75) light++ }
+            else { shadeAll++; if (rd < 45 && gr in 100..150 && b in 165..228) shade++ }
+        }
+        // هامش لعصا تمر فوق الصورة. صور اللاعبين الأخرى لا تبلغ 5%
+        return light >= lightAll * 0.5 && shade >= shadeAll * 0.5
+    }
+
+    /**
+     * لاعبان على الهاتف نفسه بلا إنترنت. أربعة شروط معاً: صورتا اللاعبين كلتاهما الصورة الافتراضية، ولا رهان بالعملات بينهما،
+     * ولا فقاعة دردشة، ولا زر كتم الخصم. المباراة على الإنترنت فيها دائماً رهان ودردشة.
+     */
+    private fun isLocal(f: RgbFrame, g: TableGeom): Boolean {
+        if (!isGuest(f, g, -29.5) || !isGuest(f, g, 29.7)) return false
+        fun share(x0: Double, x1: Double, y0: Double, y1: Double, test: (Int, Int, Int) -> Boolean): Double {
+            var on = 0
+            for (i in 0..15) for (j in 0..15) {
+                val c = at(f, g, x0 + (x1 - x0) * i / 15.0, y0 + (y1 - y0) * j / 15.0); if (c < 0) return 1.0
+                if (test((c shr 16) and 255, (c shr 8) and 255, c and 255)) on++
+            }
+            return on / 256.0
+        }
+        val gold = { r: Int, q: Int, b: Int -> r > 160 && q > 110 && b < 95 }
+        return share(-10.4, 10.6, -102.4, -82.4, gold) < 0.09 &&
+            share(-95.2, -87.8, -105.9, -100.6, gold) < 0.15 &&
+            share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } < 0.15
     }
 
     /** خانة: بياض رقمها (0 = فارغة)، اختلافها عن كل لون 1–7، وهل هي مخططة أو تشبه السوداء */

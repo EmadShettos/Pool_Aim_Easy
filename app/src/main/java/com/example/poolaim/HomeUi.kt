@@ -630,7 +630,7 @@ object ProfileUi {
             { openSettings(act, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) })
         permRow("play",
             if (isAr) "التسديد التلقائي في التدريب" else "Auto shot in practice",
-            if (isAr) "اختياري: لمن يريد أن يسدد شيتو بنفسه على طاولة التدريب. لا يعمل في المباريات" else "Optional: lets Cheto take the shot itself on the practice table. Doesn't work in matches",
+            if (isAr) "اختياري: لمن يريد أن يسدد شيتو بنفسه على طاولات التدريب. لا يعمل في المباريات على الإنترنت" else "Optional: lets Cheto take the shot itself on practice tables. Doesn't work in online matches",
             { PracticeHands.isEnabled(act) },
             { showPracticeHands(act) })
 
@@ -653,7 +653,7 @@ object ProfileUi {
         val match = LinearLayout.LayoutParams.MATCH_PARENT
         fun line(s: String, color: Int = HomeTheme.MUTED) = box.addView(text(act, s, 13f, color), LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 10) })
         box.addView(text(act, if (isAr) "التسديد التلقائي في التدريب" else "Auto shot in practice", 18f, HomeTheme.TEXT, true), LinearLayout.LayoutParams(match, wrap))
-        line(if (isAr) "يدير شيتو العصا ويسحبها ويسدد الضربة المقترحة بدلاً منك، على طاولة التدريب فقط. لا يعمل في أي مباراة." else "Cheto turns the cue, pulls it and takes the suggested shot for you, on the practice table only. It doesn't work in any match.")
+        line(if (isAr) "يدير شيتو العصا ويسحبها ويسدد الضربة المقترحة بدلاً منك، على طاولات التدريب فقط: طاولة اللعب وحدك، وطاولة «اللاعب الأول / اللاعب الثاني» بلا إنترنت. لا يعمل في أي مباراة على الإنترنت." else "Cheto turns the cue, pulls it and takes the suggested shot for you, on practice tables only: the solo table, and the offline \"Player 1 / Player 2\" table. It doesn't work in any online match.")
         line(if (isAr) "لذلك يحتاج إذن «إمكانية الوصول» من الهاتف، وهو يسمح بتحريك إصبع على الشاشة. لا نقرأ به محتوى شاشتك ولا كتابتك." else "For that it needs the phone's \"Accessibility\" permission, which allows moving a finger on the screen. We don't use it to read your screen or your typing.")
         line(if (isAr) "المس الشاشة في أي لحظة فيتوقف." else "Touch the screen at any moment and it stops.")
         line(if (isAr) "قد تعتبر اللعبة أي أداة تلعب بدلاً منك مخالفة لشروطها، حتى في التدريب. الاستخدام على مسؤوليتك." else "The game may treat any tool that plays for you as against its terms, even in practice. Use it at your own risk.", 0xFFFBBF24.toInt())

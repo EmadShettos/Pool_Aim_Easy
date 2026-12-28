@@ -719,7 +719,7 @@ class ChetoService : Service() {
             val isAr = Lang.isAr(this)
             val msg = when (why) {
                 AutoShot.Stop.USER -> if (isAr) "توقف التسديد التلقائي لأنك لمست الشاشة. للمتابعة اضغط ⏸ ثم ▶" else "Auto shot stopped because you touched the screen. Tap ⏸ then ▶ to continue"
-                AutoShot.Stop.NOT_PRACTICE -> if (isAr) "التسديد التلقائي يعمل على طاولة التدريب فقط" else "Auto shot works on the practice table only"
+                AutoShot.Stop.NOT_PRACTICE -> if (isAr) "التسديد التلقائي يعمل على طاولات التدريب بلا إنترنت فقط" else "Auto shot works on offline practice tables only"
                 AutoShot.Stop.CANNOT_AIM -> if (isAr) "تعذر ضبط اتجاه العصا، فتوقف التسديد التلقائي" else "Couldn't set the cue direction, so auto shot stopped"
                 AutoShot.Stop.CANNOT_PULL -> if (isAr) "تعذر ضبط قوة السحب، فتوقف التسديد التلقائي" else "Couldn't set the shot power, so auto shot stopped"
                 AutoShot.Stop.REFUSED -> if (isAr) "إذن التسديد التلقائي غير مفعّل. افتح التطبيق ← الإعدادات ← الأذونات" else "The auto shot permission is off. Open the app > Settings > Permissions"

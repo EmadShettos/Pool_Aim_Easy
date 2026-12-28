@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="practice_hands_label">Auto shot in practice</string>
-    <string name="practice_hands_description">Takes the suggested shot for you on the practice table only. It moves a finger on the screen while Cheto is running and you turned the option on. It does not read your screen content and does not work in matches. Touch the screen to stop it.</string>
+    <string name="practice_hands_description">Takes the suggested shot for you on practice tables only. It moves a finger on the screen while Cheto is running and you turned the option on. It does not read your screen content and does not work in online matches. Touch the screen to stop it.</string>
 </resources>
