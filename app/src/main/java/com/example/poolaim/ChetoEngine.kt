@@ -1,6 +1,7 @@
 package com.example.poolaim
 
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -46,8 +47,23 @@ class ChetoEngine {
          * لكل كرة: طول الجزء الموثوق من مسارها (وحدات الطاولة). بعده يتغيّر المسار بفرق تصويب عُشر درجة
          * (حدود دقة قراءة الشاشة)، فيُرسم متقطعاً. لا نهائي = المسار كله موثوق.
          */
-        val trust: DoubleArray = DoubleArray(0)
+        val trust: DoubleArray = DoubleArray(0),
+        /** اقتراح التصويب: الجيب المختار وعلامة السحب وسهم التدوير، أو null */
+        val hint: Hint? = null
     )
+
+    /**
+     * علامات اقتراح التصويب. pocket: الجيب (-1 = لا جيب). hot: التصويب الحالي يُدخل الكرة فعلاً في المحاكاة.
+     * barX/barY: علامة السحب بجانب شريط القوة (بكسلات الالتقاط، NaN = لا تُرسم). pullOk: السحب الحالي عند العلامة.
+     * from/to: اتجاه العصا الآن والاتجاه المطلوب (راديان، NaN = لا سهم). clear: كرات قرب الجيب لا نغطيها (x, y, r).
+     */
+    class Hint(
+        val pocket: Int, val hot: Boolean, val barX: Double, val barY: Double, val pullOk: Boolean,
+        val from: Double, val to: Double, val clear: FloatArray
+    )
+
+    /** حالة الاقتراح (للأيقونة): متوقف، ينتظر تصويباً، يبحث، جاهز، لا ضربة سهلة (أسلم لمس)، لا شيء */
+    enum class Suggest { OFF, WAIT, BUSY, READY, HARD, NONE }
 
     enum class Kind { KEEP, HIDE, SHOW }
 
@@ -64,6 +80,19 @@ class ChetoEngine {
         private set
 
     companion object {
+        /** سهم التدوير: قوس حول البيضاء بهذا النصف قطر (بنصف قطر الكرة)، ولا يُرسم لفرق أصغر من ARC_MIN (راديان) */
+        const val ARC_R = 5.5
+        const val ARC_MIN = 0.05
+        /** يبدأ القوس بعد خط اللعبة بقليل فلا يغطيه (راديان) */
+        fun arcGap(d: Double) = min(0.09, abs(d) / 3)
+
+        /** مركز علامة الجيب ونصف قطرها (بكسلات الالتقاط) */
+        fun pocketMark(g: TableGeom, p: Int): DoubleArray {
+            val x = when (p) { 0, 5 -> -130.8; 1, 4 -> 0.0; else -> 130.8 }
+            val y = (if (p < 3) -1 else 1) * (if (p == 1 || p == 4) 69.8 else 67.3)
+            return doubleArrayOf(g.pxX(x), g.pxY(y), g.ballR * 1.4)
+        }
+
         /**
          * القيمة قبل أول قياس (أول تشغيل على الإطلاق): القوة الفعلية لعصا المبتدئين كما قيست من ضربات حقيقية
          * (سرعة البيضاء الفعلية في أكثر من 30 ضربة على 5 تسجيلات تطابق 640–666 = المستوى 1). بعدها تُحفظ القيمة المقاسة وتُستخدم فور الدخول للطاولة.
@@ -382,6 +411,7 @@ class ChetoEngine {
     fun reset() {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; frozen = null; pullHist.clear(); forceSim = true; sAng = Double.NaN
+        clearShot(); hud = null; clearIds()
         barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; drawPullAt = 0L; dropAt = 0L; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
         spinIcon = null; spinIconAlt = null; spinIconAt = 0L; spinR = 0.0; spinT = 0.0; spinPendN = 0; levelPend = -1; popupAt = 0L; feltBase = 0; dimSince = 0L
     }
@@ -533,11 +563,263 @@ class ChetoEngine {
         return if (now - lastNow > 600L || frozenOver(now) != null) hideNow(now) else keep
     }
 
+    // ---------- اقتراح التصويب (زر ▶ / ⏸، متوقف افتراضياً) ----------
+
+    /** يقترح كرة وجيباً واتجاهاً وقوة لكل وضع. اللاعب هو من يصوّب ويسحب. متوقف = لا يتغير أي شيء */
+    var suggest = false
+        set(v) { if (field != v) { field = v; clearShot(); hud = null; hudAt = 0L; clearIds(); forceSim = true } }
+
+    /** يُستدعى على خيط الرؤية حين يتغير الوضع: يُحسب الاقتراح على خيط آخر ثم يعود بـ setShot بنفس الرقم */
+    var advisor: ((ShotAdvisor.Table, Int) -> Unit)? = null
+
+    private var rawXs = DoubleArray(0); private var rawYs = DoubleArray(0)
+    private var simXs = DoubleArray(0); private var simYs = DoubleArray(0)
+    private var hud: BallTypes.Hud? = null
+    private var hudAt = 0L
+    private var hudBadAt = 0L
+    // أرقام الكرات: متوسط عدة قراءات لكل كرة (خط أو عصا فوق الكرة لحظة لا يغيّر رقمها)
+    private var ids = IntArray(0)
+    private var idBalls: List<SeenBall> = emptyList()
+    private var idSum: List<DoubleArray> = emptyList()
+    private var idN = IntArray(0)
+    private var idAt = 0L
+    private var idHud: List<Int>? = null
+    private var shotId = 0
+    private var shot: ShotAdvisor.Shot? = null
+    private var shotTable: ShotAdvisor.Table? = null
+    private var shotBusy = false
+    private var shotNew = false
+    /** أول لحظة اختلف فيها الوضع عن وضع الاقتراح (يُنتظر حتى يستقر) */
+    private var shotDiffAt = 0L
+    /** آخر خطوط حية كاملة من step، قبل علامات الاقتراح */
+    private var liveFrame: Frame? = null
+
+    val suggestState: Suggest get() = when {
+        !suggest -> Suggest.OFF
+        !shown -> Suggest.WAIT
+        shotBusy || shotTable == null -> Suggest.BUSY
+        shot == null -> Suggest.NONE
+        // لا ضربة مباشرة: أسلم لمس، أو ارتداد/كرة وسيطة (أقل ضماناً)
+        shot!!.pocket < 0 || !shot!!.direct -> Suggest.HARD
+        else -> Suggest.READY
+    }
+
+    private fun clearShot() { shotId++; shot = null; shotTable = null; shotBusy = false; shotNew = false; shotDiffAt = 0L; liveFrame = null }
+
+    /** نتيجة البحث (على خيط الرؤية)، ويُعرض ما ترجعه فوراً: الشاشة الساكنة قد لا ترسل إطاراً جديداً. رقم قديم = تغيّرت الطاولة، فتُهمل */
+    fun setShot(id: Int, s: ShotAdvisor.Shot?): Result {
+        if (id != shotId || !suggest) return keep
+        shot = s; shotBusy = false; shotNew = true
+        return if (canSuggest()) decorate(keep) else keep
+    }
+
+    /** الوضع تغيّر وننتظر استقراره لحظة قبل بحث جديد */
+    val suggestPending: Boolean get() = suggest && shotDiffAt != 0L
+
+    /** يُستدعى بعد لحظة من suggestPending: يبدأ البحث حتى لو لم تصل إطارات جديدة (شاشة ساكنة) */
+    fun suggestTick(now: Long): Result {
+        if (!suggestPending || !canSuggest() || pullingNow || !weakNow.isNaN()) return keep
+        consider(now)
+        return decorate(keep)
+    }
+
+    private fun canSuggest() = frozen == null && !trk && geom != null && shown && cueIdx in balls.indices && liveFrame != null &&
+        rawXs.size == balls.size && simXs.size == balls.size && ids.size == balls.size
+
+    /** علامة الجيب الخضراء تغطي سواده، والمعايرة تتحقق منه: نعيده داكناً في الصورة الملتقطة قبل أي قراءة */
+    private fun hidePocketMark(f: RgbFrame) {
+        fun paint(fr: Frame?) {
+            val h = fr?.hint ?: return
+            if (h.pocket < 0) return
+            val c = pocketMark(fr.geom, h.pocket); val r = c[2] + 3.0
+            for (y in max(0, (c[1] - r).toInt())..min(f.h - 1, (c[1] + r).toInt())) for (x in max(0, (c[0] - r).toInt())..min(f.w - 1, (c[0] + r).toInt())) {
+                if ((x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]) > r * r) continue
+                var skip = false; var i = 0
+                while (i + 2 < h.clear.size) { val dx = x - h.clear[i]; val dy = y - h.clear[i + 1]; if (dx * dx + dy * dy < h.clear[i + 2] * h.clear[i + 2]) skip = true; i += 3 }
+                if (!skip) f.px[y * f.w + x] = 0x0C0A0A
+            }
+        }
+        paint(lastFrame)
+        for ((fr, until) in oldFrames) if (lastNow - until < 200L) paint(fr)
+    }
+
+    private fun clearIds() { ids = IntArray(0); idBalls = emptyList(); idSum = emptyList(); idN = IntArray(0); idAt = 0L; idHud = null }
+
+    /** أرقام الكرات: 8 قراءات لكل كرة (كل 200 ملّي ثانية) ثم تثبت حتى تتغير الكرات */
+    private fun updateIds(f: RgbFrame, g: TableGeom, now: Long) {
+        val R = g.ballR
+        var changed = ids.size != balls.size || ids.getOrNull(cueIdx) != 0 || idHud != hud?.remaining
+        if (idBalls !== balls) {
+            val map = IntArray(balls.size) { i -> idBalls.indexOfFirst { hypot(it.x - balls[i].x, it.y - balls[i].y) < R * 0.9 } }
+            if (map.size != idBalls.size || map.indices.any { map[it] != it }) changed = true
+            val s = idSum; val n = idN
+            idSum = balls.indices.map { if (map[it] >= 0) s[map[it]] else DoubleArray(16) }
+            idN = IntArray(balls.size) { if (map[it] >= 0) n[map[it]] else 0 }
+            idBalls = balls
+        }
+        if (changed || (now - idAt >= 200L && idN.indices.any { it != cueIdx && idN[it] < 8 })) {
+            idAt = now
+            val drawn = lastFrame
+            for (i in balls.indices) {
+                if (i == cueIdx || idN[i] >= 8) continue
+                // تحت أحد خطوطنا الآن: ننتظر قراءة نظيفة (إلا إن لم تُقرأ أبداً)
+                if (idN[i] > 0 && drawn != null && nearDrawn(drawn, balls[i], R * 1.15)) continue
+                val c = BallTypes.costs(f, g, balls[i])
+                for (k in c.indices) idSum[i][k] += c[k]
+                idN[i]++
+            }
+            idHud = hud?.remaining
+            ids = BallTypes.match(balls.indices.map { i -> if (i == cueIdx || idN[i] == 0) null else DoubleArray(16) { k -> idSum[i][k] / idN[i] } }, cueIdx, hud?.remaining)
+        }
+    }
+
+    /** يضيف الاقتراح فوق نتيجة القراءة العادية */
+    private fun advise(r: Result, f: RgbFrame, now: Long): Result {
+        val geo = geom ?: return r
+        if (frozen != null || trk) { liveFrame = null; return r }
+        val pulling = pullingNow || !weakNow.isNaN()
+        val sg = lineGeom(geo, f.w, f.h)
+        // أول إطار تظهر فيه خطوط الدور: قراءة فورية، فقد يكون آخر ما قُرئ خانات دور الخصم
+        val begins = shown && liveFrame == null
+        if (!pulling && (begins || now - hudAt >= 400L)) {
+            hudAt = now
+            val h = BallTypes.readHud(f, sg)
+            if (h?.group != null) {
+                val o = hud
+                if (o == null || o.group != h.group || o.remaining != h.remaining) hud = h
+                hudBadAt = 0L
+            } else if (hud != null && BallTypes.badSlots(f, sg) >= 5) {
+                // لا خانات منذ 3 ثوانٍ: انتقل إلى طاولة التدريب
+                if (hudBadAt == 0L) hudBadAt = now else if (now - hudBadAt > 3000L) { hud = null; hudBadAt = 0L }
+            }
+        }
+        if (!shown || cueIdx !in balls.indices) { liveFrame = null; return r }
+        if (r.kind == Kind.SHOW) liveFrame = r.frame
+        if (liveFrame == null || rawXs.size != balls.size || simXs.size != balls.size) return r
+        if (!pulling) { updateIds(f, geo, now); consider(now) }
+        return if (canSuggest()) decorate(r) else r
+    }
+
+    /** هل تغيّر الوضع عن وضع الاقتراح؟ (كرة تحركت، البيضاء باليد، مجموعة أو عصا أو دوران آخر) إن استقر التغيّر يبدأ بحث جديد */
+    private fun consider(now: Long) {
+        val t = shotTable
+        val grp = hud?.group
+        val under = sTouch || sCush
+        val setup = t != null && t.xs.size == rawXs.size && t.cue == cueIdx && t.group == grp && abs(t.maxV - effectivePower) < 0.5 &&
+            abs(t.spinTop - simSpinT) < 0.03 && abs(t.spinSide - simSpinS) < 0.03
+        fun moved(cueLim: Double, lim: Double) = rawXs.indices.any { hypot(rawXs[it] - t!!.xs[it], rawYs[it] - t.ys[it]) >= (if (it == cueIdx) cueLim else lim) }
+        val same = setup && t!!.ids.contentEquals(ids) && !moved(if (under) 2.6 else 0.5, 0.35)
+        if (same) shotDiffAt = 0L
+        else {
+            if (debugPull && shotDiffAt == 0L) trackDebug?.invoke("shot differs: n ${t?.xs?.size}/${rawXs.size} cue ${t?.cue}/$cueIdx grp ${t?.group}/$grp v ${t?.maxV}/$effectivePower spin ${t?.spinTop}/$simSpinT ${t?.spinSide}/$simSpinS ids ${t?.ids?.toList()}/${ids.toList()} rem ${hud?.remaining} move " +
+                (if (t != null && t.xs.size == rawXs.size) rawXs.indices.joinToString(" ") { "%.2f".format(hypot(rawXs[it] - t.xs[it], rawYs[it] - t.ys[it])) } else "-"))
+            if (shotDiffAt == 0L) shotDiffAt = now
+            val old = shot
+            // كرة زادت أو نقصت أو تحركت، أو البيضاء تُنقل باليد: الاقتراح القديم مرسوم لوضع آخر، فيختفي فوراً
+            if (old != null && !(setup && !moved(2.6, 1.6))) { shotId++; shot = null; shotBusy = true; shotNew = true }
+            if (now - shotDiffAt >= 150L || t == null) {
+                val q = ShotAdvisor.Table(rawXs.copyOf(), rawYs.copyOf(), cueIdx, ids.copyOf(), grp, effectivePower, simSpinT, simSpinS,
+                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx) old ?: t.keep else null)
+                // تصحيح مواضع صغير (كرة قُرئت أدق بعد ابتعاد خط عنها): الاقتراح نفسه يبقى إن كان ما زال ناجحاً
+                val s2 = if (setup && old != null && shot === old && !shotBusy && !moved(0.8, 1.6)) ShotAdvisor.recheck(q, old) else null
+                if (s2 != null) { shotTable = q; shot = s2; shotNew = true; shotDiffAt = 0L }
+                else {
+                    val live = liveFrame; val gone = shotNew || old != null
+                    clearShot(); liveFrame = live
+                    shotTable = q; shotBusy = true; shotNew = gone
+                    advisor?.invoke(q, shotId)
+                }
+            }
+        }
+    }
+
+    /** علامات الاقتراح فوق آخر خطوط حية */
+    private fun decorate(r: Result): Result {
+        val live = liveFrame ?: return r
+        val geo = geom ?: return r
+        val pulling = pullingNow || !weakNow.isNaN()
+        if (r.kind != Kind.SHOW && !shotNew) return r
+        shotNew = false
+        val s = shot
+        val t = shotTable
+        if (s == null || t == null || t.xs.size != balls.size) {
+            // الاقتراح أُلغي ولا جديد من القراءة: نعيد الخطوط الحية مكان خطوطه
+            if (r.kind == Kind.SHOW || lastFrame?.hint == null) return r
+            retireFrame(); lastFrame = live
+            return Result(Kind.SHOW, live)
+        }
+        val by = pullMarkY(s.pull)
+        val bx = if (barX >= 0 && !by.isNaN()) barX.toDouble() else Double.NaN
+        fun hint(pocket: Int, hot: Boolean, ok: Boolean, from: Double, to: Double): Hint {
+            val clear = ArrayList<Float>()
+            if (pocket >= 0) {
+                val c = pocketMark(live.geom, pocket)
+                for (b in balls) if (hypot(b.x - c[0], b.y - c[1]) < c[2] + geo.ballR * 1.3) clear += listOf(b.x.toFloat(), b.y.toFloat(), (geo.ballR * 1.12).toFloat())
+            }
+            return Hint(pocket, hot, bx, by, ok, from, to, clear.toFloatArray())
+        }
+        val out = if (pulling) {
+            // أثناء السحب: الخطوط الحية بالقوة الفعلية، والجيب يمتلئ حين تُدخل هذه القوة الكرة فعلاً
+            val pk = surePocket(t, s, live.pred, simV0)
+            live.with(live.pred, live.skips, live.trust, hint(if (pk >= 0) pk else s.pocket, pk >= 0, abs(simPull - s.pull) <= 0.025, Double.NaN, Double.NaN))
+        } else {
+            val d = angDiff(s.angle, sAng)
+            // قريب من الاتجاه المقترح: نجرب التصويب الحالي نفسه بالقوة المقترحة
+            val near = abs(d) < rad(max(1.5, s.window))
+            val pr = if (near) PoolPhysics.simulateAll(simXs.copyOf(), simYs.copyOf(), cueIdx, cos(sAng), sin(sAng), s.v0, simSpinT, simSpinS) else null
+            val pk = if (pr != null) surePocket(t, s, pr, s.v0) else -1
+            if (pr != null && (pk >= 0 || (s.pocket < 0 && abs(d) < rad(0.6)))) live.with(pr, live.skips, DoubleArray(0), hint(pk, pk >= 0, false, Double.NaN, Double.NaN))
+            else {
+                val keepPaths = s.pred.paths.filter { it.index == cueIdx || it.index == s.first || it.index == s.ball }
+                // خط البيضاء المقترح يبدأ بعيداً عنها قليلاً: خط اللعبة يُقرأ من عند حافتها، فلا يُقرأ خطنا مكانه أبداً.
+                // والكرة قريبة جداً من البيضاء: دائرتنا وخطنا يقعان فوق دائرة اللعبة الصغيرة نفسها فلا تُقرأ، فلا نرسم الدائرة ونبدأ الخط بعدها
+                val R = PoolPhysics.BALL_R
+                val gd = hypot(s.pred.ghostX - t.xs[cueIdx], s.pred.ghostY - t.ys[cueIdx])
+                val tight = gd < 4 * R
+                val pred = PoolPhysics.Prediction(keepPaths, s.pred.firstHit, if (tight) Double.NaN else s.pred.ghostX, if (tight) Double.NaN else s.pred.ghostY, s.pred.time)
+                live.with(pred, DoubleArray(balls.size) { geo.ballR * (if (it != cueIdx) 1.1 else if (tight) gd / R + 2.4 else 2.3) }, DoubleArray(0), hint(s.pocket, false, false, sAng, s.angle))
+            }
+        }
+        if (r.kind != Kind.SHOW) retireFrame()
+        lastFrame = out
+        return Result(Kind.SHOW, out)
+    }
+
+    /**
+     * الجيب الذي تدخله الكرة بهذا التصويب بهامش أمان، أو -1. «تدخل» في المحاكاة لا يكفي: قراءة الاتجاه والسحب من الشاشة لها خطأ صغير.
+     * قيس على 22 ضربة حقيقية: المباشرة دخلت كلها، والتي بعد ارتداد أخطأت 4 منها، وكلها كانت لا تتحمل فرق 0.07 درجة أو 5% من السرعة
+     */
+    private fun surePocket(t: ShotAdvisor.Table, s: ShotAdvisor.Shot, p: PoolPhysics.Prediction, v: Double): Int {
+        val pk = ShotAdvisor.potted(t, p, s.ball)
+        if (pk < 0) return -1
+        fun goes(d: Double, k: Double) =
+            ShotAdvisor.potted(t, PoolPhysics.simulateAll(simXs.copyOf(), simYs.copyOf(), cueIdx, cos(sAng + d), sin(sAng + d), v * k, simSpinT, simSpinS), s.ball) >= 0
+        val bank = ShotAdvisor.banked(p, pk, simXs, simYs)
+        val base = if (bank) 0.08 else 0.04
+        // الاقتراح نفسه: وسط نطاقه الضيق مقبول
+        val m = rad(if (s.window > 0 && pk == s.pocket) min(base, s.window * 0.3) else base)
+        if (!goes(-m, 1.0) || !goes(m, 1.0)) return -1
+        return if (bank && (!goes(0.0, 0.95) || !goes(0.0, 1.05))) -1 else pk
+    }
+
+    private fun Frame.with(p: PoolPhysics.Prediction, sk: DoubleArray, tr: DoubleArray, h: Hint) =
+        Frame(geom, p, cue, capW, capH, colors, sk, keepSegs, keepHalf, keepCircles, tr, h)
+
+    /** موضع رأس العصا داخل شريط القوة عند هذا السحب (بكسلات الالتقاط)، أو NaN إن لم يُعرف الشريط بعد */
+    private fun pullMarkY(p: Double): Double {
+        val rt = restRefTip
+        if (barX < 0 || rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return Double.NaN
+        return rt + p * (barBottom - rt) * barTravel()
+    }
+
+    private fun barTravel() = when (barKind) { 1 -> 0.927; 2 -> 0.989; else -> 0.902 }
+
     /**
      * now: الوقت بالمللي ثانية. frameTime: وقت التقاط الإطار بالثواني (طابع الصورة الدقيق)؛ إن لم يُعطَ يُستخدم now.
      */
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
-        val r = step(f, now, frameTime)
+        if (suggest) hidePocketMark(f)
+        val r = if (suggest) advise(step(f, now, frameTime), f, now) else step(f, now, frameTime)
         val lf = lastFrame
         if (keepAfterShot && shown && lf != null && (pullingNow || !weakNow.isNaN())) {
             if (now - pullFrameAt > 1200L) pullHist.clear()
@@ -871,6 +1153,8 @@ class ChetoEngine {
         // البيضاء ملاصقة للكرة المستهدفة: الدائرة فوقها تحرف قراءة مركزها 3 بكسل (= 2–3 درجات في اتجاه التصادم)،
         // ومركز الدائرة هو موضع البيضاء لحظة التلامس بالضبط
         if (sTouch && !sGx.isNaN()) { xs[cueIdx] = sg.tX(sGx); ys[cueIdx] = sg.tY(sGy) }
+        // للاقتراح: المواضع كما قُرئت، قبل ربطها بالتصويب الحالي
+        if (suggest) { rawXs = xs.copyOf(); rawYs = ys.copyOf(); rawXs[cueIdx] = sg.tX(cue.x); rawYs[cueIdx] = sg.tY(cue.y) }
         val ux = cos(sAng); val uy = sin(sAng)
         if (sMeasured && !sNorm.isNaN() && sObj in 0 until n && !sGx.isNaN()) {
             // نضع الكرة المستهدفة حيث يقول خط اللعبة: على بعد قطر كرة من نقطة التلامس، في اتجاه خط اللعبة.
@@ -885,6 +1169,7 @@ class ChetoEngine {
                 xs[sObj] = sg.tX(ox); ys[sObj] = sg.tY(oy)
             }
         }
+        if (suggest) { simXs = xs; simYs = ys }
         val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
@@ -1150,12 +1435,29 @@ class ChetoEngine {
             if (!p.moved) continue
             if (hypot(g.pxX(p.endX) - b.x, g.pxY(p.endY) - b.y) < lim) return true
         }
+        // دائرة التلامس ورأس السهم في الاقتراح
+        val h = fr.hint
+        if (h != null && !h.to.isNaN()) {
+            if (hypot(g.pxX(fr.pred.ghostX) - b.x, g.pxY(fr.pred.ghostY) - b.y) < lim) return true
+            val c = balls.getOrNull(fr.cue)
+            if (c != null && hypot(c.x + g.ballR * ARC_R * cos(h.to) - b.x, c.y + g.ballR * ARC_R * sin(h.to) - b.y) < max(lim, g.ballR)) return true
+        }
         return false
     }
 
     /** هل يمر أحد مساراتنا المرسومة (أو حلقة توقف) قرب الكرة */
     private fun nearDrawn(fr: Frame, b: SeenBall, lim: Double): Boolean {
         val g = fr.geom
+        val h = fr.hint
+        if (h != null && !h.to.isNaN()) {
+            if (hypot(g.pxX(fr.pred.ghostX) - b.x, g.pxY(fr.pred.ghostY) - b.y) < lim + g.ballR) return true
+            val c = balls.getOrNull(fr.cue)
+            if (c != null) {
+                // القوس: على بُعده عن البيضاء، وبين الاتجاهين
+                val a = atan2(b.y - c.y, b.x - c.x); val d = angDiff(h.to, h.from); val k = angDiff(a, h.from)
+                if (abs(hypot(b.x - c.x, b.y - c.y) - g.ballR * ARC_R) < lim + g.ballR * 0.6 && (k * d >= -0.3 && abs(k) <= abs(d) + 0.35)) return true
+            }
+        }
         for (p in fr.pred.paths) {
             if (!p.moved) continue
             if (hypot(g.pxX(p.endX) - b.x, g.pxY(p.endY) - b.y) < lim + g.ballR) return true
@@ -1234,6 +1536,17 @@ class ChetoEngine {
             // حلقة التوقف
             val ex = fr.geom.pxX(p.endX); val ey = fr.geom.pxY(p.endY)
             for (i in 0 until 40) { val a = i * Math.PI / 20; disc(ex + R * cos(a), ey + R * sin(a), hw) }
+        }
+        // دائرة التلامس وسهم التدوير في الاقتراح
+        val h = fr.hint
+        if (h != null && !h.to.isNaN()) {
+            val gx = fr.geom.pxX(fr.pred.ghostX); val gy = fr.geom.pxY(fr.pred.ghostY)
+            if (!gx.isNaN()) for (i in 0 until 40) { val a = i * Math.PI / 20; disc(gx + R * cos(a), gy + R * sin(a), hw) }
+            val b = balls.getOrNull(fr.cue)
+            if (b != null) {
+                val d = angDiff(h.to, h.from); val rr = R * ARC_R; val n = max(2, (abs(d) * rr / (hw * 0.8)).toInt())
+                if (abs(d) > ARC_MIN) for (i in 0..n) disc(b.x + rr * cos(h.from + d * i / n), b.y + rr * sin(h.from + d * i / n), if (i > n - 5) hw * 3.6 else hw)
+            }
         }
     }
 
@@ -1765,7 +2078,7 @@ class ChetoEngine {
         // رأس العصا داخل الشريط المعروف: الشريط ظاهر فعلاً (لا عصا اللعبة تعبر عموده)
         val tipY = if (barKind == 1) pw.tipRelaxedY else pw.tipY
         if (tipY >= rt - (barBottom - rt) * 0.1 && tipY <= barBottom + 3.0) barSeenAt = now
-        val travel = when (barKind) { 1 -> 0.927; 2 -> 0.989; else -> 0.902 }
+        val travel = barTravel()
         val raw = ((tipY - rt) / ((barBottom - rt) * travel)).coerceIn(0.0, 1.0)
         if (raw > 0.35) weakArm = false
         if (debugPull) trackDebug?.invoke("pull x=${pw.x} tip=$tipY rt=$rt bottom=$barBottom raw=%.3f last=%.3f prev=%.3f".format(raw, lastPull, prevRaw))

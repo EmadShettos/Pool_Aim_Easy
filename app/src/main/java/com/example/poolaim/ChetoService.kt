@@ -79,6 +79,12 @@ class ChetoService : Service() {
         private const val PREF_MARK_UNCERTAIN = "cheto_mark_uncertain"
         /** إبقاء خطوط الضربة بعد الإفلات حتى تقف الكرات (مطفأ افتراضياً) */
         private const val PREF_KEEP_LINES = "cheto_keep_after_shot"
+        /** اقتراح التصويب: ظهور أيقونة ▶ (مطفأ افتراضياً)، ومكانها كنسبة من الشاشة */
+        private const val PREF_SUGGEST = "cheto_suggest"
+        private const val PREF_SUG_X = "cheto_suggest_x"
+        private const val PREF_SUG_Y = "cheto_suggest_y"
+        /** أقصى وقت للبحث عن ضربة */
+        private const val ADVISE_MS = 2500L
 
         @Volatile
         var running = false
@@ -181,6 +187,11 @@ class ChetoService : Service() {
         overlay = null
         fab?.let { v -> runCatching { wm?.removeView(v) } }
         fab = null
+        removeSuggestButton()
+        advId = -1
+        advisorT?.quitSafely()
+        advisorT = null
+        advisorH = null
         worker?.quitSafely()
         worker = null
         workerH = null
@@ -278,6 +289,7 @@ class ChetoService : Service() {
     private var linesText: TextView? = null
     private var uncertainText: TextView? = null
     private var keepText: TextView? = null
+    private var suggestText: TextView? = null
     private var markUncertain = true
     private var keepLines = false
     private var linesOn = true
@@ -415,8 +427,15 @@ class ChetoService : Service() {
             applyKeepLines()
             refreshFab()
         }.apply { maxLines = 2 }
+        // اقتراح التصويب: يُظهر أيقونة ▶ عائمة. الضغط عليها يبدأ الاقتراح، والضغط مرة أخرى يوقفه
+        val sug = chip("") {
+            suggestShown = !suggestShown
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_SUGGEST, suggestShown).apply()
+            if (suggestShown) addSuggestButton() else removeSuggestButton()
+            refreshFab()
+        }
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
-        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8f)) }
+        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
         pnl.addView(full(hint))
         pnl.addView(full(title))
         pnl.addView(gap()); pnl.addView(full(modeRow))
@@ -424,6 +443,7 @@ class ChetoService : Service() {
         pnl.addView(gap()); pnl.addView(full(lines))
         pnl.addView(gap()); pnl.addView(full(uncertain))
         pnl.addView(gap()); pnl.addView(full(keep))
+        pnl.addView(gap()); pnl.addView(full(sug))
         pnl.addView(gap()); pnl.addView(full(stop))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
@@ -435,7 +455,7 @@ class ChetoService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.title = "ChetoMenu"
-        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep; suggestText = sug
         askHintV = hint
         autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         arrangeFab()
@@ -487,6 +507,8 @@ class ChetoService : Service() {
         }
         icon.setOnClickListener { }
         runCatching { w.addView(root, lp) }.onFailure { fab = null }
+        suggestShown = sp.getBoolean(PREF_SUGGEST, false)
+        if (suggestShown) addSuggestButton()
         refreshFab()
         if (askCue && fab != null) main.post { if (panel?.visibility != View.VISIBLE) togglePanel() }
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
@@ -569,6 +591,168 @@ class ChetoService : Service() {
         }
     }
 
+    // ---------- اقتراح التصويب: أيقونة ▶ / ⏸ ----------
+
+    private var suggestShown = false
+    private var suggestBtn: SuggestButton? = null
+    private var suggestLp: WindowManager.LayoutParams? = null
+    // البحث على خيط مستقل بأولوية أقل قليلاً: القراءة والرسم لا يتأخران (أولوية «الخلفية» تحصره أندرويد في جزء صغير من المعالج فيبطؤ)
+    private var advisorT: HandlerThread? = null
+    private var advisorH: Handler? = null
+    @Volatile private var advId = -1
+
+    private fun startAdvisor() {
+        if (advisorT != null) return
+        val t = HandlerThread("cheto-advisor", android.os.Process.THREAD_PRIORITY_DEFAULT + android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE).apply { start() }
+        advisorT = t
+        val h = Handler(t.looper)
+        advisorH = h
+        workerH?.post {
+            engine.advisor = { table, id ->
+                advId = id
+                h.post {
+                    if (advId == id) {
+                        val s = runCatching {
+                            ShotAdvisor.best(table, ADVISE_MS, { SystemClock.uptimeMillis() }) { advId != id }
+                        }.getOrNull()
+                        if (advId == id) workerH?.post { showSuggestion(engine.setShot(id, s)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setSuggest(on: Boolean) {
+        if (on) startAdvisor() else advId = -1
+        workerH?.post {
+            engine.suggest = on
+            showSuggestState()
+        }
+    }
+
+    // على خيط الرؤية فقط: حالة الأيقونة والاهتزاز
+    private var sugState = ChetoEngine.Suggest.OFF
+    private var wasHot = false
+    private var wasPullOk = false
+    private var hotAt = 0L
+    private var sugTicking = false
+    private val sugTick = Runnable {
+        sugTicking = false
+        if (running && engine.suggestPending) showSuggestion(engine.suggestTick(SystemClock.uptimeMillis()))
+    }
+
+    private fun showSuggestion(r: ChetoEngine.Result) {
+        present(r)
+        afterSuggest(r)
+    }
+
+    private fun afterSuggest(r: ChetoEngine.Result) {
+        if (r.kind == ChetoEngine.Kind.SHOW) feel(r.frame?.hint) else if (r.kind == ChetoEngine.Kind.HIDE) feel(null)
+        showSuggestState()
+        if (engine.suggestPending && !sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 170L) }
+    }
+
+    private fun showSuggestState() {
+        val st = engine.suggestState
+        if (st == sugState) return
+        sugState = st
+        main.post { suggestBtn?.state = st }
+    }
+
+    /** اهتزاز خفيف حين يطابق التصويب الاقتراح، وآخر حين يصل السحب إلى العلامة */
+    private fun feel(h: ChetoEngine.Hint?) {
+        val hot = h != null && h.hot && !engine.isPulling
+        val ok = h != null && h.pullOk && h.hot && engine.isPulling
+        val now = SystemClock.uptimeMillis()
+        // التصويب عند حافة النطاق قد يدخل ويخرج منه كل لحظة: اهتزاز واحد يكفي
+        if (hot && !wasHot && now - hotAt > 700L) buzz(18L)
+        if (hot) hotAt = now
+        if (ok && !wasPullOk) buzz(35L)
+        wasHot = h?.hot ?: false
+        wasPullOk = ok
+    }
+
+    private fun buzz(ms: Long) {
+        if (!linesOn) return
+        runCatching {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            v.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    private fun addSuggestButton() {
+        if (suggestBtn != null) return
+        val w = wm ?: return
+        val b = SuggestButton(this)
+        b.contentDescription = if (Lang.isAr(this)) "اقتراح التصويب" else "Shot suggestion"
+        val lp = WindowManager.LayoutParams(
+            dp(46f), dp(46f),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.title = "ChetoSuggest"
+        lp.gravity = Gravity.TOP or Gravity.START
+        suggestBtn = b; suggestLp = lp
+        placeSuggestButton()
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        b.setOnTouchListener { v, e ->
+            val p = suggestLp ?: return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!moved && hypot(dx, dy) > dp(8f)) moved = true
+                    if (moved) {
+                        val real = realSize()
+                        p.x = (startX + dx.roundToInt()).coerceIn(0, (real.x - dp(46f)).coerceAtLeast(0))
+                        p.y = (startY + dy.roundToInt()).coerceIn(0, (real.y - dp(46f)).coerceAtLeast(0))
+                        runCatching { wm?.updateViewLayout(suggestBtn, p) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (moved) {
+                        val real = realSize()
+                        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
+                            .putFloat(PREF_SUG_X, p.x.toFloat() / (real.x - dp(46f)).coerceAtLeast(1))
+                            .putFloat(PREF_SUG_Y, p.y.toFloat() / (real.y - dp(46f)).coerceAtLeast(1)).apply()
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        v.performClick()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        b.setOnClickListener {
+            val on = suggestBtn?.state == ChetoEngine.Suggest.OFF
+            suggestBtn?.state = if (on) ChetoEngine.Suggest.WAIT else ChetoEngine.Suggest.OFF
+            setSuggest(on)
+        }
+        runCatching { w.addView(b, lp) }.onFailure { suggestBtn = null; suggestLp = null }
+    }
+
+    /** مكانها كنسبة من الشاشة (يبقى صحيحاً بعد التدوير). الافتراضي: أسفل اليمين */
+    private fun placeSuggestButton() {
+        val p = suggestLp ?: return
+        val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+        val real = realSize()
+        p.x = (sp.getFloat(PREF_SUG_X, 1f).coerceIn(0f, 1f) * (real.x - dp(46f)).coerceAtLeast(0)).roundToInt()
+        // قبل أن يحركها المستخدم: لا تقع فوق أيقونة شيتو إن كانت أسفل اليمين أيضاً
+        val first = if (fabRight && kotlin.math.abs(fabYFrac - 0.76f) < 0.17f) fabYFrac - 0.18f else 0.76f
+        p.y = (sp.getFloat(PREF_SUG_Y, first).coerceIn(0f, 1f) * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
+        if (suggestBtn?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(suggestBtn, p) }
+    }
+
+    private fun removeSuggestButton() {
+        setSuggest(false)
+        suggestBtn?.let { v -> runCatching { wm?.removeView(v) } }
+        suggestBtn = null
+        suggestLp = null
+    }
+
     private fun refreshFab() {
         val isAr = Lang.isAr(this)
         val manual = powerMode in 1..10
@@ -605,6 +789,15 @@ class ChetoService : Service() {
             if (isAr) "إبقاء الخطوط بعد التسديدة: لا" else "Keep lines after the shot: off"
         }
         paint(keepText, keepLines)
+        suggestText?.text = if (suggestShown) {
+            if (isAr) "اقتراح التصويب: نعم" else "Shot suggestion: on"
+        } else {
+            if (isAr) "اقتراح التصويب: لا" else "Shot suggestion: off"
+        }
+        paint(suggestText, suggestShown)
+        // أول تشغيل: الشرح ظاهر، فنخفي الخيارات الثانوية كي لا تخرج القائمة من الشاشة
+        val first = askHintV?.visibility == View.VISIBLE
+        for (v in listOf(uncertainText, keepText, suggestText)) v?.visibility = if (first) View.GONE else View.VISIBLE
     }
 
     // ---------- التقاط الشاشة ----------
@@ -647,6 +840,7 @@ class ChetoService : Service() {
             if (p.x != realW || p.y != realH) {
                 // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
                 arrangeFab()
+                placeSuggestButton()
                 val vd = vdisplay
                 if (vd != null) {
                     realW = p.x; realH = p.y
@@ -723,6 +917,7 @@ class ChetoService : Service() {
         tableSeen = engine.hasTable
         if (tableSeen) lastTableAt = now
         present(r)
+        if (engine.suggest) afterSuggest(r)
         // الخطوط مثبتة بعد التسديدة: مراقبة دورية حتى لو توقفت الإطارات (شاشة ساكنة)
         if (engine.isFrozen && !ticking) { ticking = true; workerH?.postDelayed(frozenTick, 200L) }
     }
@@ -768,6 +963,10 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
     private val path = Path()
     private val pathDash = Path()
     private val keepOut = Path()
+    // علامات اقتراح التصويب
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val markLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val markPath = Path()
 
     fun show(f: ChetoEngine.Frame?, rw: Int, rh: Int) {
         fr = f; realW = rw; realH = rh
@@ -826,6 +1025,23 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
             keepOut.addCircle(kc[i] * sx - ox, kc[i + 1] * sy - oy, kc[i + 2] * sx, Path.Direction.CW)
             i += 3
         }
+        // الجيب المختار: إطار أخضر، ويمتلئ حين يُدخل التصويب الحالي الكرة فعلاً. تحت الخطوط، ولا يغطي كرة قريبة منه
+        val hint = f.hint
+        if (hint != null && hint.pocket >= 0) {
+            val pc = pocketAt(g, hint.pocket)
+            val hx = px(pc[0]); val hy = py(pc[1]); val hr = rPx * 1.4f
+            markPath.reset()
+            var j = 0
+            while (j + 2 < hint.clear.size) { markPath.addCircle(hint.clear[j] * sx - ox, hint.clear[j + 1] * sy - oy, hint.clear[j + 2] * sx, Path.Direction.CW); j += 3 }
+            val cut = !markPath.isEmpty
+            if (cut) { c.save(); c.clipOutPath(markPath) }
+            mark.color = if (hint.hot) 0xFF16A34A.toInt() else 0x5916A34A
+            c.drawCircle(hx, hy, hr, mark)
+            markLine.color = if (hint.hot) 0xFFBBF7D0.toInt() else 0xFF22C55E.toInt()
+            markLine.strokeWidth = ring.strokeWidth
+            c.drawCircle(hx, hy, hr, markLine)
+            if (cut) c.restore()
+        }
         val clipped = !keepOut.isEmpty
         if (clipped) {
             c.save()
@@ -883,6 +1099,66 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
             val sure = trustPx >= walked
             c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, if (sure) ring else ringDash)
         }
+        // الاتجاه المقترح: دائرة موضع البيضاء عند التلامس، وسهم يبيّن إلى أين تُدار العصا
+        if (hint != null && !hint.to.isNaN()) {
+            markLine.color = 0xFF4ADE80.toInt()
+            markLine.strokeWidth = ring.strokeWidth
+            if (!f.pred.ghostX.isNaN()) c.drawCircle(px(f.pred.ghostX), py(f.pred.ghostY), rPx, markLine)
+            var d = hint.to - hint.from
+            while (d > Math.PI) d -= 2 * Math.PI
+            while (d < -Math.PI) d += 2 * Math.PI
+            val cue = f.pred.paths.firstOrNull { it.index == f.cue }?.legs?.firstOrNull()
+            if (kotlin.math.abs(d) > ChetoEngine.ARC_MIN && cue != null && cue.size >= 2) {
+                val qx = px(cue[0]); val qy = py(cue[1]); val rr = rPx * ChetoEngine.ARC_R.toFloat()
+                val n = max(2, (kotlin.math.abs(d) * 28).toInt())
+                markPath.reset()
+                val gap = ChetoEngine.arcGap(d) * (if (d > 0) 1 else -1)
+                for (k in 0..n) {
+                    val a = hint.from + gap + (d - gap) * k / n
+                    val ax = qx + rr * kotlin.math.cos(a).toFloat(); val ay = qy + rr * kotlin.math.sin(a).toFloat()
+                    if (k == 0) markPath.moveTo(ax, ay) else markPath.lineTo(ax, ay)
+                }
+                c.drawPath(markPath, markLine)
+                // رأس السهم على اتجاه الدوران
+                val s = if (d > 0) 1f else -1f
+                val ca = kotlin.math.cos(hint.to).toFloat(); val sa = kotlin.math.sin(hint.to).toFloat()
+                val tx = -sa * s; val ty = ca * s
+                val ex = qx + rr * ca; val ey = qy + rr * sa; val hs = rPx * 0.95f
+                markPath.reset()
+                markPath.moveTo(ex + tx * hs * 0.4f, ey + ty * hs * 0.4f)
+                markPath.lineTo(ex - tx * hs + ca * hs * 0.8f, ey - ty * hs + sa * hs * 0.8f)
+                markPath.lineTo(ex - tx * hs - ca * hs * 0.8f, ey - ty * hs - sa * hs * 0.8f)
+                markPath.close()
+                mark.color = 0xFF4ADE80.toInt()
+                c.drawPath(markPath, mark)
+            }
+        }
         if (clipped) c.restore()
+        // علامة السحب: مثلثان على جانبي شريط القوة، خارج مجراه (رأس العصا داخله يُقرأ منه مقدار السحب)
+        if (hint != null && !hint.barX.isNaN() && !hint.barY.isNaN()) {
+            val bx = (hint.barX * sx).toFloat() - ox; val by = (hint.barY * sy).toFloat() - oy
+            val k = if (hint.pullOk) 1.35f else 1f
+            mark.color = if (hint.pullOk) 0xFFBBF7D0.toInt() else 0xFF22C55E.toInt()
+            for (s in intArrayOf(-1, 1)) {
+                val tip = bx + s * rPx * BAR_GAP
+                markPath.reset()
+                markPath.moveTo(tip, by)
+                markPath.lineTo(tip + s * rPx * 1.15f * k, by - rPx * 0.75f * k)
+                markPath.lineTo(tip + s * rPx * 1.15f * k, by + rPx * 0.75f * k)
+                markPath.close()
+                c.drawPath(markPath, mark)
+            }
+        }
+    }
+
+    /** مركز علامة الجيب (وحدات الطاولة)، نفس ترتيب جيوب المحاكاة */
+    private fun pocketAt(g: TableGeom, p: Int): DoubleArray {
+        val m = ChetoEngine.pocketMark(g, p)
+        return doubleArrayOf(g.tX(m[0]), g.tY(m[1]))
+    }
+
+    private companion object {
+        /** بُعد رأس المثلث عن محور شريط القوة (بنصف قطر الكرة) */
+        const val BAR_GAP = 2.45f
     }
 }
