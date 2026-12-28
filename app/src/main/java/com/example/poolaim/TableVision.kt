@@ -1018,11 +1018,17 @@ object TableVision {
      * نعدّ في كل عمود البكسلات بلون العصا التي ليس على جانبيها (±0.55 نصف قطر) لون العصا: العصا ضيقة،
      * أما الأسهم الفاتحة المرسومة في الشريط الأصفر/البرتقالي فعريضة. ثم منتصف الأعمدة القوية (لا حافة العصا).
      */
+    /**
+     * أقرب بعد ممكن لشريط القوة عن منتصف الطاولة (وحدات الطاولة). مقيس من 51 تسجيلاً و15 صورة طاولة، بكل أنواع الشريط يميناً
+     * ويساراً: منتصف الشريط عند 170..175 دائماً. وما قبل ذلك ليس شريطاً: إطار الطاولة الخشبي حتى 141.5، ومجرى الكرات الساقطة 148..160.
+     * كان البحث يشمل طرف الإطار (138..141)، فعلى طاولة إطارها خشب فاتح يُؤخذ طرف الإطار مكان الشريط حين يغيب الشريط في دور الخصم
+     */
+    private const val BAR_MIN = 161.0
+
     /** أعمدة الشاشة خارج الطاولة حيث قد يكون شريط القوة: يسارها أو يمينها (إعداد «مكان شريط قوة الضربة» في اللعبة) */
     private fun barColumns(f: RgbFrame, g: TableGeom): IntArray {
-        val R = g.ballR
-        val x1 = (g.left - R * 3).toInt().coerceIn(0, f.w)
-        val x2 = (g.right + R * 3).toInt().coerceIn(0, f.w)
+        val x1 = g.pxX(-BAR_MIN).toInt().coerceIn(0, f.w)
+        val x2 = g.pxX(BAR_MIN).toInt().coerceIn(0, f.w)
         val out = IntArray(max(0, x1) + max(0, f.w - x2))
         var k = 0
         for (x in 0 until x1) out[k++] = x
@@ -1031,8 +1037,7 @@ object TableVision {
     }
 
     private fun barColumn(f: RgbFrame, g: TableGeom, x: Int): Boolean {
-        val R = g.ballR
-        return x in 0 until f.w && (x < g.left - R * 3 || x >= g.right + R * 3)
+        return x in 0 until f.w && (x < g.pxX(-BAR_MIN) || x >= g.pxX(BAR_MIN))
     }
 
     fun findPowerBarX(f: RgbFrame, g: TableGeom): Int {
@@ -1082,7 +1087,8 @@ object TableVision {
         val cx = centre(bx)
         val top = runTop[bx]
         val maxW = max(6, (R * 0.9).toInt())
-        var y = max(0, top - (R * 1.2).toInt())
+        // (بين الرأس الأبيض والخشب حلقة سوداء ≈ 1.1 نصف قطر: هامش يكفي كل أحجام الشاشات)
+        var y = max(0, top - (R * 1.9).toInt())
         while (y <= min(f.h - 1, top + (R * 0.3).toInt())) {
             val c = f.px[y * f.w + cx]
             if (sat(c) <= 70 && value(c) >= 180) {

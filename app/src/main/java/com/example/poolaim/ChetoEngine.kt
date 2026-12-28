@@ -705,11 +705,13 @@ class ChetoEngine {
         val c = balls.getOrNull(cueIdx) ?: return null
         val pulling = pullingNow || !weakNow.isNaN()
         val rest = restRefTip
+        val grip = if (barKind == 2) sliderHalf() else 0.0
         return AutoShot.Look(
             now, practiceAuto && practiceRun >= 3 && now - practiceSeenAt < 3000L,
             shown && !trk && frozen == null && !sAng.isNaN(), pulling, sAng, if (pulling) simPull else 0.0,
             if (shotBusy) null else shot, shotId, sureNow, g, c.x, c.y,
-            if (barX >= 0) barX.toDouble() else Double.NaN, rest, rest + (barBottom - rest) * barTravel(), blocked,
+            // شريط التمرير: الإصبع يمسك منتصف المقبض، لا حافته
+            if (barX >= 0) barX.toDouble() else Double.NaN, rest + grip, rest + grip + (barBottom - rest) * barTravel(), blocked,
             aimless && !trk && frozen == null, choosing, if (rule().call) marks.pocket else -2
         )
     }
@@ -1042,12 +1044,18 @@ class ChetoEngine {
     private fun Frame.with(p: PoolPhysics.Prediction, sk: DoubleArray, tr: DoubleArray, h: Hint) =
         Frame(geom, p, cue, capW, capH, colors, sk, keepSegs, keepHalf, keepCircles, tr, h)
 
-    /** موضع رأس العصا داخل شريط القوة عند هذا السحب (بكسلات الالتقاط)، أو NaN إن لم يُعرف الشريط بعد */
+    /**
+     * موضع العلامة بجانب شريط القوة عند هذا السحب (بكسلات الالتقاط)، أو NaN إن لم يُعرف الشريط بعد: عند رأس العصا في الشريط الحديث
+     * والكلاسيكي، وعند منتصف المقبض (السهم المرسوم عليه) في شريط التمرير
+     */
     private fun pullMarkY(p: Double): Double {
         val rt = restRefTip
         if (barX < 0 || rt.isNaN() || barBottom.isNaN() || barBottom - rt < 5.0) return Double.NaN
-        return rt + p * (barBottom - rt) * barTravel()
+        return rt + p * (barBottom - rt) * barTravel() + (if (barKind == 2) sliderHalf() else 0.0)
     }
+
+    /** نصف ارتفاع مقبض شريط التمرير (بكسلات الالتقاط)؛ القراءة تعطي حافته العليا */
+    private fun sliderHalf() = (geom?.ballR ?: 0.0) * 2.0
 
     private fun barTravel() = when (barKind) { 1 -> 0.927; 2 -> 0.989; else -> 0.902 }
 
