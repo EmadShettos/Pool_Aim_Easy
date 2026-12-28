@@ -55,6 +55,20 @@
                 android:value="On-screen aiming overlay that must stay visible above the game window while in use" />
         </service>
 
+        <!-- اختياري: التسديد التلقائي على طاولة التدريب فقط. يعمل بعد أن يفعّله المستخدم بنفسه من إعدادات الهاتف -->
+        <service
+            android:name=".PracticeHands"
+            android:exported="true"
+            android:label="@string/practice_hands_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/practice_hands" />
+        </service>
+
         <receiver
             android:name=".AppUpdateReceiver"
             android:enabled="true"

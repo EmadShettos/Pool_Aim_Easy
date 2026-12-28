@@ -56,10 +56,11 @@ class ChetoEngine {
      * علامات اقتراح التصويب. pocket: الجيب (-1 = لا جيب). hot: التصويب الحالي يُدخل الكرة فعلاً في المحاكاة.
      * barX/barY: علامة السحب بجانب شريط القوة (بكسلات الالتقاط، NaN = لا تُرسم). pullOk: السحب الحالي عند العلامة.
      * from/to: اتجاه العصا الآن والاتجاه المطلوب (راديان، NaN = لا سهم). clear: كرات قرب الجيب لا نغطيها (x, y, r).
+     * tap: طاولة الجيب المحدد، واللاعب لم يختر هذا الجيب في اللعبة بعد.
      */
     class Hint(
         val pocket: Int, val hot: Boolean, val barX: Double, val barY: Double, val pullOk: Boolean,
-        val from: Double, val to: Double, val clear: FloatArray
+        val from: Double, val to: Double, val clear: FloatArray, val tap: Boolean = false
     )
 
     /** حالة الاقتراح (للأيقونة): متوقف، ينتظر تصويباً، يبحث، جاهز، لا ضربة سهلة (أسلم لمس)، لا شيء */
@@ -411,7 +412,7 @@ class ChetoEngine {
     fun reset() {
         trk = false
         geom = null; balls = emptyList(); cueIdx = -1; cueOnLine = false; shown = false; frozen = null; pullHist.clear(); forceSim = true; sAng = Double.NaN
-        clearShot(); hud = null; clearIds()
+        clearShot(); clearRules(); clearIds()
         barX = -1; clearRestRef(); prevRaw = Double.NaN; drawPull = 1.0; drawPullAt = 0L; dropAt = 0L; pullOk = false; weakArm = false; weakNow = Double.NaN; weakPrev = Double.NaN
         spinIcon = null; spinIconAlt = null; spinIconAt = 0L; spinR = 0.0; spinT = 0.0; spinPendN = 0; levelPend = -1; popupAt = 0L; feltBase = 0; dimSince = 0L
     }
@@ -567,7 +568,7 @@ class ChetoEngine {
 
     /** يقترح كرة وجيباً واتجاهاً وقوة لكل وضع. اللاعب هو من يصوّب ويسحب. متوقف = لا يتغير أي شيء */
     var suggest = false
-        set(v) { if (field != v) { field = v; clearShot(); hud = null; hudAt = 0L; clearIds(); forceSim = true } }
+        set(v) { if (field != v) { field = v; clearShot(); clearRules(); clearIds(); forceSim = true } }
 
     /** يُستدعى على خيط الرؤية حين يتغير الوضع: يُحسب الاقتراح على خيط آخر ثم يعود بـ setShot بنفس الرقم */
     var advisor: ((ShotAdvisor.Table, Int) -> Unit)? = null
@@ -577,6 +578,26 @@ class ChetoEngine {
     private var hud: BallTypes.Hud? = null
     private var hudAt = 0L
     private var hudBadAt = 0L
+    /** صف كرات لعبة 9 (أو 10) كرات، بدل خانات اللاعبين */
+    private var row: BallTypes.Row? = null
+    private var marks = BallTypes.Marks(-1, false)
+    private var marksAt = 0L
+    // قواعد هذه الطاولة كما ظهرت حتى الآن، للسوداء ([1]) ولغيرها ([0]): اختيار الجيب، والارتداد الإلزامي
+    private val callSeen = BooleanArray(2)
+    private val bankSeen = BooleanArray(2)
+
+    private fun clearRules() {
+        hud = null; row = null; hudAt = 0L; hudBadAt = 0L; marks = BallTypes.Marks(-1, false); marksAt = 0L
+        callSeen.fill(false); bankSeen.fill(false)
+    }
+
+    /** أرقام الكرات الباقية على الطاولة، أو null إن لم تُعرف */
+    private val leftIds: List<Int>? get() = row?.remaining ?: hud?.remaining
+
+    private fun rule(): ShotAdvisor.Rule {
+        val k = if (row == null && hud?.group == BallTypes.Group.BLACK) 1 else 0
+        return ShotAdvisor.Rule(row?.n ?: 0, callSeen[k], marks.pocket, bankSeen[k])
+    }
     // أرقام الكرات: متوسط عدة قراءات لكل كرة (خط أو عصا فوق الكرة لحظة لا يغيّر رقمها)
     private var ids = IntArray(0)
     private var idBalls: List<SeenBall> = emptyList()
@@ -604,7 +625,32 @@ class ChetoEngine {
         else -> Suggest.READY
     }
 
-    private fun clearShot() { shotId++; shot = null; shotTable = null; shotBusy = false; shotNew = false; shotDiffAt = 0L; liveFrame = null }
+    private fun clearShot() { shotId++; shot = null; shotTable = null; shotBusy = false; shotNew = false; shotDiffAt = 0L; liveFrame = null; sureNow = false }
+
+    // ---------- التسديد التلقائي: طاولة التدريب فقط ----------
+
+    /** مفعّل: تُفحص أزرار طاولة التدريب في كل صورة. مطفأ (الافتراضي) = لا يتغير أي شيء */
+    var practiceAuto = false
+        set(v) { if (field != v) { field = v; practiceRun = 0 } }
+    /** عدد الصور المتتالية التي ظهرت فيها أزرار طاولة التدريب كاملة */
+    private var practiceRun = 0
+    private var practiceSeenAt = 0L
+    /** التصويب الحالي يُدخل كرة بهامش أمان (كما يمتلئ الجيب بالأخضر) */
+    private var sureNow = false
+
+    /** ما يراه التسديد التلقائي الآن، أو null إن لم تُقرأ الطاولة. الشاشة الساكنة لا ترسل صوراً جديدة، فآخر صورة تبقى صحيحة */
+    fun autoLook(now: Long, blocked: List<DoubleArray>): AutoShot.Look? {
+        val g = geom ?: return null
+        val c = balls.getOrNull(cueIdx) ?: return null
+        val pulling = pullingNow || !weakNow.isNaN()
+        val rest = restRefTip
+        return AutoShot.Look(
+            now, practiceAuto && practiceRun >= 3 && now - practiceSeenAt < 3000L,
+            shown && !trk && frozen == null && !sAng.isNaN(), pulling, sAng, if (pulling) simPull else 0.0,
+            if (shotBusy) null else shot, shotId, sureNow, g, c.x, c.y,
+            if (barX >= 0) barX.toDouble() else Double.NaN, rest, rest + (barBottom - rest) * barTravel(), blocked
+        )
+    }
 
     /** نتيجة البحث (على خيط الرؤية)، ويُعرض ما ترجعه فوراً: الشاشة الساكنة قد لا ترسل إطاراً جديداً. رقم قديم = تغيّرت الطاولة، فتُهمل */
     fun setShot(id: Int, s: ShotAdvisor.Shot?): Result {
@@ -648,7 +694,7 @@ class ChetoEngine {
     /** أرقام الكرات: 8 قراءات لكل كرة (كل 200 ملّي ثانية) ثم تثبت حتى تتغير الكرات */
     private fun updateIds(f: RgbFrame, g: TableGeom, now: Long) {
         val R = g.ballR
-        var changed = ids.size != balls.size || ids.getOrNull(cueIdx) != 0 || idHud != hud?.remaining
+        var changed = ids.size != balls.size || ids.getOrNull(cueIdx) != 0 || idHud != leftIds
         if (idBalls !== balls) {
             val map = IntArray(balls.size) { i -> idBalls.indexOfFirst { hypot(it.x - balls[i].x, it.y - balls[i].y) < R * 0.9 } }
             if (map.size != idBalls.size || map.indices.any { map[it] != it }) changed = true
@@ -668,8 +714,8 @@ class ChetoEngine {
                 for (k in c.indices) idSum[i][k] += c[k]
                 idN[i]++
             }
-            idHud = hud?.remaining
-            ids = BallTypes.match(balls.indices.map { i -> if (i == cueIdx || idN[i] == 0) null else DoubleArray(16) { k -> idSum[i][k] / idN[i] } }, cueIdx, hud?.remaining)
+            idHud = leftIds
+            ids = BallTypes.match(balls.indices.map { i -> if (i == cueIdx || idN[i] == 0) null else DoubleArray(16) { k -> idSum[i][k] / idN[i] } }, cueIdx, leftIds)
         }
     }
 
@@ -684,14 +730,31 @@ class ChetoEngine {
         if (!pulling && (begins || now - hudAt >= 400L)) {
             hudAt = now
             val h = BallTypes.readHud(f, sg)
+            val nine = if (h?.group == null) BallTypes.readRow(f, sg) else null
             if (h?.group != null) {
                 val o = hud
                 if (o == null || o.group != h.group || o.remaining != h.remaining) hud = h
-                hudBadAt = 0L
-            } else if (hud != null && BallTypes.badSlots(f, sg) >= 5) {
+                row = null; hudBadAt = 0L
+                // بداية مباراة جديدة: قد تكون طاولة بقواعد أخرى
+                if (h.group == BallTypes.Group.OPEN) { callSeen.fill(false); bankSeen.fill(false) }
+            } else if (nine != null) {
+                val o = row
+                if (o == null || o.n != nine.n || o.remaining != nine.remaining) row = nine
+                hud = null; hudBadAt = 0L
+                if (nine.remaining.size == nine.n) { callSeen.fill(false); bankSeen.fill(false) }
+            } else if ((hud != null || row != null) && BallTypes.badSlots(f, sg) >= 5) {
                 // لا خانات منذ 3 ثوانٍ: انتقل إلى طاولة التدريب
-                if (hudBadAt == 0L) hudBadAt = now else if (now - hudBadAt > 3000L) { hud = null; hudBadAt = 0L }
+                if (hudBadAt == 0L) hudBadAt = now else if (now - hudBadAt > 3000L) clearRules()
             }
+        }
+        // الجيب الذي اختاره اللاعب في اللعبة، والوسائد المضاءة (الارتداد الإلزامي)
+        if (shown && !pulling && (begins || now - marksAt >= 200L)) {
+            marksAt = now
+            marks = BallTypes.readMarks(f, sg)
+            val k = if (row == null && hud?.group == BallTypes.Group.BLACK) 1 else 0
+            // ما يلزم لغير السوداء يلزم للسوداء أيضاً، لا العكس
+            if (marks.pocket >= 0) for (i in k..1) callSeen[i] = true
+            if (marks.bank) for (i in k..1) bankSeen[i] = true
         }
         if (!shown || cueIdx !in balls.indices) { liveFrame = null; return r }
         if (r.kind == Kind.SHOW) liveFrame = r.frame
@@ -704,14 +767,17 @@ class ChetoEngine {
     private fun consider(now: Long) {
         val t = shotTable
         val grp = hud?.group
+        val rl = rule()
         val under = sTouch || sCush
+        // اللاعب اختار الجيب المقترح نفسه: ليس وضعاً جديداً
+        val pocketOk = t != null && (t.rule.called == rl.called || rl.called < 0 || shot?.pocket == rl.called)
         val setup = t != null && t.xs.size == rawXs.size && t.cue == cueIdx && t.group == grp && abs(t.maxV - effectivePower) < 0.5 &&
-            abs(t.spinTop - simSpinT) < 0.03 && abs(t.spinSide - simSpinS) < 0.03
+            abs(t.spinTop - simSpinT) < 0.03 && abs(t.spinSide - simSpinS) < 0.03 && t.rule.nine == rl.nine && t.rule.bank == rl.bank && pocketOk
         fun moved(cueLim: Double, lim: Double) = rawXs.indices.any { hypot(rawXs[it] - t!!.xs[it], rawYs[it] - t.ys[it]) >= (if (it == cueIdx) cueLim else lim) }
-        val same = setup && t!!.ids.contentEquals(ids) && !moved(if (under) 2.6 else 0.5, 0.35)
+        val same = setup && t!!.rule == rl && t.ids.contentEquals(ids) && !moved(if (under) 2.6 else 0.5, 0.35)
         if (same) shotDiffAt = 0L
         else {
-            if (debugPull && shotDiffAt == 0L) trackDebug?.invoke("shot differs: n ${t?.xs?.size}/${rawXs.size} cue ${t?.cue}/$cueIdx grp ${t?.group}/$grp v ${t?.maxV}/$effectivePower spin ${t?.spinTop}/$simSpinT ${t?.spinSide}/$simSpinS ids ${t?.ids?.toList()}/${ids.toList()} rem ${hud?.remaining} move " +
+            if (debugPull && shotDiffAt == 0L) trackDebug?.invoke("shot differs: n ${t?.xs?.size}/${rawXs.size} cue ${t?.cue}/$cueIdx grp ${t?.group}/$grp v ${t?.maxV}/$effectivePower spin ${t?.spinTop}/$simSpinT ${t?.spinSide}/$simSpinS ids ${t?.ids?.toList()}/${ids.toList()} rem $leftIds rule ${t?.rule}/$rl move " +
                 (if (t != null && t.xs.size == rawXs.size) rawXs.indices.joinToString(" ") { "%.2f".format(hypot(rawXs[it] - t.xs[it], rawYs[it] - t.ys[it])) } else "-"))
             if (shotDiffAt == 0L) shotDiffAt = now
             val old = shot
@@ -719,7 +785,7 @@ class ChetoEngine {
             if (old != null && !(setup && !moved(2.6, 1.6))) { shotId++; shot = null; shotBusy = true; shotNew = true }
             if (now - shotDiffAt >= 150L || t == null) {
                 val q = ShotAdvisor.Table(rawXs.copyOf(), rawYs.copyOf(), cueIdx, ids.copyOf(), grp, effectivePower, simSpinT, simSpinS,
-                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx) old ?: t.keep else null)
+                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx && t.rule.nine == rl.nine && t.rule.bank == rl.bank) old ?: t.keep else null, rl)
                 // تصحيح مواضع صغير (كرة قُرئت أدق بعد ابتعاد خط عنها): الاقتراح نفسه يبقى إن كان ما زال ناجحاً
                 val s2 = if (setup && old != null && shot === old && !shotBusy && !moved(0.8, 1.6)) ShotAdvisor.recheck(q, old) else null
                 if (s2 != null) { shotTable = q; shot = s2; shotNew = true; shotDiffAt = 0L }
@@ -756,11 +822,12 @@ class ChetoEngine {
                 val c = pocketMark(live.geom, pocket)
                 for (b in balls) if (hypot(b.x - c[0], b.y - c[1]) < c[2] + geo.ballR * 1.3) clear += listOf(b.x.toFloat(), b.y.toFloat(), (geo.ballR * 1.12).toFloat())
             }
-            return Hint(pocket, hot, bx, by, ok, from, to, clear.toFloatArray())
+            return Hint(pocket, hot, bx, by, ok, from, to, clear.toFloatArray(), pocket >= 0 && t.rule.call && t.rule.called != pocket)
         }
         val out = if (pulling) {
             // أثناء السحب: الخطوط الحية بالقوة الفعلية، والجيب يمتلئ حين تُدخل هذه القوة الكرة فعلاً
             val pk = surePocket(t, s, live.pred, simV0)
+            sureNow = pk >= 0
             live.with(live.pred, live.skips, live.trust, hint(if (pk >= 0) pk else s.pocket, pk >= 0, abs(simPull - s.pull) <= 0.025, Double.NaN, Double.NaN))
         } else {
             val d = angDiff(s.angle, sAng)
@@ -768,6 +835,7 @@ class ChetoEngine {
             val near = abs(d) < rad(max(1.5, s.window))
             val pr = if (near) PoolPhysics.simulateAll(simXs.copyOf(), simYs.copyOf(), cueIdx, cos(sAng), sin(sAng), s.v0, simSpinT, simSpinS) else null
             val pk = if (pr != null) surePocket(t, s, pr, s.v0) else -1
+            sureNow = pk >= 0
             if (pr != null && (pk >= 0 || (s.pocket < 0 && abs(d) < rad(0.6)))) live.with(pr, live.skips, DoubleArray(0), hint(pk, pk >= 0, false, Double.NaN, Double.NaN))
             else {
                 val keepPaths = s.pred.paths.filter { it.index == cueIdx || it.index == s.first || it.index == s.ball }
@@ -820,6 +888,11 @@ class ChetoEngine {
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
         if (suggest) hidePocketMark(f)
         val r = if (suggest) advise(step(f, now, frameTime), f, now) else step(f, now, frameTime)
+        if (practiceAuto) {
+            val g = geom
+            practiceRun = if (suggest && g != null && BallTypes.isPractice(f, lineGeom(g, f.w, f.h))) min(practiceRun + 1, 1000) else 0
+            practiceSeenAt = now
+        }
         val lf = lastFrame
         if (keepAfterShot && shown && lf != null && (pullingNow || !weakNow.isNaN())) {
             if (now - pullFrameAt > 1200L) pullHist.clear()

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- أقل صلاحية ممكنة: حركات إصبع فقط. لا أحداث، ولا قراءة لمحتوى الشاشة -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/practice_hands_description"
+    android:notificationTimeout="1000" />

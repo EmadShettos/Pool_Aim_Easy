@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="practice_hands_label">التسديد التلقائي في التدريب</string>
+    <string name="practice_hands_description">يسدد الضربة المقترحة بدلاً منك على طاولة التدريب فقط. يحرّك إصبعاً على الشاشة أثناء عمل شيتو وبعد أن تشغّل الخيار بنفسك. لا يقرأ محتوى شاشتك، ولا يعمل في المباريات. المس الشاشة لإيقافه.</string>
+</resources>

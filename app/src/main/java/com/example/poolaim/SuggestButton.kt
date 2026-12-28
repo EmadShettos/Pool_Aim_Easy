@@ -16,6 +16,10 @@ class SuggestButton(ctx: Context) : View(ctx) {
     var state: ChetoEngine.Suggest = ChetoEngine.Suggest.OFF
         set(v) { if (field != v) { field = v; invalidate() } }
 
+    /** التسديد التلقائي على طاولة التدريب مفعّل: نقطة زرقاء على طرف الأيقونة */
+    var auto = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glyph = Path()
@@ -51,5 +55,11 @@ class SuggestButton(ctx: Context) : View(ctx) {
             }
         }
         c.drawPath(glyph, fill)
+        if (auto) {
+            fill.color = 0xFF111827.toInt()
+            c.drawCircle(cx + r * 0.62f, cy - r * 0.62f, r * 0.27f, fill)
+            fill.color = 0xFF38BDF8.toInt()
+            c.drawCircle(cx + r * 0.62f, cy - r * 0.62f, r * 0.2f, fill)
+        }
     }
 }

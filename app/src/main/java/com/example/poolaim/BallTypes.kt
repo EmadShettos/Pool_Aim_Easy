@@ -24,6 +24,7 @@ object BallTypes {
         /** مجموعة صاحب الدور. لا كرات عند الطرفين = الطاولة مفتوحة */
         val group: Group? get() {
             if (left.isEmpty() && right.isEmpty()) return Group.OPEN
+            if (left == listOf(8) && right == left) return Group.BLACK
             val m = mine ?: return null
             if (m.isEmpty()) {
                 // خاناته فارغة وخانات خصمه مملوءة: أدخل كل كراته
@@ -48,6 +49,7 @@ object BallTypes {
     private const val SLOT_STEP = 12.34
     private const val SLOT_Y = -84.3
     private const val SLOT_R = 4.3
+    private const val ROW_STEP = 11.2
 
     /** اللون المرجعي لكل لون (1 أصفر، 2 أزرق، 3 أحمر، 4 بنفسجي، 5 برتقالي، 6 أخضر، 7 عنابي): تدرج، سطوع نسبي */
     private val HUE = doubleArrayOf(0.0, 42.0, 216.0, 354.0, 264.0, 22.0, 135.0, 2.0)
@@ -117,11 +119,13 @@ object BallTypes {
         if (y - r < 0) return null
         fun side(sign: Int): Pair<List<Int>, Double>? {
             val filled = ArrayList<Slot>()
+            var gap = false
             for (k in 0 until 7) {
                 val x = g.pxX(sign * (SLOT_X - SLOT_STEP * k))
                 if (x - r < 0 || x + r >= f.w) return null
                 val sl = slot(f, x, y, r) ?: return null
-                if (sl.white > 0.0) filled.add(sl)
+                // المملوءة متتابعة من طرف اللوحة. خانة مملوءة بعد فارغة = عصا اللعبة تمر فوقها
+                if (sl.white > 0.0) { if (gap) return null; filled.add(sl) } else gap = true
             }
             if (filled.isEmpty()) return Pair(emptyList(), 0.0)
             val bright = filled.maxOf { it.white }
@@ -152,6 +156,106 @@ object BallTypes {
             else -> null
         }
         return Hud(l.first, rr.first, active)
+    }
+
+    /** صف كرات لعبة 9 (أو 10) كرات أعلى الشاشة. n: عدد الكرات. remaining: الباقي منها على الطاولة */
+    class Row(val n: Int, val remaining: List<Int>)
+
+    /**
+     * صف واحد في وسط أعلى الشاشة: الخانة رقم k لكرة k، وتفرغ حين تدخل. null = ليست لعبة 9 كرات (أو الصف مغطى).
+     * كل خانة مملوءة يجب أن تكون بلون كرتها، وكرة الفوز (الأخيرة) باقية دائماً، فلا يُقرأ غيره صفاً بالخطأ.
+     */
+    fun readRow(f: RgbFrame, g: TableGeom): Row? {
+        val r = SLOT_R * g.scale; val y = g.pxY(SLOT_Y)
+        if (y - r < 0) return null
+        for (n in intArrayOf(10, 9)) {
+            val left = ArrayList<Int>(); var ok = true; var sum = 0.0
+            for (k in 1..n) {
+                val x = g.pxX((k - (n + 1) / 2.0) * ROW_STEP)
+                val sl = slot(f, x, y, r)
+                if (sl == null) { ok = false; break }
+                if (sl.white <= 0.0) continue
+                val c = when { k == 8 -> if (sl.black) 0.0 else 9.0; sl.black && k != 7 -> 9.0; k > 8 -> sl.cost[k - 8] + (if (sl.stripe) 0.0 else 1.5); else -> sl.cost[k] }
+                if (c > 5.0) { ok = false; break }
+                sum += c; left.add(k)
+            }
+            if (ok && left.isNotEmpty() && left.last() == n && sum / left.size < 3.2) return Row(n, left)
+        }
+        return null
+    }
+
+    /** علامات اللعبة الخضراء. pocket: الجيب المختار (-1 = لا قوس). bank: وسائد مضاءة، أي أن الارتداد إلزامي */
+    class Marks(val pocket: Int, val bank: Boolean)
+
+    private fun isGreen(c: Int): Boolean {
+        val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+        return g > 140 && g - r > 80 && g - b > 80
+    }
+
+    /** القوس الأخضر حول الجيب المختار، والوسائد التي تضيئها اللعبة بالأخضر حين يكون الارتداد إلزامياً */
+    fun readMarks(f: RgbFrame, g: TableGeom): Marks {
+        fun at(x: Double, y: Double): Int {
+            val px = g.pxX(x).roundToInt(); val py = g.pxY(y).roundToInt()
+            return if (px in 0 until f.w && py in 0 until f.h) f.px[py * f.w + px] else 0
+        }
+        var pocket = -1; var bestN = 0.0
+        for (p in 0 until 6) {
+            val side = p == 1 || p == 4
+            val sx = if (side) 0.0 else if (p == 0 || p == 5) -1.0 else 1.0; val sy = if (p < 3) -1.0 else 1.0
+            // مركز القوس ونصف قطره (مقيسان من لقطات حقيقية)، ومن اتجاه خارج الطاولة إلى الجانبين
+            val cx = 130.4 * sx; val cy = (if (side) 69.8 else 67.1) * sy; val rad = if (side) 6.35 else 7.6
+            val out = kotlin.math.atan2(sy, sx); val span = if (side) 1.25 else 2.0
+            var hit = 0; val n = 25
+            for (i in 0 until n) {
+                val a = out + span * (2.0 * i / (n - 1) - 1.0)
+                if (isGreen(at(cx + rad * kotlin.math.cos(a), cy + rad * kotlin.math.sin(a)))) hit++
+            }
+            val q = hit.toDouble() / n
+            if (q > bestN) { bestN = q; pocket = p }
+        }
+        if (bestN < 0.6) pocket = -1
+        // الوسائد: شريط أخضر ساطع متصل عند حافة القماش. القماش الأخضر نفسه لا يخدعها: تُقارن بداخل الطاولة
+        fun lit(x0: Double, y0: Double, x1: Double, y1: Double, nx: Double, ny: Double): Boolean {
+            var on = 0; val n = 21
+            for (i in 0 until n) {
+                val u = i / (n - 1.0); val x = x0 + (x1 - x0) * u; val y = y0 + (y1 - y0) * u
+                val c = at(x + nx, y + ny); val o = at(x - nx * 5, y - ny * 5)
+                if (isGreen(c) && ((c shr 8) and 255) > 200 && !(isGreen(o) && ((o shr 8) and 255) > 185)) on++
+            }
+            return on >= n * 0.8
+        }
+        val k = 1.6
+        val sides = listOf(
+            lit(-105.0, -63.5, -16.0, -63.5, 0.0, -k) && lit(16.0, -63.5, 105.0, -63.5, 0.0, -k),
+            lit(-105.0, 63.5, -16.0, 63.5, 0.0, k) && lit(16.0, 63.5, 105.0, 63.5, 0.0, k),
+            lit(-127.0, -44.0, -127.0, 44.0, -k, 0.0), lit(127.0, -44.0, 127.0, 44.0, k, 0.0)
+        ).count { it }
+        return Marks(pocket, sides >= 2)
+    }
+
+    /**
+     * طاولة التدريب (لاعب واحد بلا خصم): أزرارها الأربعة أعلى يمين الشاشة، «إعادة محاولة الضربة» البرتقالي ثم ثلاثة أزرار زرقاء.
+     * لا تظهر هذه الأزرار في أي مباراة. القاعدة إثبات لا استنتاج: غياب خانات اللاعبين وحده لا يعني تدريباً، وأي شك = ليست تدريباً.
+     */
+    fun isPractice(f: RgbFrame, g: TableGeom): Boolean {
+        if (g.pxY(-99.0) < 0) return false
+        fun at(x: Double, y: Double): Int {
+            val px = g.pxX(x).roundToInt(); val py = g.pxY(y).roundToInt()
+            return if (px in 0 until f.w && py in 0 until f.h) f.px[py * f.w + px] else 0xFFFFFF
+        }
+        fun blue(c: Int): Boolean { val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255; return b > 130 && b - r > 100 && b - q > 55 && q > r }
+        // البرتقالي يصبح بنياً معتماً قبل أول ضربة
+        fun orange(c: Int): Boolean { val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255; return r > 85 && r > q * 1.5 && q > b && b < r * 0.35 }
+        fun share(x0: Double, x1: Double, test: (Int) -> Boolean): Double {
+            var on = 0; var n = 0
+            for (y in doubleArrayOf(-98.0, -87.2)) for (i in 0..12) { n++; if (test(at(x0 + (x1 - x0) * i / 12.0, y))) on++ }
+            return on.toDouble() / n
+        }
+        if (share(8.0, 55.5, ::orange) < 0.8) return false
+        if (share(66.0, 91.0, ::blue) < 0.8 || share(100.0, 112.0, ::blue) < 0.8 || share(120.5, 132.5, ::blue) < 0.8) return false
+        // الفراغ بين الأزرار داكن: أزرار منفصلة لا شريط واحد
+        for (x in doubleArrayOf(61.0, 95.7, 116.2)) { val c = at(x, -92.8); if (max((c shr 16) and 255, max((c shr 8) and 255, c and 255)) > 110) return false }
+        return true
     }
 
     /** خانة: بياض رقمها (0 = فارغة)، اختلافها عن كل لون 1–7، وهل هي مخططة أو تشبه السوداء */
@@ -186,7 +290,8 @@ object BallTypes {
         if (wc < 62) return if (bodyMax < 75) EMPTY_SLOT else null
         val gain = 235.0 / wc
         val l = look2(body)
-        val black = body.count { mx(it) * gain < 95 } >= 3
+        // العنابي (7) داكن أيضاً لكنه مشبع اللون، والسوداء بلا لون
+        val black = body.count { mx(it) * gain < 95 && (mx(it) - mn(it) < mx(it) * 0.45 || mx(it) - mn(it) < 12) } >= 3
         // المخططة بيضاء أعلاها وأسفلها، والسادة ملوّنة
         val caps = listOf(mean(0.0, -0.76, 0.1), mean(0.0, 0.74, 0.1)).count { mx(it) - mn(it) < mx(it) * 0.42 && mx(it) * gain > 110 }
         return Slot(wc, DoubleArray(8) { if (it == 0) 99.0 else colorCost(l, it, gain) }, caps >= 1, black)

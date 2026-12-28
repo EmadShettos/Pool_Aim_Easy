@@ -628,6 +628,11 @@ object ProfileUi {
             if (isAr) "اختياري: يسهّل تثبيت تحديثات التطبيق" else "Optional: makes installing app updates easier",
             { act.packageManager.canRequestPackageInstalls() },
             { openSettings(act, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) })
+        permRow("play",
+            if (isAr) "التسديد التلقائي في التدريب" else "Auto shot in practice",
+            if (isAr) "اختياري: لمن يريد أن يسدد شيتو بنفسه على طاولة التدريب. لا يعمل في المباريات" else "Optional: lets Cheto take the shot itself on the practice table. Doesn't work in matches",
+            { PracticeHands.isEnabled(act) },
+            { showPracticeHands(act) })
 
         // عند العودة من شاشة الإعدادات تُحدَّث حالة الإذنين تلقائياً
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) refreshers.forEach { it() } }
@@ -636,6 +641,33 @@ object ProfileUi {
 
         box.addView(actionButton(act, if (isAr) "إغلاق" else "Close", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
+        d.show()
+    }
+
+    /** شرح إذن التسديد التلقائي قبل فتح إعدادات الهاتف */
+    private fun showPracticeHands(act: Activity) {
+        if (act.isFinishing || act.isDestroyed) return
+        val isAr = ar(act)
+        val (d, box) = baseDialog(act, false)
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        val match = LinearLayout.LayoutParams.MATCH_PARENT
+        fun line(s: String, color: Int = HomeTheme.MUTED) = box.addView(text(act, s, 13f, color), LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 10) })
+        box.addView(text(act, if (isAr) "التسديد التلقائي في التدريب" else "Auto shot in practice", 18f, HomeTheme.TEXT, true), LinearLayout.LayoutParams(match, wrap))
+        line(if (isAr) "يدير شيتو العصا ويسحبها ويسدد الضربة المقترحة بدلاً منك، على طاولة التدريب فقط. لا يعمل في أي مباراة." else "Cheto turns the cue, pulls it and takes the suggested shot for you, on the practice table only. It doesn't work in any match.")
+        line(if (isAr) "لذلك يحتاج إذن «إمكانية الوصول» من الهاتف، وهو يسمح بتحريك إصبع على الشاشة. لا نقرأ به محتوى شاشتك ولا كتابتك." else "For that it needs the phone's \"Accessibility\" permission, which allows moving a finger on the screen. We don't use it to read your screen or your typing.")
+        line(if (isAr) "المس الشاشة في أي لحظة فيتوقف." else "Touch the screen at any moment and it stops.")
+        line(if (isAr) "قد تعتبر اللعبة أي أداة تلعب بدلاً منك مخالفة لشروطها، حتى في التدريب. الاستخدام على مسؤوليتك." else "The game may treat any tool that plays for you as against its terms, even in practice. Use it at your own risk.", 0xFFFBBF24.toInt())
+        line(if (isAr) "الخطوات: اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← تفعيل." else "Steps: tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it on.", HomeTheme.TEXT)
+        if (android.os.Build.VERSION.SDK_INT >= 33) line(if (isAr) "إن ظهرت رسالة «إعداد محظور»: افتح «معلومات التطبيق» من الزر أدناه ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة»، ثم أعد المحاولة." else "If you see \"Restricted setting\": open App info with the button below > ⋮ > \"Allow restricted settings\", then try again.")
+        box.addView(actionButton(act, if (isAr) "متابعة" else "Continue", HomeTheme.PURPLE, Color.WHITE) {
+            runCatching { d.dismiss() }
+            if (!tryStart(act, listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))) Toast.makeText(act, if (isAr) "تعذر فتح الإعدادات" else "Could not open settings", Toast.LENGTH_LONG).show()
+        }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
+        if (android.os.Build.VERSION.SDK_INT >= 33) box.addView(actionButton(act, if (isAr) "معلومات التطبيق" else "App info", 0xFF3A3A44.toInt(), HomeTheme.TEXT) {
+            tryStart(act, listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}"))))
+        }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
+        box.addView(actionButton(act, if (isAr) "إلغاء" else "Cancel", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
         d.show()
     }
 
