@@ -17,28 +17,31 @@ object BallTypes {
 
     enum class Group { OPEN, SOLID, STRIPE, BLACK }
 
-    /** left/right: أرقام الكرات الباقية لكل لاعب. leftActive: الدور على الأيسر (null = غير واضح) */
-    class Hud(val left: List<Int>, val right: List<Int>, val leftActive: Boolean?) {
-        private val mine: List<Int>? get() = when (leftActive) { true -> left; false -> right; null -> null }
+    /**
+     * كرات لاعب واحد كما تظهر في خاناته. kind: SOLID أو STRIPE أو BLACK (السوداء وحدها) أو OPEN (كل الخانات فارغة)، أو null إن لم يُعرف.
+     * ids: أرقامها بالضبط، أو null إن غطت العصا خانة منها (يبقى النوع معروفاً).
+     */
+    class Side(val kind: Group?, val ids: List<Int>?)
 
-        /** مجموعة صاحب الدور. لا كرات عند الطرفين = الطاولة مفتوحة */
+    /** leftActive: الدور على الأيسر (null = غير واضح) */
+    class Hud(val left: Side, val right: Side, val leftActive: Boolean?) {
+        /** مجموعة صاحب الدور، أو null إن لم تُعرف يقيناً. لا كرات عند الطرفين = الطاولة مفتوحة */
         val group: Group? get() {
-            if (left.isEmpty() && right.isEmpty()) return Group.OPEN
-            if (left == listOf(8) && right == left) return Group.BLACK
-            val m = mine ?: return null
-            if (m.isEmpty()) {
+            if (left.kind == Group.OPEN && right.kind == Group.OPEN) return Group.OPEN
+            if (left.kind == Group.BLACK && right.kind == Group.BLACK) return Group.BLACK
+            val (m, o) = when (leftActive) { true -> left to right; false -> right to left; null -> return null }
+            return when (m.kind) {
                 // خاناته فارغة وخانات خصمه مملوءة: أدخل كل كراته
-                return Group.BLACK
-            }
-            return when {
-                m.all { it == 8 } -> Group.BLACK
-                m.first { it != 8 } < 8 -> Group.SOLID
-                else -> Group.STRIPE
+                Group.OPEN -> if (o.kind != null) Group.BLACK else null
+                else -> m.kind
             }
         }
 
-        /** كل ما بقي على الطاولة عدا البيضاء، أو null إن كانت الطاولة مفتوحة (الخانات فارغة) */
-        val remaining: List<Int>? get() = if (left.isEmpty() && right.isEmpty()) null else (left + right + 8).distinct().sorted()
+        /** كل ما بقي على الطاولة عدا البيضاء، أو null إن لم يُعرف كله */
+        val remaining: List<Int>? get() {
+            val l = left.ids ?: return null; val r = right.ids ?: return null
+            return if (l.isEmpty() && r.isEmpty()) null else (l + r + 8).distinct().sorted()
+        }
     }
 
     /** ملامح لون كرة: تدرج اللون (0–359)، التشبع، السطوع، ونسبة الأبيض */
@@ -111,51 +114,97 @@ object BallTypes {
     }
 
     /**
-     * خانات اللاعبين أعلى الشاشة، أو null إن لم تكن ظاهرة (طاولة التدريب: لا خانات، أو الشاشة مغطاة).
+     * خانات اللاعبين أعلى الشاشة، أو null إن لم تكن ظاهرة (طاولة التدريب وحدك: لا خانات، أو الشاشة مغطاة).
+     *
+     * النوع (سادة أو مخططة) لا يحتاج قراءة كل خانة: عصا تمر فوق خانة أو اثنتين لا تمنع معرفته.
      */
     fun readHud(f: RgbFrame, g: TableGeom): Hud? {
         val r = SLOT_R * g.scale
         val y = g.pxY(SLOT_Y)
         if (y - r < 0) return null
-        fun side(sign: Int): Pair<List<Int>, Double>? {
-            val filled = ArrayList<Slot>()
-            var gap = false
-            for (k in 0 until 7) {
+        val lit = DoubleArray(2)
+        var covered = 0
+        fun side(sign: Int): Side? {
+            val sl = Array(7) { k ->
                 val x = g.pxX(sign * (SLOT_X - SLOT_STEP * k))
                 if (x - r < 0 || x + r >= f.w) return null
-                val sl = slot(f, x, y, r) ?: return null
-                // المملوءة متتابعة من طرف اللوحة. خانة مملوءة بعد فارغة = عصا اللعبة تمر فوقها
-                if (sl.white > 0.0) { if (gap) return null; filled.add(sl) } else gap = true
+                slot(f, x, y, r)
             }
-            if (filled.isEmpty()) return Pair(emptyList(), 0.0)
-            val bright = filled.maxOf { it.white }
-            // السوداء تظهر وحدها فقط (بعد إدخال كل كرات اللاعب)
-            if (filled.size == 1 && filled[0].black) return Pair(listOf(8), bright)
-            // الكرات من مجموعة واحدة ومرتبة تصاعدياً من طرف اللوحة: نختار الترتيب الأقل اختلافاً، فلا يفسده لون واحد معتم
-            val stripe = filled.count { it.stripe } * 2 > filled.size
-            val n = filled.size
+            val filled = sl.filter { it != null && it.white > 0.0 }.map { it!! }
+            val hidden = sl.count { it == null }
+            covered += hidden
+            // العصا تغطي خانة أو اثنتين. أكثر من ذلك: ليست خانات (أزرار طاولة التدريب، نافذة)
+            if (hidden > 3 || covered > 4) return null
+            if (filled.isEmpty()) return Side(if (hidden <= 2) Group.OPEN else null, if (hidden == 0) emptyList() else null)
+            lit[if (sign < 0) 0 else 1] = filled.sumOf { it.white } / filled.size
+            // المملوءة متتابعة من طرف اللوحة. خانة مملوءة بعد فارغة، أو خانة لا تُقرأ = عصا اللعبة فوقها: النوع فقط
+            val firstGap = sl.indexOfFirst { it == null || it.white <= 0.0 }.let { if (it < 0) 7 else it }
+            val whole = hidden == 0 && (firstGap until 7).all { sl[it]!!.white <= 0.0 }
+            // السوداء تظهر وحدها فقط، وفي أول خانة (بعد إدخال كل كرات اللاعب)
+            val first = sl[0]
+            if (first != null && first.black && filled.size <= 2 && (1 until 7).count { sl[it] != null && sl[it]!!.white <= 0.0 } >= 4) return Side(Group.BLACK, if (whole) listOf(8) else null)
+            val st = filled.count { it.stripe }; val n = filled.size
+            val kind = if (st * 3 >= n * 2) Group.STRIPE else if (st * 3 <= n) Group.SOLID else null
+            if (kind == null || !whole) return Side(kind, null)
+            // مرتبة تصاعدياً من طرف اللوحة: نختار الترتيب الأقل اختلافاً، فلا يفسده لون واحد معتم
             val best = Array(n + 1) { DoubleArray(8) { 1e9 } }; val from = Array(n + 1) { IntArray(8) }
             best[0][0] = 0.0
             for (i in 1..n) for (c in i..7) for (q in 0 until c) {
                 val t = best[i - 1][q] + min(4.0, filled[i - 1].cost[c])
                 if (t < best[i][c]) { best[i][c] = t; from[i][c] = q }
             }
-            var c = (1..7).minByOrNull { best[n][it] } ?: return null
-            if (best[n][c] / n > 2.6) return null
+            var c = (1..7).minByOrNull { best[n][it] } ?: return Side(kind, null)
+            if (best[n][c] / n > 2.6) return Side(kind, null)
             val out = IntArray(n)
-            for (i in n downTo 1) { out[i - 1] = if (stripe) c + 8 else c; c = from[i][c] }
-            return Pair(out.toList(), bright)
+            for (i in n downTo 1) { out[i - 1] = if (kind == Group.STRIPE) c + 8 else c; c = from[i][c] }
+            return Side(kind, out.toList())
         }
-        val l = side(-1) ?: return null
-        val rr = side(1) ?: return null
-        val active = when {
-            l.first.isEmpty() && rr.first.isEmpty() -> null
-            // صاحب الدور مضاء: بياض أرقامه 230 فأكثر، والآخر نحو ثلثه
-            l.second >= 165 && rr.second < 150 -> true
-            rr.second >= 165 && l.second < 150 -> false
-            else -> null
+        var l = side(-1) ?: return null
+        var rr = side(1) ?: return null
+        // لاعب سادة وخصمه مخططة دائماً: قراءتان متساويتان تعنيان أن إحداهما خطأ
+        if (l.kind == rr.kind && (l.kind == Group.SOLID || l.kind == Group.STRIPE)) { l = Side(null, null); rr = Side(null, null) }
+        return Hud(l, rr, activeLeft(f, g, lit[0], lit[1]))
+    }
+
+    /**
+     * على من الدور؟ اللعبة تعتم اسم اللاعب الآخر ونجمته وأرقام كراته إلى نحو الثلث. نقارن الجهتين بالنسبة بينهما لا بحد ثابت:
+     * كل هاتف يصغّر الصورة بحدّة مختلفة، وكان الحد الثابت يفشل على بعضها فلا يُعرف صاحب الدور.
+     */
+    private fun activeLeft(f: RgbFrame, g: TableGeom, slotsL: Double, slotsR: Double): Boolean? {
+        // متوسط أسطع البكسلات (بعد تنعيم 3×3) في لوحة الاسم
+        fun name(sign: Int): Double {
+            val v = ArrayList<Int>(400)
+            var y = -96.4
+            while (y <= -91.4) {
+                var x = 48.0
+                while (x <= 104.0) { val px = g.pxX(sign * x).roundToInt(); val py = g.pxY(y).roundToInt(); v.add(mean3(f, px, py)); x += 0.45 }
+                y += 0.45
+            }
+            v.sortDescending()
+            var s = 0; val n = 24; for (i in 0 until n) s += v[i + 2]
+            return s.toDouble() / n
         }
-        return Hud(l.first, rr.first, active)
+        fun star(sign: Int): Double {
+            var s = 0; var n = 0
+            for (dy in -3..3) for (dx in -3..3) { val px = g.pxX(sign * (108.2 + dx * 0.55)).roundToInt(); val py = g.pxY(-94.2 + dy * 0.55).roundToInt(); if (px in 1 until f.w - 1 && py in 1 until f.h - 1) { val c = f.px[py * f.w + px]; s += max((c shr 16) and 255, max((c shr 8) and 255, c and 255)); n++ } }
+            return if (n == 0) 0.0 else s.toDouble() / n
+        }
+        var vote = 0.0; var sure = 0
+        fun add(a: Double, b: Double, w: Double) {
+            if (a <= 0.0 || b <= 0.0) return
+            val q = kotlin.math.ln((a + 8.0) / (b + 8.0))
+            if (abs(q) > 0.3) { vote += w * (if (q > 0) 1 else -1); sure++ }
+        }
+        add(name(-1), name(1), 1.0); add(star(-1), star(1), 0.8); add(slotsL, slotsR, 1.0)
+        return if (sure == 0 || abs(vote) < 0.7) null else vote > 0
+    }
+
+    /** أصغر قناة لونية بمتوسط 3×3 (بياض البكسل، بلا حدّة زائدة) */
+    private fun mean3(f: RgbFrame, x: Int, y: Int): Int {
+        if (x < 1 || y < 1 || x >= f.w - 1 || y >= f.h - 1) return 0
+        var r = 0; var g = 0; var b = 0
+        for (j in -1..1) for (i in -1..1) { val c = f.px[(y + j) * f.w + x + i]; r += (c shr 16) and 255; g += (c shr 8) and 255; b += c and 255 }
+        return min(r, min(g, b)) / 9
     }
 
     /** صف كرات لعبة 9 (أو 10) كرات أعلى الشاشة. n: عدد الكرات. remaining: الباقي منها على الطاولة */
@@ -234,6 +283,30 @@ object BallTypes {
     }
 
     /**
+     * اللعبة تطلب اختيار جيب قبل الضربة: حلقة بيضاء تنبض في الجيوب الستة، ولا عصا ولا خط تصويب حتى يُختار أحدها.
+     * (الحلقة تخفت كل نبضة، فتكفي رؤيتها في بعض الصور.) يُسمح بغياب واحدة: قد تغطيها علامتنا على الجيب المقترح.
+     */
+    fun isChoosing(f: RgbFrame, g: TableGeom): Boolean {
+        var seen = 0
+        for (p in 0 until 6) {
+            val side = p == 1 || p == 4
+            val cx = if (side) 0.3 else if (p == 0 || p == 5) -130.2 else 130.2
+            val cy = (if (side) 70.2 else 67.4) * (if (p < 3) -1 else 1)
+            fun lum(x: Double, y: Double) = mean3(f, g.pxX(x).roundToInt(), g.pxY(y).roundToInt())
+            var ring = 0; var low = 255; var out = 0
+            for (k in 0 until 16) {
+                val a = k * Math.PI / 8; val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
+                val v = lum(cx + 3.45 * c, cy + 3.45 * s); ring += v; low = min(low, v)
+                out += lum(cx + 5.7 * c, cy + 5.7 * s)
+            }
+            val r = ring / 16; val o = out / 16; val mid = lum(cx, cy)
+            if (r - mid >= 32 && r - o >= 28 && low > max(mid, o) + 12) seen++
+            else if (p - seen >= 1) return false
+        }
+        return seen >= 5
+    }
+
+    /**
      * طاولة تدريب، أي لا خصم على الإنترنت. نوعان:
      * 1) وحدك: أزرار زرقاء أعلى اليمين (تعديل، مشاركة، تنزيل). زر «إعادة محاولة الضربة» البرتقالي لا يُعتمد عليه، فقد لا يظهر.
      * 2) «اللاعب الأول / اللاعب الثاني» على الهاتف نفسه بلا إنترنت.
@@ -252,7 +325,7 @@ object BallTypes {
     }
 
     /** ثلاثة أزرار زرقاء متجاورة بعرضها وفراغاتها المعروفة، أينما كانت في النصف الأيمن من الشريط */
-    private fun isSolo(f: RgbFrame, g: TableGeom): Boolean {
+    fun isSolo(f: RgbFrame, g: TableGeom): Boolean {
         val y0 = -98.0; val y1 = -87.2; val step = 0.4; val n = 400
         // مقاطع زرقاء على السطر العلوي للأزرار (فوق النص والرسوم)
         val from = ArrayList<Double>(); val to = ArrayList<Double>()
@@ -333,22 +406,27 @@ object BallTypes {
         }
         fun mx(p: IntArray) = max(p[0], max(p[1], p[2]))
         fun mn(p: IntArray) = min(p[0], min(p[1], p[2]))
-        // أبيض دائرة الرقم: أسطع بكسل قليل التشبع قرب المركز
+        // أبيض دائرة الرقم: أسطع موضع قليل التشبع قرب المركز، بمتوسط 3×3 (حدّة التصغير تختلف من هاتف إلى آخر)
         var wc = 0.0
         val rc = (r * 0.42).roundToInt()
         for (j in -rc..rc) for (i in -rc..rc) {
-            val xx = x.roundToInt() + i; val yy = y.roundToInt() + j
-            if (xx !in 0 until f.w || yy !in 0 until f.h) continue
-            val p = f.px[yy * f.w + xx]; val a = max((p shr 16) and 255, max((p shr 8) and 255, p and 255)); val b = min((p shr 16) and 255, min((p shr 8) and 255, p and 255))
+            val m = mean(i / r, j / r, 1.0 / r); val a = mx(m); val b = mn(m)
             if (a - b < a * 0.3) wc = max(wc, b.toDouble())
         }
         val body = listOf(mean(-0.68, 0.0, 0.14), mean(0.68, 0.0, 0.14), mean(-0.6, 0.3, 0.14), mean(0.6, 0.3, 0.14))
         val bodyMax = body.maxOf { mx(it) }
-        if (wc < 62) return if (bodyMax < 75) EMPTY_SLOT else null
+        if (wc < 55) {
+            if (bodyMax >= 80) return null
+            // الخانة الفارغة دائرة أعتم مما حولها بإطار أفتح. خلفية الشاشة الملساء (لا خانات) ليست خانة فارغة
+            var rim = 0
+            for (k in 0 until 16) { val a = k * Math.PI / 8; rim += mx(mean(1.16 * kotlin.math.cos(a), 1.16 * kotlin.math.sin(a), 0.05)) }
+            return if (bodyMax < rim / 16.0 * 0.78) EMPTY_SLOT else null
+        }
         val gain = 235.0 / wc
         val l = look2(body)
         // العنابي (7) داكن أيضاً لكنه مشبع اللون، والسوداء بلا لون
-        val black = body.count { mx(it) * gain < 95 && (mx(it) - mn(it) < mx(it) * 0.45 || mx(it) - mn(it) < 12) } >= 3
+        val round = body + listOf(mean(-0.5, -0.5, 0.12), mean(0.5, -0.5, 0.12), mean(-0.5, 0.52, 0.12), mean(0.5, 0.52, 0.12))
+        val black = round.count { val v = mx(it) * gain; v < 62 || (v < 100 && (mx(it) - mn(it) < mx(it) * 0.45 || mx(it) - mn(it) < 14)) } >= 6
         // المخططة بيضاء أعلاها وأسفلها، والسادة ملوّنة
         val caps = listOf(mean(0.0, -0.76, 0.1), mean(0.0, 0.74, 0.1)).count { mx(it) - mn(it) < mx(it) * 0.42 && mx(it) * gain > 110 }
         return Slot(wc, DoubleArray(8) { if (it == 0) 99.0 else colorCost(l, it, gain) }, caps >= 1, black)
@@ -373,7 +451,60 @@ object BallTypes {
     /** اختلاف كرة واحدة عن كل رقم 1–15 (الخانة 0 لا تُستخدم) */
     fun costs(f: RgbFrame, g: TableGeom, b: SeenBall): DoubleArray {
         val l = look(f, b.x, b.y, g.ballR * 0.86)
-        return DoubleArray(16) { if (it == 0) 99.0 else ballCost(l, it) }
+        val s = striped(f, b.x, b.y, g.ballR)
+        return DoubleArray(16) { if (it == 0) 99.0 else ballCost(l, it, s) }
+    }
+
+    /**
+     * سادة أم مخططة؟ موجب = مخططة. نسبة البياض وحدها تخلط بينهما (دائرة الرقم في السادة بيضاء أيضاً، فكانت 10 تُقرأ 2). الفرق الحقيقي:
+     * المخططة لها طرفان أبيضان متقابلان بلا رقم داخلهما، والسادة لها دائرة واحدة صغيرة داخلها رقم أسود.
+     * الأوزان من 115 كرة على 17 طاولة وتسجيلاً.
+     */
+    fun striped(f: RgbFrame, x: Double, y: Double, ballR: Double): Double {
+        val h = ballR.toInt() + 2; val n = 2 * h + 1; val ix = x.roundToInt(); val iy = y.roundToInt()
+        if (ix - h < 0 || iy - h < 0 || ix + h >= f.w || iy + h >= f.h) return 0.0
+        val white = BooleanArray(n * n); val dark = BooleanArray(n * n); val dist = DoubleArray(n * n)
+        val sect = 24; val rimAll = IntArray(sect); val rimOn = IntArray(sect)
+        var disc = 0; var on = 0
+        for (j in 0 until n) for (i in 0 until n) {
+            val c = f.px[(iy - h + j) * f.w + ix - h + i]; val k = j * n + i
+            val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255
+            val mx = max(r, max(q, b)); val mn = min(r, min(q, b))
+            val dx = ix - h + i - x; val dy = iy - h + j - y; val d = kotlin.math.hypot(dx, dy) / ballR
+            dist[k] = d
+            val w = mn >= 150 && (mx - mn) * 255 < 70 * mx
+            white[k] = w && d < 0.95
+            dark[k] = mx < 115 && mx - mn < 50 && d < 0.86
+            if (d < 0.9) { disc++; if (w) on++ }
+            if (d > 0.84 && d < 0.94) { val z = (((kotlin.math.atan2(dy, dx) + Math.PI) / (2 * Math.PI) * sect).toInt()).coerceIn(0, sect - 1); rimAll[z]++; if (w) rimOn[z]++ }
+        }
+        if (disc == 0) return 0.0
+        val share = on.toDouble() / disc
+        // أكبر دائرة بيضاء خالصة: أبعد بكسل أبيض عن أي بكسل غير أبيض
+        val far = IntArray(n * n)
+        for (j in 0 until n) for (i in 0 until n) { val k = j * n + i; if (white[k]) far[k] = if (i == 0 || j == 0 || i == n - 1 || j == n - 1) 5 else min(min(far[k - 1], far[k - n]) + 5, min(far[k - n - 1], far[k - n + 1]) + 7) }
+        var most = 0
+        for (j in n - 1 downTo 0) for (i in n - 1 downTo 0) { val k = j * n + i; if (white[k]) { if (i < n - 1 && j < n - 1 && i > 0) far[k] = min(far[k], min(min(far[k + 1], far[k + n]) + 5, min(far[k + n + 1], far[k + n - 1]) + 7)); most = max(most, far[k]) } }
+        val hole = most / 5.0 / ballR
+        // بياض عند الحافة في جهتين متقابلتين
+        fun rim(z: Int) = rimOn[(z + sect) % sect].toDouble() / max(1, rimAll[(z + sect) % sect])
+        var facing = 0.0
+        for (z in 0 until sect) facing = max(facing, min(rim(z), max(rim(z + 11), max(rim(z + 12), rim(z + 13)))))
+        // سواد الرقم: بكسلات داكنة محاطة بالبياض (توسيع ثم تضييق)
+        val m = max(1, (ballR * 0.17).roundToInt())
+        fun spread(a: BooleanArray, to: Boolean): BooleanArray {
+            val t = BooleanArray(n * n); val o = BooleanArray(n * n)
+            for (j in 0 until n) for (i in 0 until n) { var v = !to; for (e in -m..m) { val u = i + e; if (u in 0 until n && a[j * n + u] == to) { v = to; break } }; t[j * n + i] = v }
+            for (j in 0 until n) for (i in 0 until n) { var v = !to; for (e in -m..m) { val u = j + e; if (u in 0 until n && t[u * n + i] == to) { v = to; break } }; o[j * n + i] = v }
+            return o
+        }
+        val full = spread(spread(white, true), false)
+        var digit = 0; for (k in full.indices) if (full[k] && dark[k]) digit++
+        val ink = digit.toDouble() / disc
+        var s = (hole - 0.255) * (if (hole > 0.255) 14.0 else 4.0) + min(facing, 0.5) * 8.0
+        if (share > 0.34) s += (share - 0.34) * 12.0 else if (share < 0.105) s += (share - 0.105) * 20.0
+        if (share < 0.36) s -= min(ink, 0.04) * 25.0
+        return s
     }
 
     /** المطابقة من اختلافات محسوبة (متوسط عدة قراءات مثلاً). null = لم تُقرأ الكرة بعد */
@@ -391,14 +522,13 @@ object BallTypes {
         return out
     }
 
-    /** اختلاف كرة عن رقم. السادة: بياضها دائرة الرقم فقط (حتى خُمس القرص). المخططة: من طرف أبيض صغير إلى ثلاثة أرباع القرص */
-    fun ballCost(l: Look, id: Int): Double {
+    /** اختلاف كرة عن رقم: لونها، وهل هي مخططة (انظر striped) */
+    fun ballCost(l: Look, id: Int, striped: Double): Double {
         if (id == 8) return if (l.v <= 0.0 || l.dark > 0.45) l.white * 2.0 else 3.0 + (1.0 - l.dark) * 6.0
         val stripe = id > 8
         val k = if (stripe) id - 8 else id
         var c = if (l.v <= 0.0) 6.0 + (if (l.dark > 0.45) 4.0 else 0.0) else min(8.0, colorCost(l, k, 1.0))
-        val w = l.white
-        c += if (stripe) (if (w < 0.24) (0.24 - w) * 16.0 else 0.0) else (if (w > 0.15) (w - 0.15) * 16.0 else 0.0)
+        c += min(6.0, max(0.0, 0.8 + (if (stripe) -striped else striped)) * 1.8)
         return c
     }
 
