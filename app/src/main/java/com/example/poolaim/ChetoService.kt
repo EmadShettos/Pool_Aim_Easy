@@ -713,12 +713,27 @@ class ChetoService : Service() {
             val l = engine.autoLook(now, blockedNow())
             if (l == null) { if (autoBlindAt == 0L) autoBlindAt = now else if (now - autoBlindAt > 400L) a.lost() }
             else { autoBlindAt = 0L; if (!menu) a.step(l) }
+            autoWhy = a.why
             val acting = a.state == AutoShot.State.AIM || a.state == AutoShot.State.PULL
             engine.handsMoving = acting
             if ((a.state != AutoShot.State.OFF || a.pending) && !autoTicking) { autoTicking = true; workerH?.postDelayed(this, if (acting) 20L else 40L) }
         }
     }
     private var autoBlindAt = 0L
+    /** ماذا ينتظر التسديد التلقائي الآن: سطر صغير على زره في القائمة، بلا أي رسالة فوق اللعبة */
+    @Volatile private var autoWhy = AutoShot.Why.NONE
+
+    private fun whyText(isAr: Boolean): String = when {
+        !autoOn -> if (isAr) "اضغط ▶" else "tap ▶"
+        PracticeHands.live == null -> if (isAr) "أعد تفعيل إذنه" else "re-allow it"
+        else -> when (autoWhy) {
+            AutoShot.Why.NONE, AutoShot.Why.TABLE -> if (isAr) "ينتظر طاولة تدريب" else "waiting for a practice table"
+            AutoShot.Why.TURN -> if (isAr) "ينتظر الدور" else "waiting for the turn"
+            AutoShot.Why.SEARCH -> if (isAr) "يبحث عن ضربة" else "searching"
+            AutoShot.Why.TOUCH -> if (isAr) "الهاتف رفض اللمس" else "touch was refused"
+            AutoShot.Why.PLAY -> if (isAr) "يلعب" else "playing"
+        }
+    }
 
     /** «تسديد تلقائي» من القائمة: ظهور أيقونة ▶ */
     private fun wantAuto(on: Boolean) {
@@ -939,7 +954,7 @@ class ChetoService : Service() {
         paint(keepText, keepLines)
         suggestText?.text = if (suggestWanted) (if (isAr) "اقتراح: نعم" else "Suggest: on") else (if (isAr) "اقتراح: لا" else "Suggest: off")
         paint(suggestText, suggestWanted)
-        practiceText?.text = if (autoWanted) (if (PracticeHands.live == null) (if (isAr) "تسديد تلقائي: أعد تفعيل إذنه" else "Auto shot: re-allow it") else if (isAr) "تسديد تلقائي: نعم" else "Auto shot: on") else (if (isAr) "تسديد تلقائي: لا" else "Auto shot: off")
+        practiceText?.text = if (autoWanted) (if (isAr) "تسديد تلقائي: نعم" else "Auto shot: on") + "\n" + whyText(isAr) else (if (isAr) "تسديد تلقائي: لا" else "Auto shot: off")
         paint(practiceText, autoWanted)
         speedText?.text = if (autoFast) (if (isAr) "السرعة: سريع" else "Speed: fast") else (if (isAr) "السرعة: عادي" else "Speed: normal")
         paint(speedText, autoFast)

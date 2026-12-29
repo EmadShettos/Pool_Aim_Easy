@@ -17,9 +17,9 @@ import kotlin.math.sin
  *
  * لا يتوقف من نفسه: خط اختفى، أو لمسة من المستخدم، أو حركة لم تنجح = ينتظر لحظة ويكمل. يوقفه زر ⏸ وحده.
  *
- * كيف يصوّب: لمسة واحدة على الطاولة يبقى فيها الإصبع. قيس على هاتف حقيقي أن اللعبة تهمل حركة الإصبع في أول 0.15 ثانية من
- * اللمس، ثم تدير العصا بقدر دوران الإصبع حول البيضاء تماماً. فالإصبع يلمس وينتظر، ثم يدور إلى الهدف دفعة واحدة، وتُقرأ النتيجة
- * ويُصحَّح الباقي وهو ما زال على الشاشة. (الحركات القصيرة المنفصلة كانت تضيع كلها تقريباً في تلك اللحظة المهملة، فتتكرر عشرات المرات)
+ * كيف يصوّب: لمسة كاملة لكل حركة، يُرفع الإصبع في آخرها (الطريقة التي ثبت أنها تعمل على هاتف حقيقي). قيس هناك أن اللعبة تهمل حركة
+ * الإصبع في أول 0.15 ثانية من اللمس، ثم تدير العصا بقدر دوران الإصبع حول البيضاء تماماً. فالحركة أطول بقدر ما يضيع منها، ويُتعلم هذا
+ * القدر من كل حركة. (كانت الحركات قصيرة فتضيع كلها تقريباً في تلك اللحظة، فتتكرر عشرات المرات)
  *
  * ولا يترك العصا أبداً إن كان التنبؤ بالتصويب والقوة الفعليين يُدخل البيضاء في جيب.
  *
@@ -62,6 +62,12 @@ class AutoShot(private val hands: Hands) {
 
     enum class State { OFF, WAIT, AIM, PULL, SHOT }
 
+    /** ماذا ينتظر الآن (يظهر في القائمة فقط) */
+    enum class Why { NONE, TABLE, TURN, SEARCH, TOUCH, PLAY }
+
+    var why = Why.NONE
+        private set
+
     private enum class Grip { NONE, TABLE, WHEEL, BAR }
 
     var state = State.OFF
@@ -87,19 +93,14 @@ class AutoShot(private val hands: Hands) {
     private var grip = Grip.NONE
     private var fx = 0.0
     private var fy = 0.0
-    /** على الطاولة: زاوية الإصبع حول البيضاء، وبعده عنها، ومركزها لحظة اللمس */
-    private var fa = 0.0
-    private var fr = 0.0
-    private var fcx = 0.0
-    private var fcy = 0.0
+    /** حركات متتالية بدأت ثم أُلغيت */
+    private var cancels = 0
     private var stopping = false
     private var again = false
 
     // ما تعلّمه عن هذا الهاتف (يبقى من ضربة إلى أخرى)
     /** الوقت الذي تهمل فيه اللعبة حركة الإصبع بعد لمس الطاولة */
-    private var hold = HOLD
-    /** درجات العصا لكل درجة يدورها الإصبع على الطاولة */
-    private var sweep = 1.0
+    private var dead = DEAD
     /** عجلة الضبط الدقيق: درجات العصا لكل بكسل، عند سرعة إصبع ثابتة */
     private var wheel = WHEEL
     private var wheelSign = 1.0
@@ -107,9 +108,6 @@ class AutoShot(private val hands: Hands) {
     private var wheelDead = 0
     /** لمسات على الطاولة لم تحرك العصا: نجرب مكاناً آخر */
     private var deadGrabs = 0
-    /** اللعبة توجّه العصا إلى موضع اللمسة نفسه (بدل أن تديرها بقدر دوران الإصبع) */
-    private var snap = false
-    private var snapSure = false
     /** حركة الإصبع على شريط القوة لكل سحب مقروء */
     private var draw = 1.0
 
@@ -118,11 +116,13 @@ class AutoShot(private val hands: Hands) {
     private var before = Double.NaN
     private var turned = 0.0
     private var slid = 0.0
-    private var firstSlide = false
+    /** مدة آخر حركة على الطاولة، وعلى أي شيء كانت آخر حركة */
+    private var took = 0.0
+    private var moved = Grip.NONE
     private var expect = 0.0
     /** الاتجاه المتوقع: آخر ما قُرئ، ومعه ما يُنتظر من الحركات التي لم تُقرأ نتيجتها */
     private var est = Double.NaN
-    /** est مؤكد: قُرئ الاتجاه، ولم تتحرك العصا بعده إلا بدوران قليل والإصبع باقٍ على الشاشة (بالدرجات منذ آخر قراءة) */
+    /** est مؤكد: قُرئ الاتجاه، ولم تتحرك العصا بعده إلا بدوران قليل (بالدرجات منذ آخر قراءة) */
     private var drift = 1e9
     private var endAt = 0L
     private var seenAim = Double.NaN
@@ -134,8 +134,6 @@ class AutoShot(private val hands: Hands) {
     private var blind = false
     /** الخط لا يُقرأ عند اتجاه الهدف نفسه */
     private var hidden = false
-    /** لمسات جديدة على الطاولة في هذه الضربة */
-    private var grabs = 0
     /** مرات انتهت فيها كل المحاولات لهذه الضربة نفسها */
     private var rounds = 0
     private var roundOf = -1
@@ -163,6 +161,8 @@ class AutoShot(private val hands: Hands) {
         if (state != State.OFF) return
         // إيقاف سابق ما زال يعيد العصا إلى مكانها: يبدأ بعده
         if (stopping) { again = true; return }
+        // كل تشغيل بداية جديدة: لا يبقى شيء من محاولات سابقة لم تنجح
+        forget(); est = Double.NaN; noProofAt = 0L; fouls = 0; fixed = false; taps = 0; tapped = -1; roundOf = -1; rounds = 0
         rest(); waitUntil = 0L
     }
 
@@ -190,13 +190,9 @@ class AutoShot(private val hands: Hands) {
         before = Double.NaN; turned = 0.0; slid = 0.0; lined = false
     }
 
-    /** يرفع الإصبع أينما كان، بلا تسديد */
+    /** إن كان الإصبع على شريط القوة يعيد العصا إلى مكانها ويرفعه، بلا تسديد */
     private fun drop() {
-        when (grip) {
-            Grip.NONE -> Unit
-            Grip.BAR -> last?.let { letGo(it) }
-            else -> lift()
-        }
+        if (grip == Grip.BAR) last?.let { letGo(it) }
         grip = Grip.NONE
     }
 
@@ -207,14 +203,6 @@ class AutoShot(private val hands: Hands) {
         val g = gen
         busy = true; busyUntil = nowIs() + 180L + LATE
         if (!hands.stroke(doubleArrayOf(fx, fx), doubleArrayOf(y0, y1), 180L, first = false, more = false) { if (g == gen) busy = false }) busy = false
-    }
-
-    /** يرفع الإصبع عن الطاولة أو العجلة */
-    private fun lift() {
-        val g = gen
-        grip = Grip.NONE
-        busy = true; busyUntil = nowIs() + LATE
-        if (!hands.stroke(doubleArrayOf(fx, fx), doubleArrayOf(fy, fy), 12L, first = false, more = false) { if (g == gen) { busy = false; endAt = nowIs(); steady = 0 } }) busy = false
     }
 
     private fun send(xs: DoubleArray, ys: DoubleArray, ms: Long, first: Boolean, more: Boolean, then: () -> Unit) {
@@ -230,6 +218,8 @@ class AutoShot(private val hands: Hands) {
             } else if (g == gen) {
                 busy = false
                 if (!more) grip = Grip.NONE
+                cancels = if (fine) 0 else cancels + 1
+                why = if (cancels >= 2) Why.TOUCH else Why.PLAY
                 if (fine) then()
                 // المستخدم لمس الشاشة: نترك له اللعب لحظة ثم نكمل
                 else { grip = Grip.NONE; rest(); est = Double.NaN; waitUntil = nowIs() + USER_PAUSE }
@@ -237,7 +227,7 @@ class AutoShot(private val hands: Hands) {
         }
         // لم تبدأ (الهاتف مشغول، أو خدمة اللمس تعود الآن): نعيد بعد لحظة
         if (!ok && g == gen) {
-            busy = false; stopping = false; grip = Grip.NONE
+            busy = false; stopping = false; grip = Grip.NONE; why = Why.TOUCH
             rest(); est = Double.NaN; waitUntil = nowIs() + 400L
         }
     }
@@ -276,6 +266,7 @@ class AutoShot(private val hands: Hands) {
         // الإثبات قبل كل حركة. لحظة بلا إثبات: ننتظر. أطول منها: نرفع الإصبع ولا نتحرك
         if (!l.practice) {
             if (noProofAt == 0L) noProofAt = l.now
+            why = Why.TABLE
             if (l.now - noProofAt > 400L) { drop(); if (state != State.WAIT) rest() }
             return
         }
@@ -299,12 +290,17 @@ class AutoShot(private val hands: Hands) {
             return
         }
         chooseFrom = 0L
-        if (s == null || l.pulling || (!l.shown && !l.quiet) || l.barX.isNaN() || l.barRest.isNaN()) { readyId = -1; return }
+        if (s == null || l.pulling || (!l.shown && !l.quiet) || l.barX.isNaN() || l.barRest.isNaN()) {
+            readyId = -1
+            why = if (s == null && (l.shown || l.quiet)) Why.SEARCH else Why.TURN
+            return
+        }
+        if (why != Why.TOUCH) why = Why.PLAY
         if (readyId != l.shotId) { readyId = l.shotId; readyAt = l.now }
         if (l.now - readyAt < (if (fast) 30L else 120L)) return
         if (otherPocket(l, s)) return
         if (roundOf != l.shotId) { roundOf = l.shotId; rounds = 0 }
-        state = State.AIM; tries = 0; nudges = 0; peeks = 0; blind = false; blindAt = 0L; before = Double.NaN; lined = false; endAt = 0L; hidden = false; grabs = 0
+        state = State.AIM; tries = 0; nudges = 0; peeks = 0; blind = false; blindAt = 0L; before = Double.NaN; lined = false; endAt = 0L; hidden = false
         aiming(l)
     }
 
@@ -363,37 +359,23 @@ class AutoShot(private val hands: Hands) {
             if (l.now - blindAt > 700L) { drop(); rest() }
             return
         }
-        if (grip == Grip.NONE && otherPocket(l, s)) { state = State.WAIT; return }
+        if (otherPocket(l, s)) { state = State.WAIT; return }
         if (!l.shown) { unseen(l, s); return }
         blindAt = 0L
-        // سريع: رُفع الإصبع والعصا على الهدف. السحب يبدأ الآن، والاتجاه يُفحص مرة أخرى قبل ترك العصا
-        if (fast && lined && grip == Grip.NONE && l.now - endAt >= 20L) { startPull(l, s, false); return }
         if (!settled(l)) return
         learn(l)
         est = l.aim; drift = 0.0
         val err = deg(diff(s.angle, l.aim))
-        if (onTarget(l, s, err, if (lined) 1.5 else 1.0)) {
-            lined = true
-            if (grip != Grip.NONE) lift() else startPull(l, s, false)
-            return
-        }
+        if (onTarget(l, s, err, if (lined) 1.5 else 1.0)) { lined = true; startPull(l, s, false); return }
         lined = false; peeks = 0
-        if (++tries > (if (snapSure) 40 else 16)) { rounds++; forget(); drop(); rest(); return }
-        when (grip) {
-            // الإصبع على الطاولة: يكمل من مكانه ما دام الفرق أكبر من دقة الشاشة
-            Grip.TABLE -> if (deadGrabs > 0 || abs(rad(err)) * fr < 0.45 || !slideTable(l, err)) lift()
-            Grip.WHEEL -> if (abs(err) > 3.0 && !snapSure || !slideWheel(l, err, false)) lift()
-            else -> if (hidden && abs(err) > 3.0 && !snap) {
-                    // الهدف لا يُقرأ عنده الخط: حركة صغيرة أولاً، ثم من اتجاه مقروء إلى الهدف مباشرة والإصبع باقٍ
-                    val sg = if (err < 0) -1.0 else 1.0
-                    if (!grabTable(l, l.aim, -2.0 * sg, reach = err + 2.0 * sg)) grabTable(l, l.aim, err)
-                } else if (abs(err) > 0.8 || wheelDead >= 3) { if (!grabTable(l, l.aim, err) && !slideWheel(l, err.coerceIn(-6.0, 6.0), true)) waitUntil = l.now + 200L }
-                else if (!slideWheel(l, err, true)) grabTable(l, l.aim, err)
-        }
+        if (++tries > 16) { rounds++; forget(); rest(); return }
+        // العجلة للضبط الدقيق، والطاولة لما فوقه. وإن لم ينجح أحدهما فالآخر
+        if (abs(err) > 1.2 || wheelDead >= 3) { if (!turnTable(l, l.aim, err) && !turnWheel(l, err.coerceIn(-2.4, 2.4))) waitUntil = l.now + 200L }
+        else if (!turnWheel(l, err) && !turnTable(l, l.aim, err)) waitUntil = l.now + 200L
     }
 
     /** ما تعلمناه لا يعمل على هذه الطاولة: نبدأ من القيم المقيسة */
-    private fun forget() { hold = HOLD; sweep = 1.0; wheel = WHEEL; wheelSign = 1.0; wheelDead = 0; deadGrabs = 0; draw = 1.0; snap = false; snapSure = false }
+    private fun forget() { dead = DEAD; wheel = WHEEL; wheelWrong = 0; wheelSign = 1.0; wheelDead = 0; deadGrabs = 0; draw = 1.0 }
 
     /**
      * خط التصويب لا يُقرأ (الدائرة فوق البيضاء، أو كرة ملاصقة لها). غالباً يعود وحده. وإلا نحرك العصا حتى يظهر،
@@ -403,43 +385,28 @@ class AutoShot(private val hands: Hands) {
         if (blindAt == 0L) blindAt = l.now
         if (l.now - max(blindAt, endAt) < (if (fast) 260L else 340L)) return
         before = Double.NaN
-        if (++tries > 16) { forget(); drop(); rest(); return }
+        if (++tries > 16) { forget(); rest(); return }
         val e = if (est.isNaN()) Double.NaN else deg(diff(s.angle, est))
-        if (!e.isNaN() && abs(e) < 0.3 && drift < 40.0) { if (grip != Grip.NONE) lift() else startPull(l, s, true); return }
+        if (!e.isNaN() && abs(e) < 0.3 && drift < 40.0) { startPull(l, s, true); return }
         val by = when {
             e.isNaN() -> doubleArrayOf(14.0, -30.0, 55.0, -80.0)[nudges++ % 4]
             // على الهدف، لكن بحساب غير مؤكد: نبتعد حتى يُقرأ الاتجاه (كل مرة أبعد)، ثم نعود
             abs(e) < 0.3 || peeks > 0 -> { hidden = true; e + (9.0 + 5.0 * (peeks / 2)) * (if (peeks++ % 2 == 0) 1 else -1) }
             else -> e
         }
-        if (grip == Grip.TABLE) { if (!slideTable(l, by)) lift() }
-        else if (grip != Grip.NONE) lift()
-        else if (!grabTable(l, if (est.isNaN()) 0.0 else est, by, room = 16.0) && !grabTable(l, if (est.isNaN()) 0.0 else est, by)) waitUntil = l.now + 200L
+        if (!turnTable(l, if (est.isNaN()) 0.0 else est, by)) waitUntil = l.now + 200L
     }
 
     /** مقارنة ما حدث بما طُلب في الحركة السابقة */
     private fun learn(l: Look) {
         if (before.isNaN()) return
         val got = deg(diff(l.aim, before))
-        // أين يشير الإصبع، وأين كان المتوقع أن تصل العصا؟
-        if (grip == Grip.TABLE && firstSlide) {
-            val finger = abs(deg(diff(l.aim, fa))); val plain = abs(deg(diff(l.aim, before + rad(turned * sweep))))
-            val room = 1.0 + abs(turned) * 0.12
-            if (snap) { snapSure = finger <= 3.0 + room; snap = snapSure } else if (finger < room && plain > 3.0 + 2 * room) snap = true
-            if (snap) { before = Double.NaN; return }
-        }
         before = Double.NaN
-        when (grip) {
-            Grip.TABLE -> if (abs(turned) >= 2.5) {
+        when (moved) {
+            Grip.TABLE -> if (abs(turned) >= 6.0) {
                 val k = got / turned
-                if (abs(k) < 0.12) { deadGrabs++; hold = min(hold + 40.0, 340.0) }
-                else {
-                    deadGrabs = 0
-                    if (firstSlide) {
-                        // جزء من الدوران ضاع: اللعبة كانت ما زالت تهمل الحركة، فالانتظار أطول قليلاً في المرة القادمة
-                        if (k < 0.85) hold = min(hold + 25.0, 340.0) else if (hold > HOLD - 40.0) hold -= 4.0
-                    } else if (k in 0.4..2.5) sweep = (sweep * 0.5 + k * sweep * 0.5).coerceIn(0.4, 2.5)
-                }
+                if (k < 0.05) { if (++deadGrabs >= 2) dead = min(dead + 40.0, 260.0) }
+                else { deadGrabs = 0; dead = (dead * 0.5 + took * (1.0 - k) * 0.5).coerceIn(0.0, 260.0) }
             }
             Grip.WHEEL -> if (abs(slid) >= 8.0) {
                 val k = got / (slid * wheelSign)
@@ -453,7 +420,7 @@ class AutoShot(private val hands: Hands) {
 
     private fun hits(l: Look, x: Double, y: Double) = l.blocked.any { x >= it[0] - 6 && x <= it[2] + 6 && y >= it[1] - 6 && y <= it[3] + 6 }
 
-    private fun moved(by: Double) { expect = by; drift += if (grip == Grip.TABLE && !firstSlide) abs(by) else 1e6; est = if (est.isNaN()) est else est + rad(by); endAt = nowIs(); steady = 0; seenAim = Double.NaN }
+    private fun turnedBy(by: Double) { expect = by; drift += abs(by); est = if (est.isNaN()) est else est + rad(by); endAt = nowIs(); steady = 0; seenAim = Double.NaN }
 
     /** كل نقاط القوس داخل الطاولة وبعيدة عن أيقوناتنا؟ */
     private fun arcFits(l: Look, cx: Double, cy: Double, r: Double, a0: Double, turn: Double): Boolean {
@@ -469,72 +436,42 @@ class AutoShot(private val hands: Hands) {
     }
 
     /**
-     * لمسة جديدة على الطاولة، ثم انتظار اللحظة المهملة، ثم الدوران المطلوب والإصبع باقٍ. room: متسع على الجانبين للتصحيح دون رفع
-     * الإصبع. reach: ومتسع لحركة ثانية بهذا القدر.
-     * الأفضل أن يبدأ الإصبع على خط التصويب الحالي: فينتهي على خط الهدف نفسه، وإن عدّت اللعبة اللمسة «ضغطاً للتصويب» وجّهت العصا إلى الهدف أيضاً.
+     * لمسة واحدة كاملة على الطاولة تدير العصا err درجة: الإصبع يدور أكثر بقدر ما يضيع في أول اللمسة.
+     * الأفضل أن يبدأ الإصبع على خط التصويب الحالي: وإن عدّت اللعبة اللمسة «ضغطاً للتصويب» وجّهت العصا قرب الهدف أيضاً.
      */
-    private fun grabTable(l: Look, from: Double, err: Double, room: Double = min(8.0, 3.0 + abs(err) * 0.08), reach: Double = 0.0): Boolean {
+    private fun turnTable(l: Look, from: Double, err: Double): Boolean {
         val R = l.geom.ballR
-        val turn = err / sweep
-        val sg = if (turn < 0) -1.0 else 1.0
         // الأبعد عن البيضاء أدق. وقربها ممنوع: حين تكون بيد اللاعب يحركها السحب هناك بدل أن يدير العصا
         var radii = doubleArrayOf(34.0, 28.0, 23.0, 19.0, 16.0, 13.5, 11.0, 9.0)
         // لمسات سابقة لم تحرك العصا: مكان آخر
         if (deadGrabs % 2 == 1) radii = radii.reversedArray()
-        // ثلاث لمسات ولم تصل العصا: ربما تتبع موضع اللمسة نفسه
-        if (++grabs % 4 == 0 && !hidden) snap = true
-        fun go(r: Double, a0: Double, t: Double, pad: Double): Boolean {
-            if (reach != 0.0 && !arcFits(l, l.cueX, l.cueY, r * R, a0, reach / sweep)) return false
-            if (!arcFits(l, l.cueX, l.cueY, r * R, a0 - rad(pad * sg), t + 2 * pad * sg)) return false
-            val x = l.cueX + r * R * cos(a0); val y = l.cueY + r * R * sin(a0)
+        fun go(r: Double, a0: Double, want: Double): Boolean {
+            val ms = if (fast) (300 + abs(want) * 1.2).coerceAtMost(480.0) else (430 + abs(want) * 3.0).coerceAtMost(900.0)
+            val t = want * ms / (ms - dead)
+            if (!arcFits(l, l.cueX, l.cueY, r * R, a0, t)) return false
+            val n = max(1, (abs(t) / 3).toInt() + 1)
+            val xs = DoubleArray(n + 1) { l.cueX + r * R * cos(a0 + rad(t) * it / n) }; val ys = DoubleArray(n + 1) { l.cueY + r * R * sin(a0 + rad(t) * it / n) }
             // لمسة قرب جيب قد تعني اختياره
-            for (p in 0 until 6) { val c = ChetoEngine.pocketMark(l.geom, p); if (hypot(x - c[0], y - c[1]) < 4.5 * R) return false }
-            fcx = l.cueX; fcy = l.cueY; fr = r * R; fa = a0; grip = Grip.TABLE; firstSlide = true
+            for (p in 0 until 6) { val c = ChetoEngine.pocketMark(l.geom, p); if (hypot(xs[0] - c[0], ys[0] - c[1]) < 4.5 * R) return false }
             before = l.aim.takeIf { l.shown } ?: Double.NaN
-            send(doubleArrayOf(x, x + 0.6), doubleArrayOf(y, y), hold.toLong(), first = true, more = true) { turn(t) }
+            turned = t; took = ms; moved = Grip.TABLE
+            send(xs, ys, ms.toLong(), first = true, more = false) { turnedBy(want) }
             return true
         }
-        // العصا تتبع اللمسة: نلمس الهدف مباشرة
-        if (snap) {
-            for (r in radii) if (go(r, from + rad(err), 0.0, 3.0)) return true
-            if (go(7.0, from + rad(err), 0.0, 0.0)) return true
-            // لا متسع للمسة هناك: أقرب اتجاه ممكن، ثم العجلة
-            for (k in 1..24) { val o = (if (k % 2 == 0) 1 else -1) * ((k + 1) / 2) * 6.0; if (snapSure && abs(o) > abs(err) - 4.0) break; for (r in radii) if (go(r, from + rad(err + o), 0.0, 0.0)) return true }
-            if (snapSure) return false
-            snap = false
-        }
-        if (deadGrabs == 0 && l.shown) for (r in radii) if (r >= 11.0 && go(r, from, turn, room)) return true
+        if (deadGrabs == 0 && l.shown) for (r in radii) if (r >= 11.0 && go(r, from, err)) return true
         // لا متسع لكل الدوران: جزء منه الآن والباقي بلمسة أخرى
         for (part in doubleArrayOf(1.0, 0.65, 0.4, 0.2)) {
-            if (part < 1.0 && (abs(turn) < 8.0 || room > 8.0 || reach != 0.0)) break
+            if (part < 1.0 && abs(err) < 8.0) break
             for (r in radii) for (k in 0 until 36) {
                 val o = (if (k % 2 == 0) 1 else -1) * ((k + 1 + deadGrabs * 9) / 2) * 10.0
-                if (go(r, from + rad(o), turn * part, if (part == 1.0) room else 0.0)) return true
+                if (go(r, from + rad(o), err * part)) return true
             }
         }
         return false
     }
 
-    private fun slideTable(l: Look, err: Double): Boolean {
-        val t = err / sweep
-        if (!arcFits(l, fcx, fcy, fr, fa, t)) return false
-        firstSlide = false
-        before = l.aim.takeIf { l.shown } ?: Double.NaN
-        turn(t)
-        return true
-    }
-
-    /** الإصبع يدور حول البيضاء t درجة من مكانه */
-    private fun turn(t: Double) {
-        val n = max(1, (abs(t) / 3).toInt() + 1)
-        val xs = DoubleArray(n + 1) { fcx + fr * cos(fa + rad(t) * it / n) }; val ys = DoubleArray(n + 1) { fcy + fr * sin(fa + rad(t) * it / n) }
-        val ms = if (fast) (24 + abs(t) * 0.5).coerceAtMost(110.0) else (70 + abs(t) * 5.0).coerceAtMost(750.0)
-        turned = t
-        send(xs, ys, ms.toLong(), first = false, more = true) { fa += rad(t); moved(t * sweep) }
-    }
-
     /** عجلة الضبط الدقيق بجانب الطاولة، بسرعة إصبع ثابتة: الدوران يتناسب مع المسافة. الإصبع للأسفل يزيد الزاوية */
-    private fun slideWheel(l: Look, err: Double, first: Boolean): Boolean {
+    private fun turnWheel(l: Look, err: Double): Boolean {
         val g = l.geom
         if (l.barX.isNaN()) return false
         // العجلة على الجانب المقابل لشريط القوة
@@ -543,20 +480,13 @@ class AutoShot(private val hands: Hands) {
         var d = err / wheel * wheelSign
         if (abs(d) < 2.0) d = if (d < 0) -2.0 else 2.0
         d = d.coerceIn(-lim * 0.85, lim * 0.85)
-        val y0: Double
-        if (first) {
-            // أول موضع لا يمر بأيقونة، وفيه متسع للعودة
-            y0 = doubleArrayOf(0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92).map { top + lim * it - d / 2 }.firstOrNull { a ->
-                min(a, a + d) >= top && max(a, a + d) <= bottom && (0..8).none { hits(l, x, a + d * it / 8.0) }
-            } ?: return false
-        } else {
-            y0 = fy
-            if (y0 + d < top || y0 + d > bottom || (0..8).any { hits(l, x, y0 + d * it / 8.0) }) return false
-        }
-        grip = Grip.WHEEL; slid = d; before = l.aim.takeIf { l.shown } ?: Double.NaN
-        val ms = max(16L, (abs(d) / WHEEL_V).toLong())
+        // أول موضع لا يمر بأيقونة
+        val y0 = doubleArrayOf(0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92).map { top + lim * it - d / 2 }.firstOrNull { a ->
+            min(a, a + d) >= top && max(a, a + d) <= bottom && (0..8).none { hits(l, x, a + d * it / 8.0) }
+        } ?: return false
+        slid = d; moved = Grip.WHEEL; before = l.aim.takeIf { l.shown } ?: Double.NaN
         val by = d * wheelSign * wheel
-        send(doubleArrayOf(x, x), doubleArrayOf(y0, y0 + d), ms, first, more = true) { moved(by) }
+        send(doubleArrayOf(x, x), doubleArrayOf(y0, y0 + d), max(24L, (abs(d) / WHEEL_V).toLong()), first = true, more = false) { turnedBy(by) }
         return true
     }
 
@@ -628,7 +558,7 @@ class AutoShot(private val hands: Hands) {
 
     private companion object {
         /** قيس من تسجيل على هاتف حقيقي: اللعبة تهمل حركة الإصبع في أول 0.11–0.18 ثانية من لمس الطاولة */
-        const val HOLD = 175.0
+        const val DEAD = 145.0
         /** درجات لكل بكسل (صورة بعرض 1920) عند السرعة WHEEL_V، من التسجيل نفسه */
         const val WHEEL = 0.006
         /** بكسل لكل ملّي ثانية */

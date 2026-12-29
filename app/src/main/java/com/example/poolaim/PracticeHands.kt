@@ -44,12 +44,13 @@ class PracticeHands : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        live = null
+        // نسخة قديمة تُغلق متأخرة لا تُطفئ النسخة العاملة
+        if (live === this) live = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        live = null
+        if (live === this) live = null
         super.onDestroy()
     }
 
@@ -76,6 +77,8 @@ class PracticeHands : AccessibilityService() {
             else prev!!.continueStroke(p, 0L, ms.coerceAtLeast(1L), more)
         }.getOrNull() ?: return false
         val m = PathMeasure(p, false)
+        // النظام يرفض تكملة لا يتحرك فيها الإصبع: هو باقٍ على الشاشة أصلاً، فننتظر الوقت نفسه
+        if (!first && more && m.length <= 0f) { h.postDelayed({ done(true) }, ms); return true }
         if (m.length > 0f) m.getPosTan(m.length, heldAt, null) else if (first) { heldAt[0] = xs[0].coerceAtLeast(0f); heldAt[1] = ys[0].coerceAtLeast(0f) }
         held = if (more) s else null
         val cb = object : GestureResultCallback() {
