@@ -1,5 +1,6 @@
 package com.example.poolaim
 
+import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
@@ -44,6 +45,28 @@ object KeepAlive {
 
     private fun isXiaomi() = listOf(Build.MANUFACTURER, Build.BRAND).any { b ->
         listOf("xiaomi", "redmi", "poco").any { b.orEmpty().contains(it, ignoreCase = true) }
+    }
+
+    /**
+     * آخر مرة أُغلق فيها التطبيق ولماذا، كما سجّلها الهاتف نفسه (أندرويد 11 فأحدث)، أو null. الرقم في الآخر هو رمز السبب عند أندرويد:
+     * يثبت هل أغلقه الهاتف أم سقط التطبيق بخطأ منه.
+     */
+    fun lastClosed(ctx: Context, isAr: Boolean): String? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        return runCatching {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val e = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return null
+            val why = when (e.reason) {
+                4, 5 -> if (isAr) "خطأ في التطبيق" else "an error in the app"
+                6 -> if (isAr) "التطبيق لم يستجب" else "the app didn't respond"
+                3, 9 -> if (isAr) "الهاتف وفّر الذاكرة أو البطارية" else "the phone saved memory or battery"
+                10 -> if (isAr) "أُغلق من التطبيقات الأخيرة أو من الهاتف" else "closed from recent apps or by the phone"
+                15, 16 -> if (isAr) "تحديث التطبيق" else "an app update"
+                else -> if (isAr) "أغلقه الهاتف" else "closed by the phone"
+            }
+            val at = java.text.SimpleDateFormat("d/M HH:mm", java.util.Locale.US).format(java.util.Date(e.timestamp))
+            if (isAr) "آخر إغلاق للتطبيق: $why ($at، رمز ${e.reason})" else "Last time the app was closed: $why ($at, code ${e.reason})"
+        }.getOrNull()
     }
 
     /** هل في هذا الهاتف «تشغيل تلقائي» يجب السماح به؟ */

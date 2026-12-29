@@ -685,6 +685,7 @@ object ProfileUi {
         line(if (isAr) "قد تعتبر اللعبة أي أداة تلعب بدلاً منك مخالفة لشروطها، حتى في التدريب. الاستخدام على مسؤوليتك." else "The game may treat any tool that plays for you as against its terms, even in practice. Use it at your own risk.", 0xFFFBBF24.toInt())
         if (PracticeHands.isStopped(act)) {
             line(if (isAr) "الإذن مفعّل لكن الهاتف أغلق خدمته من الخلفية. اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← أطفئه ثم شغّله." else "The permission is on, but the phone closed its service in the background. Tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it off, then on.", HomeTheme.RED)
+            KeepAlive.lastClosed(act, isAr)?.let { line(it) }
             if (KeepAlive.needed(act)) line(if (isAr) "وكي لا يتكرر هذا: شغّل «التشغيل التلقائي» من نافذة الأذونات (مرة واحدة)." else "So it doesn't happen again: turn on \"Autostart\" from the Permissions window (once).", HomeTheme.TEXT)
         } else line(if (isAr) "الخطوات: اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← تفعيل." else "Steps: tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it on.", HomeTheme.TEXT)
         if (android.os.Build.VERSION.SDK_INT >= 33) line(if (isAr) "إن ظهرت رسالة «إعداد محظور»: افتح «معلومات التطبيق» من الزر أدناه ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة»، ثم أعد المحاولة." else "If you see \"Restricted setting\": open App info with the button below > ⋮ > \"Allow restricted settings\", then try again.")
@@ -718,6 +719,7 @@ object ProfileUi {
         line(if (isAr) "2. البطارية: اختر «بلا قيود»." else "2. Battery: choose \"No restrictions\".", HomeTheme.TEXT)
         line(if (isAr) "3. إن كان الإذن متوقفاً الآن: أطفئه وشغّله مرة أخيرة." else "3. If the permission is stopped now: turn it off and on one last time.", HomeTheme.TEXT)
         line(if (isAr) "ولا تغلق التطبيق من قائمة التطبيقات الأخيرة، أو اقفله فيها 🔒: ضغطة طويلة عليه ثم القفل." else "And don't swipe the app away from recent apps, or lock it there 🔒: press and hold it, then the lock.")
+        KeepAlive.lastClosed(act, isAr)?.let { line(it) }
         box.addView(actionButton(act, if (isAr) "1. التشغيل التلقائي" else "1. Autostart", HomeTheme.PURPLE, Color.WHITE) { open(KeepAlive.startPages(act)) },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
         box.addView(actionButton(act, if (isAr) "2. البطارية" else "2. Battery", HomeTheme.PURPLE, Color.WHITE) { open(KeepAlive.batteryPages(act)) },

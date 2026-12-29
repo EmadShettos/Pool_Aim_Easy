@@ -100,7 +100,7 @@ class ChetoService : Service() {
         }
     }
 
-    private val main = Handler(Looper.getMainLooper())
+    private val main: Handler = SafeHandler(Looper.getMainLooper())
     private var worker: HandlerThread? = null
     private var workerH: Handler? = null
 
@@ -162,7 +162,7 @@ class ChetoService : Service() {
         }
         val t = HandlerThread("cheto-vision").apply { start() }
         worker = t
-        workerH = Handler(t.looper)
+        workerH = SafeHandler(t.looper)
         addOverlay()
         addFab()
         setupCapture()
@@ -184,8 +184,12 @@ class ChetoService : Service() {
         main.removeCallbacks(rotationWatch)
         runCatching { vdisplay?.release() }
         vdisplay = null
-        runCatching { reader?.close() }
+        // خيط الرؤية قد يكون يقرأ صورة من القارئ الآن. إغلاقه من هنا أثناء القراءة يُسقط التطبيق كله (ومعه خدمة التسديد التلقائي)،
+        // فيُغلق على الخيط نفسه بعد أن ينتهي
+        val rd = reader
         reader = null
+        runCatching { rd?.setOnImageAvailableListener(null, null) }
+        if (workerH?.post { runCatching { rd?.close() } } != true) runCatching { rd?.close() }
         runCatching { projection?.stop() }
         projection = null
         overlay?.let { v -> runCatching { wm?.removeView(v) } }
@@ -645,7 +649,7 @@ class ChetoService : Service() {
         if (advisorT != null) return
         val t = HandlerThread("cheto-advisor", android.os.Process.THREAD_PRIORITY_DEFAULT + android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE).apply { start() }
         advisorT = t
-        val h = Handler(t.looper)
+        val h = SafeHandler(t.looper)
         advisorH = h
         workerH?.post {
             engine.advisor = { table, id ->
@@ -705,15 +709,22 @@ class ChetoService : Service() {
             autoTicking = false
             val a = autoShot ?: return
             if (!running || (a.state == AutoShot.State.OFF && !a.pending)) return
-            val now = SystemClock.uptimeMillis()
-            a.expire(now)
-            // القائمة مفتوحة فوق اللعبة: لا تبدأ ضربة
-            val menu = panel?.visibility == View.VISIBLE && a.state == AutoShot.State.WAIT
-            // الطاولة غير مقروءة (خرج من اللعبة، نافذة): لا حركة، ويكمل حين تعود
-            val l = engine.autoLook(now, blockedNow())
-            if (l == null) { if (autoBlindAt == 0L) autoBlindAt = now else if (now - autoBlindAt > 400L) a.lost() }
-            else { autoBlindAt = 0L; if (!menu) a.step(l) }
-            autoWhy = a.why
+            // خطأ في قراءة واحدة لا يوقف التسديد ولا يُسقط التطبيق: القراءة التالية تكمل
+            try {
+                val now = SystemClock.uptimeMillis()
+                a.expire(now)
+                // القائمة مفتوحة فوق اللعبة: لا تبدأ ضربة
+                val menu = panel?.visibility == View.VISIBLE && a.state == AutoShot.State.WAIT
+                // الطاولة غير مقروءة (خرج من اللعبة، نافذة): لا حركة، ويكمل حين تعود
+                val l = engine.autoLook(now, blockedNow())
+                if (l == null) { if (autoBlindAt == 0L) autoBlindAt = now else if (now - autoBlindAt > 400L) a.lost() }
+                else { autoBlindAt = 0L; if (!menu) a.step(l) }
+                autoWhy = a.why
+            } catch (e: Exception) {
+                android.util.Log.e("PoolAim", "auto shot step failed", e)
+                // العصا المسحوبة تعود إلى مكانها بلا ضربة
+                runCatching { a.lost() }
+            }
             val acting = a.state == AutoShot.State.AIM || a.state == AutoShot.State.PULL
             engine.handsMoving = acting
             if ((a.state != AutoShot.State.OFF || a.pending) && !autoTicking) { autoTicking = true; workerH?.postDelayed(this, if (acting) 20L else 40L) }
@@ -1006,6 +1017,10 @@ class ChetoService : Service() {
             if (!running) return
             // لا طاولة 15 دقيقة (خرج من اللعبة ونسي شيتو يعمل): نغلقه تلقائياً توفيراً للبطارية
             if (SystemClock.uptimeMillis() - lastTableAt > AUTO_STOP_MS) { stopSelf(); return }
+            try { followRotation() } finally { main.postDelayed(this, 500L) }
+        }
+
+        private fun followRotation() {
             val p = realSize()
             if (p.x != realW || p.y != realH) {
                 // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
@@ -1031,7 +1046,6 @@ class ChetoService : Service() {
                     overlay?.clear()
                 }
             }
-            main.postDelayed(this, 500L)
         }
     }
 
@@ -1097,8 +1111,7 @@ class ChetoService : Service() {
     private val frozenTick = object : Runnable {
         override fun run() {
             if (!running || !engine.isFrozen) { ticking = false; return }
-            present(engine.tick(SystemClock.uptimeMillis()))
-            workerH?.postDelayed(this, 200L)
+            try { present(engine.tick(SystemClock.uptimeMillis())) } finally { workerH?.postDelayed(this, 200L) }
         }
     }
 
@@ -1145,7 +1158,13 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
 
     fun clear() { fr = null; invalidate() }
 
+    /** خطأ في رسم إطار واحد يُهمل، ولا يُسقط التطبيق */
     override fun onDraw(c: Canvas) {
+        val n = c.save()
+        try { drawFrame(c) } catch (e: Exception) { android.util.Log.e("PoolAim", "draw failed", e) } finally { c.restoreToCount(n) }
+    }
+
+    private fun drawFrame(c: Canvas) {
         val f = fr ?: return
         if (f.capW <= 0 || f.capH <= 0 || realW <= 0) return
         getLocationOnScreen(loc)
