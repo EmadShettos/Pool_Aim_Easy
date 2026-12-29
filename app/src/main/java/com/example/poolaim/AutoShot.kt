@@ -22,6 +22,8 @@ import kotlin.math.sin
  * القدر من كل حركة. (كانت الحركات قصيرة فتضيع كلها تقريباً في تلك اللحظة، فتتكرر عشرات المرات)
  *
  * ولا يترك العصا أبداً إن كان التنبؤ بالتصويب والقوة الفعليين يُدخل البيضاء في جيب.
+ * ولا يتركها إلا إن كان هذا التنبؤ يُدخل الكرة (sure): في تسجيل حقيقي من 16 ضربة دخلت كل ضربة كان فيها مؤكداً، وكل ضربة
+ * ضاعت لم يكن مؤكداً فيها. غير المؤكدة تُصوَّب من جديد مرة، ثم تُطلب ضربة أضمن منها.
  *
  * ملف Kotlin خالص بلا أي استيراد من Android، فيُختبر على الكمبيوتر بنفس الكود الذي يعمل على الهاتف.
  */
@@ -80,6 +82,8 @@ class AutoShot(private val hands: Hands) {
     var onPocketFixed: (() -> Unit)? = null
     /** هذه الضربة لا تُنفَّذ بأمان (البيضاء تدخل): مطلوب ضربة أخرى */
     var onUnsafe: (() -> Unit)? = null
+    /** لم يثبت أن هذه الضربة تُدخل الكرة: مطلوب ضربة أضمن إن وُجدت */
+    var onDoubt: (() -> Unit)? = null
 
     private var busy = false
     private var busyUntil = 0L
@@ -143,6 +147,8 @@ class AutoShot(private val hands: Hands) {
     private var fixes = 0
     private var misses = 0
     private var fouls = 0
+    /** مرات وصل فيها إلى الإطلاق ولم يكن دخول الكرة مؤكداً */
+    private var doubts = 0
     private var strokeAt = 0L
     private var seenPull = Double.NaN
     private var pullFrame = -1L
@@ -162,7 +168,7 @@ class AutoShot(private val hands: Hands) {
         // إيقاف سابق ما زال يعيد العصا إلى مكانها: يبدأ بعده
         if (stopping) { again = true; return }
         // كل تشغيل بداية جديدة: لا يبقى شيء من محاولات سابقة لم تنجح
-        forget(); est = Double.NaN; noProofAt = 0L; fouls = 0; fixed = false; taps = 0; tapped = -1; roundOf = -1; rounds = 0
+        forget(); est = Double.NaN; noProofAt = 0L; fouls = 0; doubts = 0; fixed = false; taps = 0; tapped = -1; roundOf = -1; rounds = 0
         rest(); waitUntil = 0L
     }
 
@@ -276,7 +282,7 @@ class AutoShot(private val hands: Hands) {
             State.WAIT -> waiting(l)
             State.AIM -> aiming(l)
             State.PULL -> pulling(l)
-            State.SHOT -> if ((!l.shown && !l.quiet) || l.now - shotAt > 1800L) { rest(); fixed = false; taps = 0; tapped = -1; fouls = 0 }
+            State.SHOT -> if ((!l.shown && !l.quiet) || l.now - shotAt > 1800L) { rest(); fixed = false; taps = 0; tapped = -1; fouls = 0; doubts = 0 }
             State.OFF -> Unit
         }
     }
@@ -299,7 +305,7 @@ class AutoShot(private val hands: Hands) {
         if (readyId != l.shotId) { readyId = l.shotId; readyAt = l.now }
         if (l.now - readyAt < (if (fast) 30L else 120L)) return
         if (otherPocket(l, s)) return
-        if (roundOf != l.shotId) { roundOf = l.shotId; rounds = 0 }
+        if (roundOf != l.shotId) { roundOf = l.shotId; rounds = 0; doubts = 0 }
         state = State.AIM; tries = 0; nudges = 0; peeks = 0; blind = false; blindAt = 0L; before = Double.NaN; lined = false; endAt = 0L; hidden = false
         aiming(l)
     }
@@ -334,10 +340,21 @@ class AutoShot(private val hands: Hands) {
         return if (rounds == 0) t else min(t * (1 + rounds), max(t, s.window * 0.42))
     }
 
+    /** لا تُطلق هذه الضربة إلا ودخول الكرة مؤكد في التنبؤ. (غير المضمونة أصلاً، ولا يوجد أفضل منها: تكفي أدق محاولة) */
+    private fun mustBeSure(s: ShotAdvisor.Shot) = s.pocket >= 0 && s.firm
+
     /** الاتجاه جيد كفاية للتسديد؟ (وإن كان التنبؤ نفسه يضمن دخول الكرة فربع النطاق يكفي) */
     private fun onTarget(l: Look, s: ShotAdvisor.Shot, err: Double, slack: Double = 1.0): Boolean {
         val e = abs(err); val t = tolerance(s) * slack
-        return e <= t && (s.pocket < 0 || l.sure || e <= 0.02 * slack || tries >= 5) || s.pocket >= 0 && l.sure && !l.foul && e <= s.window * 0.25
+        if (s.pocket >= 0 && l.sure && !l.foul && e <= max(t, s.window * 0.25)) return true
+        if (mustBeSure(s)) return false
+        return e <= t && (s.pocket < 0 || e <= 0.02 * slack || tries >= 5)
+    }
+
+    /** دخول الكرة غير مؤكد: مرة أخرى بتصويب جديد، ثم ضربة أضمن */
+    private fun doubted(l: Look) {
+        if (++doubts < 2) return
+        doubts = 0; rest(); waitUntil = l.now + 60L; onDoubt?.invoke()
     }
 
     /** انتهت آخر حركة وثبتت العصا على اتجاه واحد في صورتين جديدتين؟ */
@@ -368,7 +385,10 @@ class AutoShot(private val hands: Hands) {
         val err = deg(diff(s.angle, l.aim))
         if (onTarget(l, s, err, if (lined) 1.5 else 1.0)) { lined = true; startPull(l, s, false); return }
         lined = false; peeks = 0
-        if (++tries > 16) { rounds++; forget(); rest(); return }
+        // العصا على الاتجاه المطلوب تماماً والتنبؤ لا يؤكد دخول الكرة: ليست ضربة مضمونة على هذه الطاولة
+        if (mustBeSure(s) && abs(err) <= 0.025 && !l.sure && (steady >= 2 || l.now - endAt >= 420L)) { doubts = 1; doubted(l); return }
+        if (++tries > 10 && mustBeSure(s)) { forget(); doubts = 1; doubted(l); return }
+        if (tries > 16) { rounds++; forget(); rest(); return }
         // العجلة للضبط الدقيق، والطاولة لما فوقه. وإن لم ينجح أحدهما فالآخر
         if (abs(err) > 1.2 || wheelDead >= 3) { if (!turnTable(l, l.aim, err) && !turnWheel(l, err.coerceIn(-2.4, 2.4))) waitUntil = l.now + 200L }
         else if (!turnWheel(l, err) && !turnTable(l, l.aim, err)) waitUntil = l.now + 200L
@@ -387,7 +407,11 @@ class AutoShot(private val hands: Hands) {
         before = Double.NaN
         if (++tries > 16) { forget(); rest(); return }
         val e = if (est.isNaN()) Double.NaN else deg(diff(s.angle, est))
-        if (!e.isNaN() && abs(e) < 0.3 && drift < 40.0) { startPull(l, s, true); return }
+        if (!e.isNaN() && abs(e) < 0.3 && drift < 40.0) {
+            // نطاق النجاح أضيق من خطأ الحركة المحسوبة: ضربة أخرى يُقرأ خطها
+            if (mustBeSure(s) && 0.1 + 0.03 * drift > s.window * 0.5) { doubts = 1; doubted(l); return }
+            startPull(l, s, true); return
+        }
         val by = when {
             e.isNaN() -> doubleArrayOf(14.0, -30.0, 55.0, -80.0)[nudges++ % 4]
             // على الهدف، لكن بحساب غير مؤكد: نبتعد حتى يُقرأ الاتجاه (كل مرة أبعد)، ثم نعود
@@ -544,9 +568,16 @@ class AutoShot(private val hands: Hands) {
         }
         // أثناء السحب لا يتغير الاتجاه. إن قُرئ بعيداً عن المطلوب فقد تحركت العصا قبل السحب: نعيدها ونصوّب من جديد
         val err = if (l.shown) deg(diff(aimGoal, l.aim)) else 0.0
-        val good = blind || misses >= 3 || ((abs(e) <= 0.035 || full) &&
-            (s.pocket >= 0 && l.sure || abs(err) <= tolerance(s) * 1.6 + 0.01 && (s.pocket < 0 || tries >= 3)))
-        if (!good) { misses++; tries = max(tries, 1); letGo(l); state = State.AIM; lined = false; waitUntil = l.now + (if (fast) 260L else 350L); return }
+        val must = mustBeSure(s) && !blind
+        // التأكيد يُحسب من صورة بعد نهاية السحب: لحظة أخرى قبل الحكم
+        if (must && !l.sure && since < 450L) return
+        val good = blind || (if (must) l.sure && (abs(e) <= 0.035 || full) else misses >= 3 || ((abs(e) <= 0.035 || full) &&
+            (s.pocket >= 0 && l.sure || abs(err) <= tolerance(s) * 1.6 + 0.01 && (s.pocket < 0 || tries >= 3))))
+        if (!good) {
+            misses++; tries = max(tries, 1); letGo(l); state = State.AIM; lined = false; waitUntil = l.now + (if (fast) 260L else 350L)
+            if (must) doubted(l)
+            return
+        }
         release(l)
     }
 

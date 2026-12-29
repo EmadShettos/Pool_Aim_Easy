@@ -444,7 +444,7 @@ class ChetoService : Service() {
         }
         // التسديد التلقائي (طاولات التدريب فقط): يُظهر أيقونة ▶ الخاصة به. الضغط عليها يبدأ، والضغط مرة أخرى يوقف
         val auto = chip("") {
-            if (!autoWanted && !PracticeHands.isEnabled(this)) askHands() else wantAuto(!autoWanted)
+            if (!autoWanted && (!PracticeHands.isEnabled(this) || PracticeHands.isStopped(this))) askHands() else wantAuto(!autoWanted)
         }.apply { maxLines = 2 }
         // سرعته: عادي، أو سريع (نصف الوقت)
         val speed = chip("") {
@@ -725,7 +725,7 @@ class ChetoService : Service() {
 
     private fun whyText(isAr: Boolean): String = when {
         !autoOn -> if (isAr) "اضغط ▶" else "tap ▶"
-        PracticeHands.live == null -> if (isAr) "أعد تفعيل إذنه" else "re-allow it"
+        PracticeHands.live == null -> if (isAr) "إذنه متوقف" else "permission stopped"
         else -> when (autoWhy) {
             AutoShot.Why.NONE, AutoShot.Why.TABLE -> if (isAr) "ينتظر طاولة تدريب" else "waiting for a practice table"
             AutoShot.Why.TURN -> if (isAr) "ينتظر الدور" else "waiting for the turn"
@@ -749,7 +749,10 @@ class ChetoService : Service() {
         if (handsAsked == 0) {
             handsAsked = 1
             Toast.makeText(this,
-                if (isAr) "«تسديد تلقائي» يحتاج إذناً يُفعَّل مرة واحدة. اضغط الزر مرة أخرى لفتح صفحة الإذن"
+                if (PracticeHands.isEnabled(this)) {
+                    if (isAr) "الهاتف أوقف إذن التسديد التلقائي. اضغط مرة أخرى لفتح صفحته، ثم أطفئه وشغّله"
+                    else "The phone stopped the \"Auto shot\" permission. Tap again to open its page, then turn it off and on"
+                } else if (isAr) "«تسديد تلقائي» يحتاج إذناً يُفعَّل مرة واحدة. اضغط الزر مرة أخرى لفتح صفحة الإذن"
                 else "\"Auto shot\" needs a permission, allowed once. Tap the button again to open its page", Toast.LENGTH_LONG).show()
             return
         }
@@ -768,6 +771,8 @@ class ChetoService : Service() {
         val go = on && autoWanted
         // أُطفئ الإذن من إعدادات الهاتف: نعود إلى طلبه
         if (go && !PracticeHands.isEnabled(this)) { wantAuto(false); askHands(); return }
+        // الإذن مفعّل لكن الهاتف أوقف خدمته: لا يتحول الزر إلى ⏸ وهو لا يعمل
+        if (go && PracticeHands.isStopped(this)) { askHands(); return }
         autoOn = go
         autoBtn?.on = go
         applySuggest()
@@ -778,6 +783,7 @@ class ChetoService : Service() {
                 val a = autoShot ?: AutoShot(fingers).also {
                     it.onPocketFixed = { engine.lockPocket() }
                     it.onUnsafe = { engine.rejectShot(); if (!sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 60L) } }
+                    it.onDoubt = { engine.doubtShot(); if (!sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 60L) } }
                     autoShot = it
                 }
                 a.fast = autoFast

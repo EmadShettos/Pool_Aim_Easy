@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.os.Handler
+import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 
@@ -28,7 +30,14 @@ class PracticeHands : AccessibilityService() {
         @Volatile
         var onLive: (() -> Unit)? = null
 
-        /** هل فعّل المستخدم الإذن من إعدادات الهاتف؟ */
+        /**
+         * الإذن مفعّل في إعدادات الهاتف لكن خدمته لا تعمل: أغلق الهاتف التطبيق ولم يُعدها. لا يصلحه إلا إطفاؤه وتشغيله (انظر KeepAlive).
+         * أول ثوانٍ من فتح التطبيق لا تُحسب: الهاتف يعيد الخدمة وقتها
+         */
+        fun isStopped(ctx: Context): Boolean =
+            live == null && SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() > 4000L && isEnabled(ctx)
+
+        /** هل فعّل المستخدم الإذن من إعدادات الهاتف؟ (قد تكون خدمته متوقفة: isStopped) */
         fun isEnabled(ctx: Context): Boolean {
             if (live != null) return true
             val me = ComponentName(ctx, PracticeHands::class.java)

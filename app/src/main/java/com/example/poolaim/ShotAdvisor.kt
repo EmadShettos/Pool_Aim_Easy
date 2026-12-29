@@ -45,7 +45,11 @@ object ShotAdvisor {
         /** كرات قالت اللعبة إنها ممنوعة الآن (دائرة حمراء): لا تُلمس أولاً */
         val refused: BooleanArray? = null,
         /** ضربات تبيّن أنها لا تُنفَّذ بأمان على هذا الوضع (البيضاء تدخل جيباً): لا تُقترح ثانية */
-        val avoid: List<Shot> = emptyList()
+        val avoid: List<Shot> = emptyList(),
+        /** التسديد التلقائي شغال: الضربة التي تتحمل خطأ صغيراً في الاتجاه والقوة تُقدَّم على غيرها بوضوح */
+        val firmFirst: Boolean = false,
+        /** ضربات لم يثبت عند تنفيذها أنها تُدخل الكرة: لا تُختار إلا إن لم يوجد غيرها */
+        val doubt: List<Shot> = emptyList()
     )
 
     /**
@@ -54,7 +58,9 @@ object ShotAdvisor {
      */
     class Shot(
         val angle: Double, val v0: Double, val pull: Double, val ball: Int, val pocket: Int, val first: Int,
-        val window: Double, val score: Double, val direct: Boolean, val pred: PoolPhysics.Prediction
+        val window: Double, val score: Double, val direct: Boolean, val pred: PoolPhysics.Prediction,
+        /** تتحمل خطأ صغيراً في الاتجاه والقوة: التسديد التلقائي لا يطلقها إلا والتنبؤ بما يُقرأ فعلاً يُدخل الكرة */
+        val firm: Boolean = true
     )
 
     /** نقطة الدخول في كل جيب، بترتيب جيوب المحاكاة (0 أعلى يسار، 1 أعلى وسط، 2 أعلى يمين، 3 أسفل يمين، 4 أسفل وسط، 5 أسفل يسار) */
@@ -62,6 +68,9 @@ object ShotAdvisor {
         doubleArrayOf(-124.5, -61.0), doubleArrayOf(0.0, -66.0), doubleArrayOf(124.5, -61.0),
         doubleArrayOf(124.5, 61.0), doubleArrayOf(0.0, 66.0), doubleArrayOf(-124.5, 61.0)
     )
+
+    /** أضيق نطاق (درجات) تُعد فيه الضربة مضمونة التنفيذ: قراءة الاتجاه من الشاشة لها خطأ بضعة أجزاء من مئة */
+    private const val MIN_FIRM = 0.16
 
     private const val R = PoolPhysics.BALL_R
     private fun deg(r: Double) = r * 180.0 / PI
@@ -156,7 +165,9 @@ object ShotAdvisor {
     /** ضربة البداية: الكرات مرصوصة */
     fun isRack(t: Table) = racked(t)
 
-    private fun avoided(t: Table, a: Double, v: Double, width: Double) = t.avoid.any {
+    private fun avoided(t: Table, a: Double, v: Double, width: Double) = near(t.avoid, a, v, width)
+
+    private fun near(l: List<Shot>, a: Double, v: Double, width: Double) = l.any {
         abs(deg(atan2(sin(a - it.angle), cos(a - it.angle)))) < max(0.5, min(width, it.window) * 0.5) && abs(v / it.v0 - 1.0) < 0.12
     }
 
@@ -214,7 +225,7 @@ object ShotAdvisor {
         }
         val tg = targets(t); val mine = BooleanArray(t.xs.size); for (i in tg) mine[i] = true
         if (s.score >= 0.1 && risky(t, mine, t.rule.nine == 0 && tg.all { t.ids[it] == 8 }, s.angle, s.v0, s.window, t.maxV)) return null
-        return Shot(s.angle, s.v0, s.pull, s.ball, s.pocket, s.first, s.window, s.score, s.direct, mid!!)
+        return Shot(s.angle, s.v0, s.pull, s.ball, s.pocket, s.first, s.window, s.score, s.direct, mid!!, s.firm)
     }
 
     /** نتيجة تجربة: ok = ضربة قانونية أدخلت كرة لي. ball/pocket: ما دخل. win: دخلت كرة الفوز في 9 كرات */
@@ -527,13 +538,16 @@ object ShotAdvisor {
                 for (k in doubleArrayOf(0.94, 1.06)) if (!attempt(t, mine, black, w.a, min(w.v * k, vmax)).ok) firm -= 0.18
                 // الأقوى أصعب ضبطاً، وارتداد أو كرة وسيطة أقل دقة من المباشرة
                 val soft = 1.0 - 0.12 * (w.v / vmax)
-                val plain = w.tr.ball == w.tr.pred.firstHit && !banked(w.tr.pred, w.tr.pocket, t.xs, t.ys)
+                val bank = banked(w.tr.pred, w.tr.pocket, t.xs, t.ys)
+                val plain = w.tr.ball == w.tr.pred.firstHit && !bank
+                val firmly = !t.firmFirst || (w.width >= MIN_FIRM && !near(t.doubt, w.a, w.v, w.width) &&
+                    (!bank || (attempt(t, mine, black, w.a, w.v * 0.95).ok && attempt(t, mine, black, w.a, min(w.v * 1.05, vmax)).ok)))
                 val same = t.keep != null && t.keep.ball == w.tr.ball && t.keep.pocket == w.tr.pocket
-                val q = (if (w.tr.win) 1.25 else 1.0) * e * firm * soft * (if (plain) 1.0 else 0.75) * (0.72 + 0.28 * next) * (1.0 - w.tr.bad) * (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.16 else 1.12) else 1.0)
+                val q = (if (w.tr.win) 1.25 else 1.0) * e * firm * soft * (if (plain) 1.0 else 0.75) * (0.72 + 0.28 * next) * (1.0 - w.tr.bad) * (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.16 else 1.12) else 1.0) * (if (firmly) 1.0 else 0.35)
                 // البيضاء قريبة من الدخول: لا تُختار ما دام غيرها موجوداً
                 if (avoided(t, w.a, w.v, w.width)) continue
                 val score = if (risky(t, mine, black, w.a, w.v, w.width, vmax)) q * 0.15 else if (q <= (top?.score ?: -1.0)) continue else q * clearOfPocket(t, w.a, w.v, vmax)
-                if (score > (top?.score ?: -1.0)) top = Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, score, plain, w.tr.pred)
+                if (score > (top?.score ?: -1.0)) top = Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, score, plain, w.tr.pred, firmly)
             }
             return top
         }

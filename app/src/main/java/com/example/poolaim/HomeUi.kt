@@ -586,7 +586,8 @@ object ProfileUi {
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 4) })
 
         val refreshers = ArrayList<() -> Unit>()
-        fun permRow(icon: String, title: String, sub: String, granted: () -> Boolean, open: () -> Unit) {
+        // state: نص الحالة ولونه وكلمة الزر حين تكون الحالة غير «مفعّل/غير مفعّل»
+        fun permRow(icon: String, title: String, sub: String, granted: () -> Boolean, open: () -> Unit, state: () -> Triple<String, Int, String>? = { null }) {
             val r = LinearLayout(act).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(act, 12), dp(act, 12), dp(act, 12), dp(act, 12))
@@ -606,12 +607,16 @@ object ProfileUi {
             }
             r.addView(btn, LinearLayout.LayoutParams(wrap, wrap))
             r.setOnClickListener { open() }
-            val refresh = {
+            val refresh: () -> Unit = {
                 val ok = runCatching { granted() }.getOrDefault(false)
                 status.text = if (ok) (if (isAr) "مفعّل ✓" else "Enabled ✓") else (if (isAr) "غير مفعّل" else "Not enabled")
                 status.setTextColor(if (ok) HomeTheme.GREEN else HomeTheme.RED)
                 btn.text = if (ok) (if (isAr) "فتح" else "Open") else (if (isAr) "تفعيل" else "Enable")
                 btn.background = round(if (ok) 0xFF3A3A44.toInt() else HomeTheme.PURPLE, dp(act, 10).toFloat())
+                runCatching { state() }.getOrNull()?.let { (s, c, b) ->
+                    status.text = s; status.setTextColor(c); btn.text = b
+                    btn.background = round(HomeTheme.PURPLE, dp(act, 10).toFloat())
+                }
             }
             refreshers.add(refresh)
             refresh()
@@ -632,12 +637,33 @@ object ProfileUi {
             if (isAr) "تسديد تلقائي" else "Auto shot",
             if (isAr) "اختياري: لمن يريد أن يسدد شيتو بنفسه على طاولات التدريب. لا يعمل في المباريات على الإنترنت" else "Optional: lets Cheto take the shot itself on practice tables. Doesn't work in online matches",
             { PracticeHands.isEnabled(act) },
-            { showPracticeHands(act) })
+            { showPracticeHands(act) },
+            // مفعّل في الهاتف لكن الهاتف أغلق خدمته: لا نقول «مفعّل» وهو لا يعمل
+            { if (PracticeHands.isStopped(act)) Triple(if (isAr) "أوقفه الهاتف: أطفئه ثم شغّله" else "Stopped by the phone: turn it off and on", HomeTheme.RED, if (isAr) "إصلاح" else "Fix") else null })
+        if (KeepAlive.needed(act)) permRow("shield",
+            if (isAr) "التشغيل التلقائي" else "Autostart",
+            if (isAr) "لمن يستخدم «تسديد تلقائي»: يمنع الهاتف من إيقاف إذنه، فيكفي تفعيله مرة واحدة" else "For \"Auto shot\": stops the phone from turning its permission off, so allowing it once is enough",
+            { KeepAlive.allowed(act) ?: false },
+            { showKeepAlive(act) },
+            {
+                // هواتف لا تخبرنا بالحالة: لا ندّعي أنه مفعّل
+                if (KeepAlive.allowed(act) != null) null
+                else if (KeepAlive.opened(act)) Triple(if (isAr) "تأكد أنه مُشغَّل لهذا التطبيق" else "Make sure it is on for this app", 0xFFFBBF24.toInt(), if (isAr) "فتح" else "Open")
+                else Triple(if (isAr) "غير مؤكد: افتحه وشغّله" else "Unknown: open it and turn it on", 0xFFFBBF24.toInt(), if (isAr) "فتح" else "Open")
+            })
 
         // عند العودة من شاشة الإعدادات تُحدَّث حالة الإذنين تلقائياً
+        // وتُراجَع كل ثانيتين ما دامت النافذة ظاهرة: خدمة التسديد تبدأ بعد تفعيل الإذن بلحظات
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) refreshers.forEach { it() } }
-        d.setOnShowListener { d.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(focusListener) }
-        d.setOnDismissListener { runCatching { d.window?.decorView?.viewTreeObserver?.removeOnWindowFocusChangeListener(focusListener) } }
+        val again = object : Runnable {
+            override fun run() {
+                if (!d.isShowing) return
+                refreshers.forEach { it() }
+                box.postDelayed(this, 2000L)
+            }
+        }
+        d.setOnShowListener { d.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(focusListener); box.postDelayed(again, 2000L) }
+        d.setOnDismissListener { box.removeCallbacks(again); runCatching { d.window?.decorView?.viewTreeObserver?.removeOnWindowFocusChangeListener(focusListener) } }
 
         box.addView(actionButton(act, if (isAr) "إغلاق" else "Close", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
@@ -657,7 +683,10 @@ object ProfileUi {
         line(if (isAr) "لذلك يحتاج إذن «إمكانية الوصول» من الهاتف، وهو يسمح بتحريك إصبع على الشاشة. لا نقرأ به محتوى شاشتك ولا كتابتك." else "For that it needs the phone's \"Accessibility\" permission, which allows moving a finger on the screen. We don't use it to read your screen or your typing.")
         line(if (isAr) "المس الشاشة في أي لحظة فيترك لك العصا لحظة ثم يكمل. وللإيقاف اضغط ⏸." else "Touch the screen at any moment and it leaves the cue to you for a moment, then goes on. Tap ⏸ to stop it.")
         line(if (isAr) "قد تعتبر اللعبة أي أداة تلعب بدلاً منك مخالفة لشروطها، حتى في التدريب. الاستخدام على مسؤوليتك." else "The game may treat any tool that plays for you as against its terms, even in practice. Use it at your own risk.", 0xFFFBBF24.toInt())
-        line(if (isAr) "الخطوات: اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← تفعيل." else "Steps: tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it on.", HomeTheme.TEXT)
+        if (PracticeHands.isStopped(act)) {
+            line(if (isAr) "الإذن مفعّل لكن الهاتف أغلق خدمته من الخلفية. اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← أطفئه ثم شغّله." else "The permission is on, but the phone closed its service in the background. Tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it off, then on.", HomeTheme.RED)
+            if (KeepAlive.needed(act)) line(if (isAr) "وكي لا يتكرر هذا: شغّل «التشغيل التلقائي» من نافذة الأذونات (مرة واحدة)." else "So it doesn't happen again: turn on \"Autostart\" from the Permissions window (once).", HomeTheme.TEXT)
+        } else line(if (isAr) "الخطوات: اضغط «متابعة» ← التطبيقات المثبتة ← ${AppConfig.APP_NAME} ← تفعيل." else "Steps: tap Continue > Installed apps > ${AppConfig.APP_NAME} > turn it on.", HomeTheme.TEXT)
         if (android.os.Build.VERSION.SDK_INT >= 33) line(if (isAr) "إن ظهرت رسالة «إعداد محظور»: افتح «معلومات التطبيق» من الزر أدناه ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة»، ثم أعد المحاولة." else "If you see \"Restricted setting\": open App info with the button below > ⋮ > \"Allow restricted settings\", then try again.")
         box.addView(actionButton(act, if (isAr) "متابعة" else "Continue", HomeTheme.PURPLE, Color.WHITE) {
             runCatching { d.dismiss() }
@@ -667,6 +696,33 @@ object ProfileUi {
             tryStart(act, listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}"))))
         }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
         box.addView(actionButton(act, if (isAr) "إلغاء" else "Cancel", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
+        d.show()
+    }
+
+    /** «التشغيل التلقائي»: مرة واحدة، ويبقى بعد التحديثات. التطبيق لا يستطيع تشغيله بنفسه، يفتح صفحته فقط */
+    private fun showKeepAlive(act: Activity) {
+        if (act.isFinishing || act.isDestroyed) return
+        val isAr = ar(act)
+        val (d, box) = baseDialog(act, false)
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        val match = LinearLayout.LayoutParams.MATCH_PARENT
+        fun line(s: String, color: Int = HomeTheme.MUTED) = box.addView(text(act, s, 13f, color), LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 10) })
+        fun open(pages: List<Intent>) {
+            KeepAlive.markOpened(act)
+            if (!tryStart(act, pages)) Toast.makeText(act, if (isAr) "تعذر فتح الإعدادات" else "Could not open settings", Toast.LENGTH_LONG).show()
+        }
+        box.addView(text(act, if (isAr) "التشغيل التلقائي" else "Autostart", 18f, HomeTheme.TEXT, true), LinearLayout.LayoutParams(match, wrap))
+        line(if (isAr) "هاتفك يغلق التطبيقات من الخلفية ويمنعها من العودة، فيتوقف إذن «تسديد تلقائي» وهو يبدو مفعّلاً. هذه الخطوات مرة واحدة فقط، وتبقى بعد تحديث التطبيق:" else "Your phone closes apps in the background and stops them from coming back, so the \"Auto shot\" permission stops while it still looks on. These steps are done once and stay after app updates:")
+        line(if (isAr) "1. التشغيل التلقائي: ابحث عن ${AppConfig.APP_NAME} وشغّله." else "1. Autostart: find ${AppConfig.APP_NAME} and turn it on.", HomeTheme.TEXT)
+        line(if (isAr) "2. البطارية: اختر «بلا قيود»." else "2. Battery: choose \"No restrictions\".", HomeTheme.TEXT)
+        line(if (isAr) "3. إن كان الإذن متوقفاً الآن: أطفئه وشغّله مرة أخيرة." else "3. If the permission is stopped now: turn it off and on one last time.", HomeTheme.TEXT)
+        line(if (isAr) "ولا تغلق التطبيق من قائمة التطبيقات الأخيرة، أو اقفله فيها 🔒: ضغطة طويلة عليه ثم القفل." else "And don't swipe the app away from recent apps, or lock it there 🔒: press and hold it, then the lock.")
+        box.addView(actionButton(act, if (isAr) "1. التشغيل التلقائي" else "1. Autostart", HomeTheme.PURPLE, Color.WHITE) { open(KeepAlive.startPages(act)) },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 16) })
+        box.addView(actionButton(act, if (isAr) "2. البطارية" else "2. Battery", HomeTheme.PURPLE, Color.WHITE) { open(KeepAlive.batteryPages(act)) },
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
+        box.addView(actionButton(act, if (isAr) "إغلاق" else "Close", 0xFF3A3A44.toInt(), HomeTheme.TEXT) { runCatching { d.dismiss() } },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(act, 8) })
         d.show()
     }

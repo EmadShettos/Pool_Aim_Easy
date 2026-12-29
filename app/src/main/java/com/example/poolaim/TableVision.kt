@@ -2379,7 +2379,69 @@ object TableVision {
             val w = v * v
             sw += w; sx += w * x; sy += w * y
         }
-        return if (sw > 0.0) doubleArrayOf(sx / sw, sy / sw, best) else null
+        return if (sw > 0.0) doubleArrayOf(sx / sw, sy / sw, best) else redOver(f, g, cue)
+    }
+
+    /**
+     * دائرة «ممنوع» الحمراء فوق البيضاء نفسها: البيضاء قريبة جداً من كرة لا يجوز لمسها. كانت البيضاء تختفي تحتها فتُحسب كرة أخرى
+     * مكانها، فتختفي الخطوط ويقف التسديد التلقائي. (العنصر الرابع = حمراء)
+     */
+    private fun redOver(f: RgbFrame, g: TableGeom, b: SeenBall): DoubleArray? {
+        val R = g.ballR; val n = (R * 1.75).toInt()
+        fun red(x: Double, y: Double): Boolean {
+            val ix = x.roundToInt(); val iy = y.roundToInt()
+            if (ix < 0 || iy < 0 || ix >= f.w || iy >= f.h) return false
+            val c = f.px[iy * f.w + ix]
+            val r = (c shr 16) and 255
+            return r >= 120 && r - max((c shr 8) and 255, c and 255) >= 80 && !isFelt(c, g, 12)
+        }
+        var best = 0.0; var sw = 0.0; var sx = 0.0; var sy = 0.0
+        for (iy in -n..n) for (ix in -n..n) {
+            if (ix * ix + iy * iy > n * n) continue
+            val x = b.x + ix; val y = b.y + iy
+            var quick = 0
+            for (q in 0 until 8) {
+                val qa = q * Math.PI / 4 + 0.2
+                if (red(x + 0.97 * R * cos(qa), y + 0.97 * R * sin(qa))) quick++
+                if (quick + 7 - q < 7) break
+            }
+            if (quick < 7) continue
+            val v = redRing(f, g, x, y)
+            if (v < 0.85 || v < best - 0.04) continue
+            if (v > best + 0.04) { sw = 0.0; sx = 0.0; sy = 0.0 }
+            if (v > best) best = v
+            sw += v; sx += v * x; sy += v * y
+        }
+        return if (sw > 0.0) doubleArrayOf(sx / sw, sy / sw, best, 1.0) else null
+    }
+
+    /**
+     * البيضاء تحت دائرة «ممنوع» الحمراء، ومعها الدائرة. الدائرة لا تقع فوق أي كرة سوى البيضاء (هي موضعها لحظة اللمس)، وما يظهر من
+     * الكرة خارجها أبيض كله. null إن لم توجد
+     */
+    fun coveredCue(f: RgbFrame, g: TableGeom, balls: List<SeenBall>): Pair<SeenBall, DoubleArray>? {
+        val R = g.ballR
+        for (b in balls) {
+            if (b.white < 0.05 || balls.none { it !== b && hypot(it.x - b.x, it.y - b.y) < R * 4 }) continue
+            val rg = redOver(f, g, b) ?: continue
+            var n = 0; var pale = 0
+            val m = (R * 0.86).toInt()
+            for (iy in -m..m) for (ix in -m..m) {
+                if (ix * ix + iy * iy > m * m || hypot(b.x + ix - rg[0], b.y + iy - rg[1]) < R * 1.3) continue
+                val c = pxAt(f, b.x + ix, b.y + iy); n++
+                if (value(c) >= 150 && sat(c) <= 80) pale++
+            }
+            aimDebug?.invoke("covered? (%.0f,%.0f) ring (%.1f,%.1f) %.2f pale %d/%d".format(b.x, b.y, rg[0], rg[1], rg[2], pale, n))
+            if (n >= R * R * 0.12 && pale >= n * 0.75) return b to rg
+        }
+        return null
+    }
+
+    /** الاتجاه من البيضاء إلى دائرة «ممنوع» القريبة منها. أقرب من 0.6 نصف قطر: المركزان متطابقان تقريباً، فالاتجاه تخمين (قيس خطأ 33 درجة) */
+    fun redAim(g: TableGeom, cue: SeenBall, ring: DoubleArray): SeenAim? {
+        val d = hypot(ring[0] - cue.x, ring[1] - cue.y)
+        if (ring.size < 4 || d < g.ballR * 0.6) return null
+        return SeenAim(atan2(ring[1] - cue.y, ring[0] - cue.x), ring[0], ring[1], d, 0.8, ring[0], ring[1], forbidden = true)
     }
 
     /**
@@ -2460,8 +2522,10 @@ object TableVision {
         }
         // العصا خلف البيضاء: الضربة نحو الكرة لا بعيداً عنها
         if (cos(ang) * toward[0] + sin(ang) * toward[1] < 0.02) return null
+        // دائرة «ممنوع»: تعلو العصا والبيضاء، فقراءة العصا وحدها لا تكفي. يجب أن توافق اتجاه الدائرة نفسها
+        if (ring.size > 3) { val ra = redAim(g, cue, ring) ?: return null; if (cos(ra.angle - ang) < 0.9) return null }
         aimDebug?.invoke("touchAim %.3f d %.1f %s".format(Math.toDegrees(ang), d, st?.let { "span %.0f off %.2f rms %.2f n %d".format(it.span, it.off, it.rms, it.used) } ?: "wood"))
-        val a = SeenAim(ang, x, y, d, 0.9, x, y, touch = true)
+        val a = SeenAim(ang, x, y, d, 0.9, x, y, touch = true, forbidden = ring.size > 3)
         return withAngle(cue, a, ang, edges, width)
     }
 
@@ -2838,6 +2902,11 @@ object TableVision {
         // فلا تخدعنا أي دائرة بيضاء أخرى مرسومة على الطاولة.
         // كرة مخططة غطاؤها الأبيض نحونا تُقرأ «أشد بياضاً» من البيضاء حين تغطيها الدائرة أو العصا. حافتها ملوّنة دائماً، وحافة
         // البيضاء لا: إن وُجدت كرة بيضاء الحافة فالملوّنة ليست البيضاء، والبيضاء الحافة تُجرَّب وإن كانت أقل بياضاً من غيرها
+        coveredCue(f, g, balls)?.let { (c, rg) ->
+            val o = ringTouches(g, rg, c, balls)
+            val a = o?.let { touchAim(f, g, c, rg, it, null, true) { x, y -> balls.any { b -> b !== c && hypot(b.x - x, b.y - y) < g.ballR * 1.15 } } } ?: redAim(g, c, rg)
+            return Scene(g, withoutGhost(balls, a, c, g), c, a)
+        }
         val rims = balls.map { if (it.white >= 0.25) rimColor(f, g, it.x, it.y) else 1.0 }
         fun rim(b: SeenBall) = rims[balls.indexOfFirst { it === b }]
         val pure = balls.filter { it.white >= 0.4 && rim(it) <= CLEAN_RIM }.sortedByDescending { it.white }.take(3)

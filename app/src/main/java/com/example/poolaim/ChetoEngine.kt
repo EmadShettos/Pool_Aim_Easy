@@ -605,7 +605,7 @@ class ChetoEngine {
     /** من التسديد التلقائي، على خيط الرؤية */
     fun lockPocket() { if (marks.pocket >= 0) pocketLocked = true }
 
-    private fun newTurn(now: Long) { pocketLocked = false; turnKnown = false; turnAt = now; turnNewAt = now; hudAt = 0L; hudPend = null; hudIds = null; refused.clear(); refuseN = 0; avoid.clear(); lastResort = false }
+    private fun newTurn(now: Long) { pocketLocked = false; turnKnown = false; turnAt = now; turnNewAt = now; hudAt = 0L; hudPend = null; hudIds = null; refused.clear(); refuseN = 0; avoid.clear(); doubt.clear(); lastResort = false }
 
     private fun clearRules() {
         hud = null; row = null; hudAt = 0L; hudBadAt = 0L; marks = BallTypes.Marks(-1, false); marksAt = 0L
@@ -752,10 +752,21 @@ class ChetoEngine {
 
     /** من التسديد التلقائي، على خيط الرؤية: هذه الضربة تُدخل البيضاء، فالمطلوب غيرها */
     fun rejectShot() {
-        val s = shot ?: return
-        avoid.add(s); if (avoid.size > 12) avoid.removeAt(0)
-        shotId++; shot = null; shotTable = null; shotBusy = true; shotNew = true; shotDiffAt = lastNow
+        avoid.add(shot ?: return); if (avoid.size > 12) avoid.removeAt(0)
+        searchAgain()
     }
+
+    /** ضربات صوّب إليها التسديد التلقائي ولم يثبت أنها تُدخل الكرة بالاتجاه والقوة الفعليين */
+    private val doubt = ArrayList<ShotAdvisor.Shot>()
+
+    /** من التسديد التلقائي: المطلوب ضربة أضمن، وهذه تبقى آخر الخيارات */
+    fun doubtShot() {
+        doubt.add(shot ?: return); if (doubt.size > 12) doubt.removeAt(0)
+        searchAgain()
+    }
+
+    private fun searchAgain() { shotId++; shot = null; shotTable = null; shotBusy = true; shotNew = true; shotDiffAt = lastNow }
+
     /** التصويب الحالي يُدخل كرة بهامش أمان (كما يمتلئ الجيب بالأخضر) */
     private var sureNow = false
 
@@ -1008,11 +1019,11 @@ class ChetoEngine {
             if (shotDiffAt == 0L) shotDiffAt = now
             val old = shot
             // كرة زادت أو نقصت أو تحركت، أو البيضاء تُنقل باليد: الاقتراح القديم مرسوم لوضع آخر، فيختفي فوراً
-            if ((avoid.isNotEmpty() || lastResort) && t != null && !(t.xs.size == rawXs.size && !moved(2.6, 1.6))) { avoid.clear(); lastResort = false }
+            if ((avoid.isNotEmpty() || doubt.isNotEmpty() || lastResort) && t != null && !(t.xs.size == rawXs.size && !moved(2.6, 1.6))) { avoid.clear(); doubt.clear(); lastResort = false }
             if (old != null && !(setup && !moved(2.6, 1.6))) { shotId++; shot = null; shotBusy = true; shotNew = true }
             if (now - shotDiffAt >= 150L || t == null) {
                 val q = ShotAdvisor.Table(rawXs.copyOf(), rawYs.copyOf(), cueIdx, ids.copyOf(), grp, effectivePower, simSpinT, simSpinS,
-                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx && t.rule.nine == rl.nine && t.rule.bank == rl.bank) old ?: t.keep else null, rl, no, avoid.toList())
+                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx && t.rule.nine == rl.nine && t.rule.bank == rl.bank) old ?: t.keep else null, rl, no, avoid.toList(), practiceAuto, doubt.toList())
                 // تصحيح مواضع صغير (كرة قُرئت أدق بعد ابتعاد خط عنها): الاقتراح نفسه يبقى إن كان ما زال ناجحاً
                 // (كرة تغيّر رقمها: قد تكون الأسهل كرة لم نكن نعرف أنها لي، فالبحث من جديد)
                 val s2 = if (setup && old != null && shot === old && !shotBusy && !moved(0.8, 1.6) && t!!.ids.contentEquals(ids) &&
@@ -1306,7 +1317,12 @@ class ChetoEngine {
                 hypot(ring[0] - c1.x, ring[1] - c1.y) >= geo.ballR * TableVision.NEAR_D
             if ((!onCush || nearRing) && (aim == null || aim.fromStick) && (nearOk || now - nearAt >= 250L)) {
                 val c0 = balls.getOrNull(cueIdx)
-                var na = if (c0 != null) TableVision.nearAim(f, geo, c0, balls) else null
+                var na = if (c0 == null) null else if (ring != null && ring.size > 3) TableVision.redAim(geo, c0, ring) else TableVision.nearAim(f, geo, c0, balls)
+                // الدائرة فوق البيضاء نفسها: اتجاه من مركزين بينهما بكسلات قليلة، فثلث بكسل خطأ = درجة وترتعش الخطوط. ما دامت في مكانها
+                // فالاتجاه كما هو. (أبعد من ذلك لا: كل حركة صغيرة للعصا يجب أن تُرى)
+                val la = lastAim
+                if (na != null && shown && la != null && !la.fromStick && la.length < geo.ballR && na.length < geo.ballR && la.forbidden == na.forbidden &&
+                    hypot(na.ghostX - la.ghostX, na.ghostY - la.ghostY) < 0.35) na = la
                 // حلقة توقف رسمناها نحن قرب البيضاء ليست دائرة اللعبة الشبحية
                 val fr = lastFrame
                 if (na != null && shown && fr != null && atDrawnRing(fr, SeenBall(na.ghostX, na.ghostY, 0, 0.0, 0.0), geo.ballR * 0.8)) na = null
@@ -1644,7 +1660,7 @@ class ChetoEngine {
         val realWhite = TableVision.rimColor(f, g, cue.x, cue.y) >= TableVision.COLOR_RIM && fresh.any { b ->
             b.white >= 0.45 && hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
                 TableVision.rimColor(f, g, b.x, b.y) <= TableVision.CLEAN_RIM
-        }
+        } || TableVision.coveredCue(f, g, fresh)?.let { hypot(it.first.x - cue.x, it.first.y - cue.y) > R * 1.5 } == true
         wrongCue = if (realWhite) wrongCue + 1 else 0
         if (wrongCue >= 2) { trackDebug?.invoke("wrong cue ball"); wrongCue = 0; tableChanged = true; return }
         if (realWhite) recheckAt -= 450L
