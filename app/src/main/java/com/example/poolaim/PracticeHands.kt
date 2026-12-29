@@ -24,6 +24,10 @@ class PracticeHands : AccessibilityService() {
         var live: PracticeHands? = null
             private set
 
+        /** يُستدعى لحظة بدء الخدمة (فُعّل الإذن الآن، أو أعادها الهاتف) */
+        @Volatile
+        var onLive: (() -> Unit)? = null
+
         /** هل فعّل المستخدم الإذن من إعدادات الهاتف؟ */
         fun isEnabled(ctx: Context): Boolean {
             if (live != null) return true
@@ -36,6 +40,7 @@ class PracticeHands : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         live = this
+        onLive?.invoke()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {

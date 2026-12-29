@@ -43,7 +43,9 @@ object ShotAdvisor {
         val keep: Shot? = null,
         val rule: Rule = Rule(),
         /** كرات قالت اللعبة إنها ممنوعة الآن (دائرة حمراء): لا تُلمس أولاً */
-        val refused: BooleanArray? = null
+        val refused: BooleanArray? = null,
+        /** ضربات تبيّن أنها لا تُنفَّذ بأمان على هذا الوضع (البيضاء تدخل جيباً): لا تُقترح ثانية */
+        val avoid: List<Shot> = emptyList()
     )
 
     /**
@@ -144,6 +146,41 @@ object ShotAdvisor {
         return r.pocket
     }
 
+    /** هذه المحاكاة خطأ على اللاعب: البيضاء تدخل جيباً، أو تلمس أولاً كرة ليست له، أو تدخل السوداء قبل وقتها */
+    fun foul(t: Table, p: PoolPhysics.Prediction): Boolean {
+        val tg = targets(t)
+        val mine = BooleanArray(t.xs.size); for (i in tg) mine[i] = true
+        return !judge(t, mine, tg.all { t.ids[it] == 8 }, p, -1).legal
+    }
+
+    /** ضربة البداية: الكرات مرصوصة */
+    fun isRack(t: Table) = racked(t)
+
+    private fun avoided(t: Table, a: Double, v: Double, width: Double) = t.avoid.any {
+        abs(deg(atan2(sin(a - it.angle), cos(a - it.angle)))) < max(0.5, min(width, it.window) * 0.5) && abs(v / it.v0 - 1.0) < 0.12
+    }
+
+    /** هل يكفي خطأ صغير في الاتجاه أو القوة لتدخل البيضاء جيباً (أو لأي خطأ آخر)؟ */
+    private fun risky(t: Table, mine: BooleanArray, black: Boolean, a: Double, v: Double, width: Double, vmax: Double): Boolean {
+        val d = rad(min(0.12, max(0.06, width * 0.3)))
+        return !attempt(t, mine, black, a - d, v).legal || !attempt(t, mine, black, a + d, v).legal ||
+            !attempt(t, mine, black, a, v * 0.95).legal || !attempt(t, mine, black, a, min(v * 1.08, vmax)).legal
+    }
+
+    /**
+     * كم تبعد البيضاء عن الدخول؟ طريقها بعد اللمسة الأولى أقل دقة من طريق الكرة (دورانها ودفعها)، فنجرب أخطاء أكبر.
+     * 1 = لا تدخل في أيٍّ منها، وأقل كلما دخلت في أكثر.
+     */
+    private fun clearOfPocket(t: Table, a: Double, v: Double, vmax: Double): Double {
+        var k = 1.0
+        fun go(d: Double, q: Double, top: Double) {
+            val p = PoolPhysics.simulateAll(t.xs, t.ys, t.cue, cos(a + rad(d)), sin(a + rad(d)), min(v * q, vmax), (t.spinTop + top).coerceIn(-1.0, 1.0), t.spinSide, maxTime = 14.0)
+            if (p.paths.any { it.index == t.cue && it.pocket >= 0 }) k *= 0.72
+        }
+        go(0.0, 0.9, 0.0); go(0.0, 1.14, 0.0); go(0.0, 1.0, -0.12); go(0.0, 1.0, 0.12); go(-0.2, 1.0, 0.0); go(0.2, 1.0, 0.0)
+        return k
+    }
+
     /** هل دخلت الكرة هذا الجيب بعد ارتداد (البيضاء عن وسادة قبل أول كرة، أو الكرة نفسها في طريقها)؟ */
     fun banked(p: PoolPhysics.Prediction, pocket: Int, xs: DoubleArray, ys: DoubleArray): Boolean {
         val f = p.firstHit
@@ -175,6 +212,8 @@ object ShotAdvisor {
             if (!r.ok || r.ball != s.ball || r.pocket != s.pocket) return null
             mid = p
         }
+        val tg = targets(t); val mine = BooleanArray(t.xs.size); for (i in tg) mine[i] = true
+        if (s.score >= 0.1 && risky(t, mine, t.rule.nine == 0 && tg.all { t.ids[it] == 8 }, s.angle, s.v0, s.window, t.maxV)) return null
         return Shot(s.angle, s.v0, s.pull, s.ball, s.pocket, s.first, s.window, s.score, s.direct, mid!!)
     }
 
@@ -420,7 +459,15 @@ object ShotAdvisor {
         if (racked(t)) {
             val b = t.xs.indices.filter { it != t.cue }.minByOrNull { hypot(t.xs[it] - t.xs[t.cue], t.ys[it] - t.ys[t.cue]) } ?: return null
             val a = atan2(t.ys[b] - t.ys[t.cue], t.xs[b] - t.xs[t.cue])
-            return Shot(a, t.maxV, 1.0, -1, -1, b, 0.0, 0.0, true, PoolPhysics.simulateAll(t.xs, t.ys, t.cue, cos(a), sin(a), t.maxV, t.spinTop, t.spinSide))
+            fun shot(d: Double, k: Double) = Shot(a + rad(d), t.maxV * k, pullFor(t.maxV * k, t.maxV), -1, -1, b, 0.0, 0.0, true, PoolPhysics.simulateAll(t.xs, t.ys, t.cue, cos(a + rad(d)), sin(a + rad(d)), t.maxV * k, t.spinTop, t.spinSide))
+            // كسر لا تدخل فيه البيضاء، أقرب ما يكون إلى الكسر الممتلئ بأقصى قوة
+            for (k in doubleArrayOf(1.0, 0.93, 0.86)) for (d in doubleArrayOf(0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2)) {
+                if (cancelled()) return null
+                if (t.avoid.any { abs(deg(it.angle - a) - d) < 0.1 && abs(it.v0 / t.maxV - k) < 0.02 }) continue
+                val s = shot(d, k)
+                if (s.pred.paths.none { it.index == t.cue && it.pocket >= 0 }) return s
+            }
+            return shot(0.0, 1.0)
         }
         val wins = java.util.Collections.synchronizedList(ArrayList<Win>())
         fun easyWins(w: Double) = synchronized(wins) { wins.count { it.width >= w } }
@@ -482,7 +529,10 @@ object ShotAdvisor {
                 val soft = 1.0 - 0.12 * (w.v / vmax)
                 val plain = w.tr.ball == w.tr.pred.firstHit && !banked(w.tr.pred, w.tr.pocket, t.xs, t.ys)
                 val same = t.keep != null && t.keep.ball == w.tr.ball && t.keep.pocket == w.tr.pocket
-                val score = (if (w.tr.win) 1.25 else 1.0) * e * firm * soft * (if (plain) 1.0 else 0.75) * (0.72 + 0.28 * next) * (1.0 - w.tr.bad) * (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.16 else 1.12) else 1.0)
+                val q = (if (w.tr.win) 1.25 else 1.0) * e * firm * soft * (if (plain) 1.0 else 0.75) * (0.72 + 0.28 * next) * (1.0 - w.tr.bad) * (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.16 else 1.12) else 1.0)
+                // البيضاء قريبة من الدخول: لا تُختار ما دام غيرها موجوداً
+                if (avoided(t, w.a, w.v, w.width)) continue
+                val score = if (risky(t, mine, black, w.a, w.v, w.width, vmax)) q * 0.15 else if (q <= (top?.score ?: -1.0)) continue else q * clearOfPocket(t, w.a, w.v, vmax)
                 if (score > (top?.score ?: -1.0)) top = Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, score, plain, w.tr.pred)
             }
             return top
@@ -501,6 +551,8 @@ object ShotAdvisor {
 
         // 2) مسح: كل الاتجاهات التي تلمس كرة لي أولاً، مباشرة أو بعد وسادة
         var safe: Win? = null; var safeQ = -1.0; val lock = Any()
+        // كل لمس قانوني قريب من إدخال البيضاء: أفضلها، إن لم يوجد غيره
+        var last: Win? = null; var lastQ = -1.0
         val near = tg.map { b -> val d = hypot(t.xs[b] - t.xs[t.cue], t.ys[b] - t.ys[t.cue]); Pair(atan2(t.ys[b] - t.ys[t.cue], t.xs[b] - t.xs[t.cue]), asin(min(1.0, 2 * R / max(d, 2 * R)))) }
         val dirs = ArrayList<Double>()
         for ((a, h) in near) { val m = max(8, (deg(2 * h) / 0.35).toInt()).coerceAtMost(110); for (k in 1 until m) dirs.add(a - h + 2 * h * k / m) }
@@ -518,14 +570,20 @@ object ShotAdvisor {
                 else if (r.legal) {
                     // لمس قانوني بلا إدخال: الأفضل ما يلمس الكرة ممتلئة (يتحمل الخطأ) ويترك فرصة أصعب للخصم
                     val sq = (if (i < cone) 1.0 else 0.3) - 0.5 * nextChance(t, black, r.pred)
-                    synchronized(lock) { if (sq > safeQ) { safeQ = sq; safe = Win(a, 0.0, v, r, i < cone) } }
+                    if (sq > synchronized(lock) { safeQ } && !avoided(t, a, v, 1.0)) {
+                        val edge = risky(t, mine, black, a, v, 0.4, vmax)
+                        synchronized(lock) {
+                            if (edge) { if (sq > lastQ) { lastQ = sq; last = Win(a, 0.0, v, r, i < cone) } }
+                            else if (sq > safeQ) { safeQ = sq; safe = Win(a, 0.0, v, r, i < cone) }
+                        }
+                    }
                 }
             }
             true
         }
         if (cancelled()) return null
         (pick() ?: easy)?.let { return it }
-        val s = safe ?: return null
+        val s = safe ?: last ?: return null
         return Shot(s.a, s.v, pullFor(s.v, t.maxV), -1, -1, s.tr.pred.firstHit, 0.0, 0.0, s.direct, s.tr.pred)
     }
 }

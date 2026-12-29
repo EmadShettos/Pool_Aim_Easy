@@ -86,6 +86,8 @@ class ChetoService : Service() {
         private const val PREF_SUG_Y = "cheto_suggest_y"
         /** التسديد التلقائي على طاولات التدريب فقط: ظهور أيقونة ▶ (مطفأ افتراضياً، ويحتاج إذناً اختيارياً) */
         private const val PREF_PRACTICE_AUTO = "cheto_practice_auto"
+        /** سرعة التسديد التلقائي: سريع (وإلا عادي) */
+        private const val PREF_AUTO_FAST = "cheto_auto_fast"
         /** أقصى وقت للبحث عن ضربة */
         private const val ADVISE_MS = 1600L
 
@@ -190,6 +192,7 @@ class ChetoService : Service() {
         overlay = null
         fab?.let { v -> runCatching { wm?.removeView(v) } }
         fab = null
+        PracticeHands.onLive = null
         removeAutoButton()
         advId = -1
         advisorT?.quitSafely()
@@ -294,6 +297,7 @@ class ChetoService : Service() {
     private var keepText: TextView? = null
     private var suggestText: TextView? = null
     private var practiceText: TextView? = null
+    private var speedText: TextView? = null
     private var markUncertain = true
     private var keepLines = false
     private var linesOn = true
@@ -440,16 +444,15 @@ class ChetoService : Service() {
         }
         // التسديد التلقائي (طاولات التدريب فقط): يُظهر أيقونة ▶ الخاصة به. الضغط عليها يبدأ، والضغط مرة أخرى يوقف
         val auto = chip("") {
-            if (!autoWanted && !PracticeHands.isEnabled(this)) {
-                Toast.makeText(this,
-                    if (isAr) "يحتاج إذناً اختيارياً. افتح التطبيق ← الإعدادات ← الأذونات ← «تسديد تلقائي»"
-                    else "Needs an optional permission. Open the app > Settings > Permissions > \"Auto shot\"", Toast.LENGTH_LONG).show()
-            } else {
-                autoWanted = !autoWanted
-                getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_PRACTICE_AUTO, autoWanted).apply()
-                if (autoWanted) addAutoButton() else removeAutoButton()
-                refreshFab()
-            }
+            if (!autoWanted && !PracticeHands.isEnabled(this)) askHands() else wantAuto(!autoWanted)
+        }.apply { maxLines = 2 }
+        // سرعته: عادي، أو سريع (نصف الوقت)
+        val speed = chip("") {
+            autoFast = !autoFast
+            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_AUTO_FAST, autoFast).apply()
+            val v = autoFast
+            workerH?.post { autoShot?.fast = v }
+            refreshFab()
         }
         val sugRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         sug.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -457,6 +460,12 @@ class ChetoService : Service() {
         sugRow.addView(sug)
         sugRow.addView(auto)
         val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
+        // السرعة تحت زر «تسديد تلقائي» وبجانب زر الإيقاف (لا سطر جديد، فلا تطول القائمة عن الشاشة)، وتظهر فقط والتسديد التلقائي مفعّل
+        val stopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        speed.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
+        stop.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        stopRow.addView(stop)
+        stopRow.addView(speed)
         fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
         pnl.addView(full(hint))
         pnl.addView(full(title))
@@ -466,7 +475,7 @@ class ChetoService : Service() {
         pnl.addView(gap()); pnl.addView(full(uncertain))
         pnl.addView(gap()); pnl.addView(full(keep))
         pnl.addView(gap()); pnl.addView(full(sugRow))
-        pnl.addView(gap()); pnl.addView(full(stop))
+        pnl.addView(gap()); pnl.addView(full(stopRow))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
         val lp = WindowManager.LayoutParams(
@@ -477,7 +486,7 @@ class ChetoService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.title = "ChetoMenu"
-        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep; suggestText = sug; practiceText = auto
+        fab = root; fabLp = lp; fabIcon = icon; panel = pnl; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep; suggestText = sug; practiceText = auto; speedText = speed
         askHintV = hint
         autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
         arrangeFab()
@@ -531,6 +540,9 @@ class ChetoService : Service() {
         runCatching { w.addView(root, lp) }.onFailure { fab = null }
         suggestWanted = sp.getBoolean(PREF_SUGGEST, false)
         autoWanted = sp.getBoolean(PREF_PRACTICE_AUTO, false) && PracticeHands.isEnabled(this)
+        autoFast = sp.getBoolean(PREF_AUTO_FAST, false)
+        // فُعّل الإذن بعد أن طلبه من القائمة: يعمل الزر وتظهر الأيقونة
+        PracticeHands.onLive = { main.post { if (running) { if (handsAsked == 2 && !autoWanted) wantAuto(true); handsAsked = 0; refreshFab() } } }
         applySuggest()
         if (autoWanted) addAutoButton()
         refreshFab()
@@ -657,7 +669,6 @@ class ChetoService : Service() {
         if (on) startAdvisor() else advId = -1
         workerH?.post {
             engine.suggest = on
-            showSuggestState()
         }
     }
 
@@ -666,6 +677,9 @@ class ChetoService : Service() {
     /** اختيار المستخدم من القائمة (الأيقونة ظاهرة)، وهل ضغط ▶ */
     private var autoWanted = false
     private var autoOn = false
+    private var autoFast = false
+    /** الإذن غير مفعّل: 0 لم يُسأل بعد، 1 ظهرت الرسالة، 2 فُتحت صفحة الإذن */
+    private var handsAsked = 0
     private var autoBtn: SuggestButton? = null
     private var autoLp: WindowManager.LayoutParams? = null
     // على خيط الرؤية فقط
@@ -678,7 +692,11 @@ class ChetoService : Service() {
             val h = workerH ?: return false
             if (capW <= 0 || capH <= 0) return false
             val kx = realW.toDouble() / capW; val ky = realH.toDouble() / capH
-            return hands.stroke(FloatArray(xs.size) { (xs[it] * kx).toFloat() }, FloatArray(ys.size) { (ys[it] * ky).toFloat() }, ms, first, more, h, done)
+            return hands.stroke(FloatArray(xs.size) { (xs[it] * kx).toFloat() }, FloatArray(ys.size) { (ys[it] * ky).toFloat() }, ms, first, more, h) { ok ->
+                done(ok)
+                // الحركة التالية فوراً، لا بعد موعد الفحص التالي
+                if (autoTicking) { h.removeCallbacks(autoTick); h.post(autoTick) }
+            }
         }
     }
 
@@ -686,47 +704,68 @@ class ChetoService : Service() {
         override fun run() {
             autoTicking = false
             val a = autoShot ?: return
-            if (!running || a.state == AutoShot.State.OFF) return
+            if (!running || (a.state == AutoShot.State.OFF && !a.pending)) return
             val now = SystemClock.uptimeMillis()
+            a.expire(now)
             // القائمة مفتوحة فوق اللعبة: لا تبدأ ضربة
             val menu = panel?.visibility == View.VISIBLE && a.state == AutoShot.State.WAIT
             // الطاولة غير مقروءة (خرج من اللعبة، نافذة): لا حركة، ويكمل حين تعود
             val l = engine.autoLook(now, blockedNow())
-            // النقطة الزرقاء على الأيقونة: طاولة تدريب، فهو يعمل فعلاً
-            val dot = l != null && l.practice || a.state == AutoShot.State.SHOT
-            if (dot != autoDot) { autoDot = dot; main.post { autoBtn?.auto = dot } }
-            if (l == null) { if (++autoBlind == 9) a.lost() } else { autoBlind = 0; if (!menu) a.step(l) }
-            engine.handsMoving = a.state == AutoShot.State.AIM || a.state == AutoShot.State.PULL
-            // خطوط تصويب ظاهرة منذ 3 ثوانٍ وليست طاولة تدريب: مباراة على الإنترنت، نقولها مرة واحدة
-            if (dot || l == null || !l.shown) autoNoAt = now
-            else if (!autoTold && now - autoNoAt > 3000L) { autoTold = true; autoSay(if (Lang.isAr(this@ChetoService)) "التسديد التلقائي يعمل في التدريب فقط، لا في المباريات على الإنترنت" else "Auto shot works in practice only, not in online matches") }
-            if (a.state != AutoShot.State.OFF && !autoTicking) { autoTicking = true; workerH?.postDelayed(this, 45L) }
+            if (l == null) { if (autoBlindAt == 0L) autoBlindAt = now else if (now - autoBlindAt > 400L) a.lost() }
+            else { autoBlindAt = 0L; if (!menu) a.step(l) }
+            val acting = a.state == AutoShot.State.AIM || a.state == AutoShot.State.PULL
+            engine.handsMoving = acting
+            if ((a.state != AutoShot.State.OFF || a.pending) && !autoTicking) { autoTicking = true; workerH?.postDelayed(this, if (acting) 20L else 40L) }
         }
     }
-    private var autoBlind = 0
-    private var autoDot = false
-    private var autoNoAt = 0L
-    private var autoTold = false
+    private var autoBlindAt = 0L
 
-    private fun autoSay(t: String) { main.post { if (running) Toast.makeText(this, t, Toast.LENGTH_LONG).show() } }
+    /** «تسديد تلقائي» من القائمة: ظهور أيقونة ▶ */
+    private fun wantAuto(on: Boolean) {
+        autoWanted = on
+        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_PRACTICE_AUTO, on).apply()
+        if (on) addAutoButton() else removeAutoButton()
+        refreshFab()
+    }
+
+    /** الإذن غير مفعّل: أول ضغطة رسالة واحدة، والتي بعدها تفتح صفحة الإذن مباشرة. الزر لا يعمل قبل تفعيله */
+    private fun askHands() {
+        val isAr = Lang.isAr(this)
+        if (handsAsked == 0) {
+            handsAsked = 1
+            Toast.makeText(this,
+                if (isAr) "«تسديد تلقائي» يحتاج إذناً يُفعَّل مرة واحدة. اضغط الزر مرة أخرى لفتح صفحة الإذن"
+                else "\"Auto shot\" needs a permission, allowed once. Tap the button again to open its page", Toast.LENGTH_LONG).show()
+            return
+        }
+        handsAsked = 2
+        if (panel?.visibility == View.VISIBLE) togglePanel()
+        val me = android.content.ComponentName(this, PracticeHands::class.java).flattenToString()
+        // تنتقل القائمة في معظم الهواتف إلى اسم الإذن نفسه وتضيئه
+        val at = android.os.Bundle().apply { putString(":settings:fragment_args_key", me) }
+        val i = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", at)
+        runCatching { startActivity(i) }
+    }
 
     /** ▶ أو ⏸ */
     private fun setAuto(on: Boolean) {
         val go = on && autoWanted
-        if (go && !PracticeHands.isEnabled(this)) { autoRefused(); return }
+        // أُطفئ الإذن من إعدادات الهاتف: نعود إلى طلبه
+        if (go && !PracticeHands.isEnabled(this)) { wantAuto(false); askHands(); return }
         autoOn = go
-        autoBtn?.state = if (go) (if (sugState == ChetoEngine.Suggest.OFF) ChetoEngine.Suggest.WAIT else sugState) else ChetoEngine.Suggest.OFF
-        if (!go) autoBtn?.auto = false
+        autoBtn?.on = go
         applySuggest()
         workerH?.post {
-            autoDot = false; autoTold = false; autoNoAt = SystemClock.uptimeMillis()
+            autoBlindAt = 0L
             if (go) {
                 engine.practiceAuto = true
                 val a = autoShot ?: AutoShot(fingers).also {
-                    it.onRefused = { main.post { autoRefused() } }
                     it.onPocketFixed = { engine.lockPocket() }
+                    it.onUnsafe = { engine.rejectShot(); if (!sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 60L) } }
                     autoShot = it
                 }
+                a.fast = autoFast
                 a.start()
                 if (!autoTicking) { autoTicking = true; workerH?.post(autoTick) }
             } else {
@@ -734,13 +773,6 @@ class ChetoService : Service() {
                 engine.practiceAuto = false; engine.handsMoving = false
             }
         }
-    }
-
-    private fun autoRefused() {
-        setAuto(false)
-        Toast.makeText(this,
-            if (Lang.isAr(this)) "إذن التسديد التلقائي غير مفعّل. افتح التطبيق ← الإعدادات ← الأذونات ← «تسديد تلقائي»"
-            else "The auto shot permission is off. Open the app > Settings > Permissions > \"Auto shot\"", Toast.LENGTH_LONG).show()
     }
 
     /** أماكن أيقوناتنا على الشاشة (بكسلات الالتقاط): الإصبع لا يلمسها */
@@ -756,8 +788,7 @@ class ChetoService : Service() {
         return out
     }
 
-    // على خيط الرؤية فقط: حالة الأيقونة والاهتزاز
-    private var sugState = ChetoEngine.Suggest.OFF
+    // على خيط الرؤية فقط: الاهتزاز
     private var wasHot = false
     private var wasPullOk = false
     private var hotAt = 0L
@@ -774,15 +805,7 @@ class ChetoService : Service() {
 
     private fun afterSuggest(r: ChetoEngine.Result) {
         if (r.kind == ChetoEngine.Kind.SHOW) feel(r.frame?.hint) else if (r.kind == ChetoEngine.Kind.HIDE) feel(null)
-        showSuggestState()
         if (engine.suggestPending && !sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 170L) }
-    }
-
-    private fun showSuggestState() {
-        val st = engine.suggestState
-        if (st == sugState) return
-        sugState = st
-        main.post { if (autoOn) autoBtn?.state = if (st == ChetoEngine.Suggest.OFF) ChetoEngine.Suggest.WAIT else st }
     }
 
     /** اهتزاز خفيف حين يطابق التصويب الاقتراح، وآخر حين يصل السحب إلى العلامة */
@@ -916,11 +939,14 @@ class ChetoService : Service() {
         paint(keepText, keepLines)
         suggestText?.text = if (suggestWanted) (if (isAr) "اقتراح: نعم" else "Suggest: on") else (if (isAr) "اقتراح: لا" else "Suggest: off")
         paint(suggestText, suggestWanted)
-        practiceText?.text = if (autoWanted) (if (isAr) "تسديد تلقائي: نعم" else "Auto shot: on") else (if (isAr) "تسديد تلقائي: لا" else "Auto shot: off")
+        practiceText?.text = if (autoWanted) (if (PracticeHands.live == null) (if (isAr) "تسديد تلقائي: أعد تفعيل إذنه" else "Auto shot: re-allow it") else if (isAr) "تسديد تلقائي: نعم" else "Auto shot: on") else (if (isAr) "تسديد تلقائي: لا" else "Auto shot: off")
         paint(practiceText, autoWanted)
+        speedText?.text = if (autoFast) (if (isAr) "السرعة: سريع" else "Speed: fast") else (if (isAr) "السرعة: عادي" else "Speed: normal")
+        paint(speedText, autoFast)
         // أول تشغيل: الشرح ظاهر، فنخفي الخيارات الثانوية كي لا تخرج القائمة من الشاشة
         val first = askHintV?.visibility == View.VISIBLE
         for (v in listOf(uncertainText, keepText, suggestText, practiceText)) v?.visibility = if (first) View.GONE else View.VISIBLE
+        speedText?.visibility = if (first || !autoWanted) View.GONE else View.VISIBLE
     }
 
     // ---------- التقاط الشاشة ----------

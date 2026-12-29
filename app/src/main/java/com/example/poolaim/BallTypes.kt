@@ -346,7 +346,49 @@ object BallTypes {
             // الفراغ بين الأزرار داكن: أزرار منفصلة لا شريط واحد
             if (dark((to[i] + from[i + 1]) / 2, -92.8) && dark((to[i + 1] + from[i + 2]) / 2, -92.8)) return true
         }
+        return soloUnderCue(f, g)
+    }
+
+    /**
+     * العصا تمر فوق الأزرار نفسها (التصويب نحو الأسفل من أعلى اليمين): كان الزر يُقرأ قطعتين فلا تُعرف الطاولة، ويثبت التسديد.
+     * القياس بالمواضع المعروفة: زران متساويان بينهما فراغ، وقبلهما «تعديل» العريض. يُقبل أن يُغطى جزء من زر واحد وفراغ واحد فقط.
+     */
+    private fun soloUnderCue(f: RgbFrame, g: TableGeom): Boolean {
+        fun blue(x: Double) = (if (buttonBlue(at(f, g, x, -98.0))) 1 else 0) + (if (buttonBlue(at(f, g, x, -87.2))) 1 else 0)
+        fun dark(x: Double, y: Double): Boolean { val c = at(f, g, x, y); return c >= 0 && max((c shr 16) and 255, max((c shr 8) and 255, c and 255)) <= 110 }
+        fun fill(x0: Double, x1: Double, n: Int): Double { var on = 0; for (i in 0..n) on += blue(x0 + (x1 - x0) * i / n); return on / (2.0 * (n + 1)) }
+        // الفراغ بين زرين: لا أزرق على السطرين، وداكن في الوسط
+        fun gap(x: Double): Boolean {
+            for (d in doubleArrayOf(-0.8, 0.0, 0.8)) if (blue(x + d) > 0) return false
+            return dark(x, -95.5) && dark(x, -92.8) && dark(x, -90.0)
+        }
+        var l = 50.0
+        while (l < 125.0) {
+            l += 0.4
+            // l: الحافة اليسرى للزر الأوسط
+            if (blue(l + 1.2) == 0 && blue(l + 14.3) == 0) continue
+            val fills = doubleArrayOf(fill(l - 5.05 - 21.0, l - 5.05 - 1.2, 24), fill(l + 1.2, l + 14.3, 16), fill(l + 21.8, l + 34.9, 16))
+            fills.sort()
+            if (fills[0] < 0.45 || fills[1] < 0.93) continue
+            val gaps = (if (gap(l - 2.5)) 1 else 0) + (if (gap(l + 18.05)) 1 else 0) + (if (gap(l + 38.6)) 1 else 0)
+            if (gaps >= 2 && (gaps == 3 || fills[0] >= 0.93)) return true
+        }
         return false
+    }
+
+    /** مباراة على الإنترنت يقيناً: رهان بالعملات الذهبية بين اللاعبين، أو فقاعة الدردشة */
+    fun isOnline(f: RgbFrame, g: TableGeom): Boolean {
+        fun share(x0: Double, x1: Double, y0: Double, y1: Double, test: (Int, Int, Int) -> Boolean): Double {
+            var on = 0
+            for (i in 0..15) for (j in 0..15) {
+                val c = at(f, g, x0 + (x1 - x0) * i / 15.0, y0 + (y1 - y0) * j / 15.0); if (c < 0) continue
+                if (test((c shr 16) and 255, (c shr 8) and 255, c and 255)) on++
+            }
+            return on / 256.0
+        }
+        // (زر «إعادة محاولة الضربة» البرتقالي في طاولة التدريب يبدأ بعد 4.9)
+        return share(-10.4, 3.6, -102.4, -82.4) { r, q, b -> r > 160 && q > 110 && b < 95 } >= 0.09 ||
+            share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } >= 0.15
     }
 
     // الصورة الافتراضية (ظل رأس أزرق وعلامة استفهام): L فاتح، D ظل، . حافة أو علامة الاستفهام

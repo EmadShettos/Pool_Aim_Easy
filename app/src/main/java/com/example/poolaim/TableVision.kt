@@ -602,6 +602,7 @@ object TableVision {
         }
         val peaks = peaksOf(sm, minVotes)
         val out = ArrayList<SeenBall>()
+        val rings = ArrayList<DoubleArray>()
         val minSep = R * 1.55
         // المرور الأول: حواف الإضاءة (كما كان). المرور الثاني: حواف الإضاءة واللون معاً لكرة لم تُقرأ في الأول
         // (حافتها لونية فقط)، بشروط صارمة: داخلها كله ليس قماشاً، وحولها قماش، وبعيدة عن خطوط الوسائد
@@ -692,6 +693,13 @@ object TableVision {
             }
             if (n == 0) continue
             val nf = notFelt.toDouble() / n
+            // دائرة التصويب فوق جزء من البيضاء (أو كرة أخرى): كانت تُقرأ كرة في مكان الدائرة، فتُهمل البيضاء الظاهرة من خلفها
+            // لقربها منها، وتُحسب كرة مخططة مكانها. الدائرة ليست كرة: نتركها فتُقرأ الكرة التي تحتها في مكانها الصحيح
+            if (nf < 0.92) {
+                if (rings.any { hypot(it[0] - cx, it[1] - cy) < R * 0.4 }) continue
+                val thin = thinRing(f, g, cx, cy)
+                if (thin >= 0.6 || (thin >= 0.45 && ghostRing(f, g, cx, cy) >= 0.7)) { rings.add(doubleArrayOf(cx, cy)); continue }
+            }
             val nfLocal = if (hasLocal) far.toDouble() / n else 0.0
             // دائرة شبحية أو حلقة: داخلها قماش. الكرة بلون القماش: داخلها يختلف بوضوح عن القماش المجاور (لا يكفي التدرج)
             // شروط صارمة (لا كرات وهمية على الطاولة الزرقاء): دائرة حادة، بعيدة عن الوسائد، القماش حولها متجانس،
@@ -2805,13 +2813,37 @@ object TableVision {
         return balls.filter { it === cue || hypot(it.x - aim.ghostX, it.y - aim.ghostY) > lim }
     }
 
+    /** حافة البيضاء بلا لون (≤ 0.16 في التسجيلات، حتى تحت الدائرة)، وحافة المخططة ملوّنة (≥ 0.34) */
+    const val CLEAN_RIM = 0.2
+    const val COLOR_RIM = 0.34
+
+    /** نسبة البكسلات الملوّنة على حافة الكرة من الداخل (0.62–0.9 من نصف قطرها) */
+    fun rimColor(f: RgbFrame, g: TableGeom, bx: Double, by: Double): Double {
+        val R = g.ballR; var n = 0; var on = 0
+        for (r in doubleArrayOf(0.62, 0.72, 0.82, 0.9)) for (k in 0 until 40) {
+            val t = k * Math.PI / 20
+            val x = (bx + r * R * cos(t)).roundToInt(); val y = (by + r * R * sin(t)).roundToInt()
+            if (x !in 0 until f.w || y !in 0 until f.h) continue
+            val c = f.px[y * f.w + x]; val v = value(c); n++
+            if (v > 60 && sat(c) > 115) on++
+        }
+        return if (n == 0) 1.0 else on.toDouble() / n
+    }
+
     /** تحليل إطار كامل. geomHint: آخر معايرة ناجحة (تُعاد المعايرة إن تغيرت الطاولة). */
     fun analyze(f: RgbFrame, geomHint: TableGeom?): Scene? {
         val g = geomHint ?: calibrate(f) ?: return null
         val balls = detectBalls(f, g)
         // البيضاء: الكرة البيضاء التي يخرج منها خط تصويب اللعبة. نجرب أكثر 3 كرات بياضاً ونختار أقوى خط،
         // فلا تخدعنا أي دائرة بيضاء أخرى مرسومة على الطاولة.
-        val whites0 = balls.filter { it.white >= 0.45 }.sortedByDescending { it.white }.take(3)
+        // كرة مخططة غطاؤها الأبيض نحونا تُقرأ «أشد بياضاً» من البيضاء حين تغطيها الدائرة أو العصا. حافتها ملوّنة دائماً، وحافة
+        // البيضاء لا: إن وُجدت كرة بيضاء الحافة فالملوّنة ليست البيضاء، والبيضاء الحافة تُجرَّب وإن كانت أقل بياضاً من غيرها
+        val rims = balls.map { if (it.white >= 0.25) rimColor(f, g, it.x, it.y) else 1.0 }
+        fun rim(b: SeenBall) = rims[balls.indexOfFirst { it === b }]
+        val pure = balls.filter { it.white >= 0.4 && rim(it) <= CLEAN_RIM }.sortedByDescending { it.white }.take(3)
+        fun striped(b: SeenBall): Boolean = pure.isNotEmpty() && rim(b) >= COLOR_RIM
+        val top = balls.filter { it.white >= 0.45 }.sortedByDescending { it.white }.take(3).filter { !striped(it) }
+        val whites0 = (top + pure.filter { b -> top.none { it === b } }).sortedByDescending { it.white }
         val whites = whites0.map { refineCueCenter(f, g, it) }
         var cue: SeenBall? = whites.firstOrNull()
         var aim: SeenAim? = null
@@ -2852,7 +2884,7 @@ object TableVision {
         // (كانت تُختار كرة مخططة «بيضاء» فلا يُقرأ التصويب ثوانٍ في بداية دورك)
         var extraOrig: SeenBall? = null
         if (aim == null) {
-            val more = balls.filter { it.white >= 0.25 && whites0.none { w -> w === it } }.sortedByDescending { it.white }.take(4)
+            val more = balls.filter { it.white >= 0.25 && !striped(it) && whites0.none { w -> w === it } }.sortedByDescending { it.white }.take(4)
             for (c0 in more) {
                 val c = refineCueCenter(f, g, c0)
                 // خط اللعبة كاملاً فقط (لا قراءة من العصا ولا خط قصير): كرة مخططة بجانب خط ما قد تُقرأ «بيضاء» خطأً

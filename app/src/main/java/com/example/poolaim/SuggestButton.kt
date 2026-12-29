@@ -7,21 +7,14 @@ import android.graphics.Path
 import android.view.View
 import kotlin.math.min
 
-/**
- * أيقونة «تسديد تلقائي»: ▶ متوقف، ⏸ يعمل (الاقتراح يعمل من زره في القائمة، ولا علاقة له بها). لون الإطار يبيّن الحالة:
- * رمادي متوقف، أبيض ينتظر الدور، أصفر يبحث، أخضر الضربة جاهزة، برتقالي لا ضربة سهلة (أسلم لمس).
- */
+/** أيقونة «تسديد تلقائي»: ▶ متوقف، ⏸ يعمل. شكلان فقط، ولون الإطار لا يتغير */
 class SuggestButton(ctx: Context) : View(ctx) {
 
-    var state: ChetoEngine.Suggest = ChetoEngine.Suggest.OFF
-        set(v) { if (field != v) { field = v; invalidate() } }
-
-    /** طاولة تدريب، فالتسديد التلقائي يعمل فعلاً: نقطة زرقاء على طرف الأيقونة */
-    var auto = false
+    var on = false
         set(v) { if (field != v) { field = v; invalidate() } }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFE5E7EB.toInt() }
     private val glyph = Path()
 
     override fun onDraw(c: Canvas) {
@@ -32,17 +25,10 @@ class SuggestButton(ctx: Context) : View(ctx) {
         edge.strokeWidth = r * 0.13f
         fill.color = 0xEB111827.toInt()
         c.drawCircle(cx, cy, r - edge.strokeWidth, fill)
-        edge.color = when (state) {
-            ChetoEngine.Suggest.OFF -> 0xFF9CA3AF.toInt()
-            ChetoEngine.Suggest.WAIT -> 0xFFE5E7EB.toInt()
-            ChetoEngine.Suggest.READY -> 0xFF22C55E.toInt()
-            ChetoEngine.Suggest.BUSY -> 0xFFFACC15.toInt()
-            ChetoEngine.Suggest.HARD, ChetoEngine.Suggest.NONE -> 0xFFFB923C.toInt()
-        }
         c.drawCircle(cx, cy, r - edge.strokeWidth, edge)
         fill.color = 0xFFFFFFFF.toInt()
         glyph.reset()
-        if (state == ChetoEngine.Suggest.OFF) {
+        if (!on) {
             glyph.moveTo(cx - r * 0.26f, cy - r * 0.42f)
             glyph.lineTo(cx + r * 0.46f, cy)
             glyph.lineTo(cx - r * 0.26f, cy + r * 0.42f)
@@ -55,11 +41,5 @@ class SuggestButton(ctx: Context) : View(ctx) {
             }
         }
         c.drawPath(glyph, fill)
-        if (auto) {
-            fill.color = 0xFF111827.toInt()
-            c.drawCircle(cx + r * 0.62f, cy - r * 0.62f, r * 0.27f, fill)
-            fill.color = 0xFF38BDF8.toInt()
-            c.drawCircle(cx + r * 0.62f, cy - r * 0.62f, r * 0.2f, fill)
-        }
     }
 }

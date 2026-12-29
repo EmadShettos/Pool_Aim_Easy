@@ -605,7 +605,7 @@ class ChetoEngine {
     /** من التسديد التلقائي، على خيط الرؤية */
     fun lockPocket() { if (marks.pocket >= 0) pocketLocked = true }
 
-    private fun newTurn(now: Long) { pocketLocked = false; turnKnown = false; turnAt = now; turnNewAt = now; hudAt = 0L; hudPend = null; hudIds = null; refused.clear(); refuseN = 0 }
+    private fun newTurn(now: Long) { pocketLocked = false; turnKnown = false; turnAt = now; turnNewAt = now; hudAt = 0L; hudPend = null; hudIds = null; refused.clear(); refuseN = 0; avoid.clear(); lastResort = false }
 
     private fun clearRules() {
         hud = null; row = null; hudAt = 0L; hudBadAt = 0L; marks = BallTypes.Marks(-1, false); marksAt = 0L
@@ -692,10 +692,70 @@ class ChetoEngine {
 
     /** مفعّل: يُفحص نوع الطاولة (تدريب أم مباراة) في كل صورة. مطفأ (الافتراضي) = لا يتغير أي شيء */
     var practiceAuto = false
-        set(v) { if (field != v) { field = v; practiceRun = 0 } }
+        set(v) { if (field != v) { field = v; practiceRun = 0; practiceOn = false } }
     /** عدد الصور المتتالية التي ثبت فيها أنها طاولة تدريب */
     private var practiceRun = 0
+    /** آخر صورة فُحصت، وآخر صورة ثبت فيها النوع */
     private var practiceSeenAt = 0L
+    private var practiceProofAt = 0L
+    /** ثبت أنها طاولة تدريب، وما زالت الطاولة نفسها ظاهرة */
+    private var practiceOn = false
+    private var tableGoneAt = 0L
+
+    /**
+     * الإثبات في ثلاث صور متتالية. ثم يبقى ما دامت الطاولة نفسها ظاهرة، حتى لو غطت العصا أو إشعار الأزرار بضع ثوانٍ (كان التسديد
+     * يثبت عندها). ويسقط فوراً بأي علامة مباراة على الإنترنت، أو بغياب الطاولة لحظة.
+     */
+    private fun notePractice(f: RgbFrame, now: Long) {
+        val g = geom; practiceSeenAt = now
+        if (g == null || !suggest || (feltBase > 0 && TableVision.feltBrightness(f, g) < feltBase * 0.3)) {
+            if (tableGoneAt == 0L) tableGoneAt = now
+            practiceRun = 0
+            if (g == null || now - tableGoneAt > 1000L) practiceOn = false
+            return
+        }
+        tableGoneAt = 0L
+        val sg = lineGeom(g, f.w, f.h)
+        if (BallTypes.isPractice(f, sg)) {
+            practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now
+            if (practiceRun >= 3) practiceOn = true
+        } else {
+            practiceRun = 0
+            if (practiceOn && (now - practiceProofAt > 12000L || BallTypes.isOnline(f, sg))) practiceOn = false
+        }
+    }
+
+    /** التصويب والسحب الحاليان خطأ في التنبؤ؟ مع هامش صغير لخطأ القراءة. يُحسب مرة لكل قراءة */
+    private var foulKey: List<Any?> = emptyList()
+    private var foulNow = false
+
+    private fun foulCheck(pull: Double): Boolean {
+        val t = shotTable ?: return false
+        val s = shot ?: return false
+        if (t.xs.size != simXs.size || simXs.size != balls.size) return true
+        val a = if (shown && !sAng.isNaN()) sAng else s.angle
+        val key = listOf(shotId, a, pull, simSpinT, simSpinS)
+        if (key == foulKey) return foulNow
+        val v = PoolPhysics.shotSpeedFromPullPower(effectivePower, pull.coerceIn(0.0, 1.0)) * speedScale
+        fun bad(d: Double, k: Double) = ShotAdvisor.foul(t, PoolPhysics.simulateAll(simXs.copyOf(), simYs.copyOf(), cueIdx, cos(a + d), sin(a + d), v * k, simSpinT, simSpinS))
+        val m = rad(0.05)
+        foulKey = key
+        // الكسر لا يُحسب بدقة، فيكفي التصويب نفسه. و1.08: قوة العصا المضبوطة قد تقل عن الحقيقية درجة، فتكمل البيضاء طريقها إلى الجيب
+        foulNow = bad(0.0, 1.0) || (!ShotAdvisor.isRack(t) && !lastResort && (bad(-m, 1.0) || bad(m, 1.0) || bad(0.0, 0.97) || bad(0.0, 1.03) || bad(0.0, 1.08)))
+        return foulNow
+    }
+
+    /** ضربات رُفضت على هذا الوضع لأنها لا تُنفَّذ بأمان */
+    private val avoid = ArrayList<ShotAdvisor.Shot>()
+    /** رُفضت كل الضربات على هذا الوضع: نقبل ما لا تدخل فيه البيضاء في التنبؤ نفسه، بلا الهامش */
+    private var lastResort = false
+
+    /** من التسديد التلقائي، على خيط الرؤية: هذه الضربة تُدخل البيضاء، فالمطلوب غيرها */
+    fun rejectShot() {
+        val s = shot ?: return
+        avoid.add(s); if (avoid.size > 12) avoid.removeAt(0)
+        shotId++; shot = null; shotTable = null; shotBusy = true; shotNew = true; shotDiffAt = lastNow
+    }
     /** التصويب الحالي يُدخل كرة بهامش أمان (كما يمتلئ الجيب بالأخضر) */
     private var sureNow = false
 
@@ -707,18 +767,22 @@ class ChetoEngine {
         val rest = restRefTip
         val grip = if (barKind == 2) sliderHalf() else 0.0
         return AutoShot.Look(
-            now, practiceAuto && practiceRun >= 3 && now - practiceSeenAt < 3000L,
+            // الشاشة الساكنة لا ترسل صوراً، فآخر صورة ما زالت صحيحة (وكل حركة تجلب صوراً جديدة تُفحص قبل ترك العصا)
+            now, practiceAuto && practiceOn && now - practiceSeenAt < 20000L,
             shown && !trk && frozen == null && !sAng.isNaN(), pulling, sAng, if (pulling) simPull else 0.0,
             if (shotBusy) null else shot, shotId, sureNow, g, c.x, c.y,
             // شريط التمرير: الإصبع يمسك منتصف المقبض، لا حافته
             if (barX >= 0) barX.toDouble() else Double.NaN, rest + grip, rest + grip + (barBottom - rest) * barTravel(), blocked,
-            aimless && !trk && frozen == null, choosing, if (rule().call) marks.pocket else -2
+            aimless && !trk && frozen == null, choosing, if (rule().call) marks.pocket else -2,
+            pulling && foulCheck(simPull), lastNow
         )
     }
 
     /** نتيجة البحث (على خيط الرؤية)، ويُعرض ما ترجعه فوراً: الشاشة الساكنة قد لا ترسل إطاراً جديداً. رقم قديم = تغيّرت الطاولة، فتُهمل */
     fun setShot(id: Int, s: ShotAdvisor.Shot?): Result {
         if (id != shotId || !suggest) return keep
+        // كل الضربات رُفضت: نبدأ من جديد بدل التوقف
+        if (s == null && avoid.isNotEmpty()) { avoid.clear(); lastResort = true; shotTable = null; shotDiffAt = lastNow; return keep }
         shot = s; shotBusy = false; shotNew = true
         return if (canSuggest()) decorate(keep) else keep
     }
@@ -944,10 +1008,11 @@ class ChetoEngine {
             if (shotDiffAt == 0L) shotDiffAt = now
             val old = shot
             // كرة زادت أو نقصت أو تحركت، أو البيضاء تُنقل باليد: الاقتراح القديم مرسوم لوضع آخر، فيختفي فوراً
+            if ((avoid.isNotEmpty() || lastResort) && t != null && !(t.xs.size == rawXs.size && !moved(2.6, 1.6))) { avoid.clear(); lastResort = false }
             if (old != null && !(setup && !moved(2.6, 1.6))) { shotId++; shot = null; shotBusy = true; shotNew = true }
             if (now - shotDiffAt >= 150L || t == null) {
                 val q = ShotAdvisor.Table(rawXs.copyOf(), rawYs.copyOf(), cueIdx, ids.copyOf(), grp, effectivePower, simSpinT, simSpinS,
-                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx && t.rule.nine == rl.nine && t.rule.bank == rl.bank) old ?: t.keep else null, rl, no)
+                    if (t != null && t.group == grp && t.xs.size == rawXs.size && t.cue == cueIdx && t.rule.nine == rl.nine && t.rule.bank == rl.bank) old ?: t.keep else null, rl, no, avoid.toList())
                 // تصحيح مواضع صغير (كرة قُرئت أدق بعد ابتعاد خط عنها): الاقتراح نفسه يبقى إن كان ما زال ناجحاً
                 // (كرة تغيّر رقمها: قد تكون الأسهل كرة لم نكن نعرف أنها لي، فالبحث من جديد)
                 val s2 = if (setup && old != null && shot === old && !shotBusy && !moved(0.8, 1.6) && t!!.ids.contentEquals(ids) &&
@@ -1065,11 +1130,7 @@ class ChetoEngine {
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
         if (suggest) hidePocketMark(f)
         val r = if (suggest) advise(step(f, now, frameTime), f, now) else step(f, now, frameTime)
-        if (practiceAuto) {
-            val g = geom
-            practiceRun = if (suggest && g != null && BallTypes.isPractice(f, lineGeom(g, f.w, f.h))) min(practiceRun + 1, 1000) else 0
-            practiceSeenAt = now
-        }
+        if (practiceAuto) notePractice(f, now)
         val lf = lastFrame
         if (keepAfterShot && shown && lf != null && (pullingNow || !weakNow.isNaN())) {
             if (now - pullFrameAt > 1200L) pullHist.clear()
@@ -1578,6 +1639,15 @@ class ChetoEngine {
         val healthy = balls.size > 1 && seen.indices.count { seen[it] && !bare[it] } >= (balls.size - bare.count { it }) * 0.6
         // معظم الكرات المحفوظة غير موجودة في أماكنها: الطاولة تغيّرت (ضربة مضت والخطوط عالقة)
         if (balls.size >= 3 && fresh.size >= 3 && seen.count { it } < balls.size * 0.5) { tableChanged = true; return }
+        // الكرة التي نعدّها البيضاء حافتها ملوّنة (مخططة)، والبيضاء الحقيقية ظاهرة في مكان آخر: كان الخطأ يبقى حتى نهاية الدور
+        // فتثبت الخطوط والعصا. بعد قراءتين نقرأ الطاولة من جديد
+        val realWhite = TableVision.rimColor(f, g, cue.x, cue.y) >= TableVision.COLOR_RIM && fresh.any { b ->
+            b.white >= 0.45 && hypot(b.x - cue.x, b.y - cue.y) > R * 1.5 &&
+                TableVision.rimColor(f, g, b.x, b.y) <= TableVision.CLEAN_RIM
+        }
+        wrongCue = if (realWhite) wrongCue + 1 else 0
+        if (wrongCue >= 2) { trackDebug?.invoke("wrong cue ball"); wrongCue = 0; tableChanged = true; return }
+        if (realWhite) recheckAt -= 450L
         // كرة نُقلت باليد (تعديل طاولة التدريب، «إعادة محاولة الضربة»): غابت تماماً من مكانها وظهرت كرة بلونها في مكان آخر.
         // كانت تبقى في مكانها القديم ثوانٍ (6 قراءات للحذف و3 للإضافة)، وإلى الأبد إن كانت الكرة المستهدفة (خطوطنا تمر
         // فوق مكانها فتُعدّ «موجودة»). الآن تُستبدل بعد قراءتين متتاليتين متطابقتين
@@ -1627,6 +1697,8 @@ class ChetoEngine {
 
     private var lastFrame: Frame? = null
     private var movePend: List<SeenBall> = emptyList()
+    /** قراءات متتالية بدت فيها كرة أخرى هي البيضاء */
+    private var wrongCue = 0
 
     private fun colorNear(a: Int, b: Int): Boolean {
         val dr = ((a shr 16) and 255) - ((b shr 16) and 255)
