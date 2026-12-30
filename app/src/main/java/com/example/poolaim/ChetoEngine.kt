@@ -704,6 +704,8 @@ class ChetoEngine {
     private var practiceProofAt = 0L
     /** ثبت أنها طاولة تدريب، وما زالت الطاولة نفسها ظاهرة */
     private var practiceOn = false
+    /** آخر إثبات كان بالاسمين «اللاعب الأول / اللاعب الثاني» */
+    private var practiceNames = false
     private var tableGoneAt = 0L
 
     /**
@@ -720,12 +722,14 @@ class ChetoEngine {
         }
         tableGoneAt = 0L
         val sg = lineGeom(g, f.w, f.h)
-        if (BallTypes.isPractice(f, sg)) {
-            practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now
+        val kind = BallTypes.practice(f, sg)
+        if (kind != BallTypes.Practice.NONE) {
+            practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now; practiceNames = kind == BallTypes.Practice.NAMES
             if (practiceRun >= 3) practiceOn = true
         } else {
             practiceRun = 0
-            if (practiceOn && (now - practiceProofAt > 12000L || BallTypes.isOnline(f, sg))) practiceOn = false
+            // طاولة أثبتها الاسمان قد تعرض عملات ودردشة: لا تُسقطها هذه العلامات إلا إن غاب الاسمان أكثر من لحظة
+            if (practiceOn && (now - practiceProofAt > 12000L || (BallTypes.isOnline(f, sg) && (!practiceNames || now - practiceProofAt > 1500L)))) practiceOn = false
         }
     }
 
@@ -905,7 +909,7 @@ class ChetoEngine {
         val sure = turnKnown && now - turnNewAt > 2000L && (hudPend == null || hudPend == hud?.group)
         if (begins || now - hudAt >= (if (sure) 400L else 40L)) {
             hudAt = now
-            val solo = BallTypes.isSolo(f, sg)
+            val solo = BallTypes.isSolo(f, sg) || BallTypes.isAlone(f, sg)
             val h = if (solo) null else BallTypes.readHud(f, sg)
             val grp = h?.group
             val nine = if (solo || grp != null) null else BallTypes.readRow(f, sg)

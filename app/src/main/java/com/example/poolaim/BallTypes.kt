@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * أرقام الكرات ومجموعة اللاعب (سادة 1–7، السوداء 8، مخططة 9–15) من الصورة.
@@ -307,12 +308,82 @@ object BallTypes {
     }
 
     /**
-     * طاولة تدريب، أي لا خصم على الإنترنت. نوعان:
-     * 1) وحدك: أزرار زرقاء أعلى اليمين (تعديل، مشاركة، تنزيل). زر «إعادة محاولة الضربة» البرتقالي لا يُعتمد عليه، فقد لا يظهر.
-     * 2) «اللاعب الأول / اللاعب الثاني» على الهاتف نفسه بلا إنترنت.
-     * القاعدة إثبات لا استنتاج: أي شك = ليست تدريباً.
+     * طاولة تدريب، أي لا خصم حقيقي فيها. يكفي واحد من هذه:
+     * SOLO: وحدك، ومعك الأزرار الزرقاء أعلى اليمين (تعديل، مشاركة، تنزيل). زر «إعادة محاولة الضربة» البرتقالي لا يُعتمد عليه.
+     * ALONE: وحدك، صورتك واسمك فقط: لا صورة خصم ولا مربع بين الصورتين.
+     * NAMES: الاسمان «اللاعب الأول» و«اللاعب الثاني» معاً. يكفيان وحدهما، ولو ظهرت عملات أو دردشة: ليسا اسمي لاعبين حقيقيين.
+     * LOCAL: الصورتان الافتراضيتان بلا عملات ولا دردشة (لأي لغة للعبة).
+     * القاعدة إثبات لا استنتاج: خصم باسم آخر وصورة أخرى قد يكون لاعباً حقيقياً، فليست تدريباً.
      */
-    fun isPractice(f: RgbFrame, g: TableGeom): Boolean = isSolo(f, g) || isLocal(f, g)
+    enum class Practice { NONE, SOLO, LOCAL, NAMES, ALONE }
+
+    fun practice(f: RgbFrame, g: TableGeom): Practice = when {
+        isSolo(f, g) -> Practice.SOLO
+        isLocal(f, g) -> Practice.LOCAL
+        isAlone(f, g) -> Practice.ALONE
+        areNames(f, g) -> Practice.NAMES
+        else -> Practice.NONE
+    }
+
+    fun isPractice(f: RgbFrame, g: TableGeom): Boolean = practice(f, g) != Practice.NONE
+
+    /**
+     * صورتي وحدها أعلى الشاشة: مكان صورة الخصم ومكان المربع الأوسط خلفية فارغة.
+     * لون الخلفية يؤخذ من الشاشة نفسها، فلا يهم لون الطاولة ولا شكلها (طاولات الأحداث).
+     */
+    fun isAlone(f: RgbFrame, g: TableGeom): Boolean {
+        // أعلى من الأزرار، وعلى حافة صورة الخصم والمربع الأوسط حين يوجدان
+        val row = ArrayList<Int>(222)
+        for (i in 0..110) for (y in doubleArrayOf(-102.2, -101.4)) { val c = at(f, g, -14.0 + i, y); if (c < 0) return false; row.add(c) }
+        fun mid(shift: Int) = row.map { (it shr shift) and 255 }.sorted()[row.size / 2]
+        val r = mid(16); val q = mid(8); val b = mid(0)
+        fun empty(c: Int) = abs(((c shr 16) and 255) - r) <= 16 && abs(((c shr 8) and 255) - q) <= 16 && abs((c and 255) - b) <= 16
+        fun share(x0: Double, x1: Double): Double { var on = 0; for (i in 0..30) for (y in doubleArrayOf(-102.2, -101.4)) if (empty(at(f, g, x0 + (x1 - x0) * i / 30, y))) on++; return on / 62.0 }
+        if (share(20.5, 39.0) < 0.75 || share(-9.0, 9.0) < 0.75 || row.count { empty(it) } < row.size * 0.88) return false
+        // بداية مباراة قبل ظهور صورة الخصم: عملاتها ظاهرة
+        if (isOnline(f, g)) return false
+        // صورتي في مكانها: الشريط ظاهر فعلاً
+        var pic = 0
+        for (i in 0..12) for (j in 0..12) if (!empty(at(f, g, -36.5 + 14.0 * i / 12, -99.5 + 14.0 * j / 12))) pic++
+        return pic >= 169 * 0.55
+    }
+
+    // شكل الاسمين كما تكتبهما اللعبة (متوسط تسجيلات كثيرة، مضيئاً ومعتماً): a الأغمق
+    private val nameOne = arrayOf(
+        "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjiiiihon", "ihhhhhhhhhhhhhhhhhhhhhhhhiijjjjjiiihon", "eeeeeeeeeeeeeefhefhfegieeeefijjiiiihon",
+        "cccccccccbbcccgqbdnfcjsbbbbchiiiiiihon", "cccbbbbbbdcbbcjvbcqfbkwbbbabgiiiiiihon", "cccccccccvqfcclxccogcktbbbaafiiiiiihon",
+        "dddeffdcdrxpednxccohcktbbbaafiiiiiihnn", "ddeqvtiddfnvkeoxdcnicktcbbaafiiiiiihnn", "ddmnhggddddkrjstdcljdktcbbaafiiijjihmn",
+        "edonfdegeddemrrredkkdktcbbaafiijjiihmm", "jhowqmprjdefnxnpjgnjdjscbbaafiiijjihmm", "vvwzywsmgjnsvofkuvtgdhpbbbaagijjjjiimm",
+        "effeedcbbdeedcccefdbbdebbbaagijjjjiilm", "fffffffffeeddeeeeeeeeeeeeeccgjjjjjiilm", "hhhhhhhhhgggggggggggggggggefhjjjjjihlm",
+        "iiiiiiiiiihhhhiiiiiiijiiiiiiijjjjjihkm", "jjjjjjjjjiiiihhhhiiijkkjjjjjjjjjjjjhkm", "jjjjjjjjihhggfeeeefgijjjjjjjjjjjjjjikm"
+    )
+    private val nameTwo = arrayOf(
+        "lhhiiiiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjj", "lhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", "lhhiiiiihfdeddeeeeeeeeeeeeefifeeeeefgi",
+        "lhhiiiiihdcbaabbbbbbbbbcedcgqgcccccckq", "lhhiiiiigcbaaabbbbbbbbbdrldhuhbceeccmt", "lhhiiiihgcbbbbcccccccccdnidgtidfpofdjt",
+        "lhhiiiihgcbbbbcdddddddddfgegsjeolomdit", "lhhiiiihgcbbbbddddddddddhohgsjesljidht", "khiiiiiigcbbbcddddddddddivlfqkdddffdfr",
+        "khiiiiiigcbbbcdddcccddddgtnfplddelhdfr", "khiiiiiigcbbbbcddccdggghjsmeoohhlulgjs", "jhiiiiiigcbbbbedccchuvvwuqhdktvvvvwwvr",
+        "jhiiiiiigccbbbmgcccekwpgeccbcdfeedfgfc", "jhiiiiiihedeeerlffeffpqgeeeeeeeeeeeeee", "jhiiiiiiigfgggtvmijkotnhgggggggggggggg",
+        "jhiiiiiiiiihhhktzzywsjhhhhhhiiiiiiiiii", "jhiiiijiiiiiiiikmnmkihhhhhiiiiiiiijjjj", "jiiijjjjjjjjjjiiihgfeefffghiijjjjjjjjj"
+    )
+
+    /** تشابه مكان الاسم مع شكله المعروف (‎-1 إلى 1)، أياً كان سطوعه: الاسم يعتم في دور الآخر */
+    private fun likeName(f: RgbFrame, g: TableGeom, x0: Double, shape: Array<String>): Double {
+        val n = shape.size * shape[0].length; val v = DoubleArray(n); val w = DoubleArray(n); var k = 0
+        for (r in shape.indices) for (c in shape[0].indices) {
+            val px = g.cx + (x0 + c * 0.5) * g.scale; val py = g.cy + (-98.0 + r * 0.5) * g.scale
+            val ix = px.roundToInt(); val iy = py.roundToInt()
+            if (ix < 1 || iy < 1 || ix >= f.w - 1 || iy >= f.h - 1) return 0.0
+            var a = 0; var b = 0; var d = 0
+            for (dy in -1..1) for (dx in -1..1) { val p = f.px[(iy + dy) * f.w + ix + dx]; a += (p shr 16) and 255; b += (p shr 8) and 255; d += p and 255 }
+            v[k] = max(a, max(b, d)) / 9.0; w[k] = (shape[r][c] - 'a').toDouble(); k++
+        }
+        val mv = v.average(); val mw = w.average(); var vw = 0.0; var vv = 0.0; var ww = 0.0
+        for (i in 0 until n) { val p = v[i] - mv; val q = w[i] - mw; vw += p * q; vv += p * p; ww += q * q }
+        return if (vv < n * 4.0) 0.0 else vw / sqrt(vv * ww)
+    }
+
+    /** الاسمان معاً. أسماء اللاعبين الحقيقيين في 11 تسجيل مباراة لم تتجاوز 0.4 للاسمين معاً */
+    fun areNames(f: RgbFrame, g: TableGeom): Boolean = likeName(f, g, -60.0, nameOne) >= 0.62 && likeName(f, g, 42.0, nameTwo) >= 0.62
 
     private fun at(f: RgbFrame, g: TableGeom, x: Double, y: Double): Int {
         val px = g.pxX(x).roundToInt(); val py = g.pxY(y).roundToInt()
