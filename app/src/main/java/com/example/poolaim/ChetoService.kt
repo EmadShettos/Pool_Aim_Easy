@@ -89,7 +89,7 @@ class ChetoService : Service() {
         /** سرعة التسديد التلقائي: سريع (وإلا عادي) */
         private const val PREF_AUTO_FAST = "cheto_auto_fast"
         /** أقصى وقت للبحث عن ضربة */
-        private const val ADVISE_MS = 1600L
+        private const val ADVISE_MS = 1000L
 
         @Volatile
         var running = false
@@ -654,10 +654,11 @@ class ChetoService : Service() {
         workerH?.post {
             engine.advisor = { table, id ->
                 advId = id
+                val limit = engine.searchMs(ADVISE_MS)
                 h.post {
                     if (advId == id) {
                         val s = runCatching {
-                            ShotAdvisor.best(table, ADVISE_MS, { SystemClock.uptimeMillis() }, searchCores) { advId != id }
+                            ShotAdvisor.best(table, limit, { SystemClock.uptimeMillis() }, searchCores) { advId != id }
                         }.getOrNull()
                         if (advId == id) workerH?.post { showSuggestion(engine.setShot(id, s)) }
                     }

@@ -49,7 +49,9 @@ object ShotAdvisor {
         /** التسديد التلقائي شغال: الضربة التي تتحمل خطأ صغيراً في الاتجاه والقوة تُقدَّم على غيرها بوضوح */
         val firmFirst: Boolean = false,
         /** ضربات لم يثبت عند تنفيذها أنها تُدخل الكرة: لا تُختار إلا إن لم يوجد غيرها */
-        val doubt: List<Shot> = emptyList()
+        val doubt: List<Shot> = emptyList(),
+        /** الوضع نفسه، وقُرئت المواضع بفرق أجزاء من البكسل: تكفي مراجعة الاقتراح السابق (keep)، فلا يقفز إلى ضربة أخرى */
+        val stay: Boolean = false
     )
 
     /**
@@ -60,7 +62,9 @@ object ShotAdvisor {
         val angle: Double, val v0: Double, val pull: Double, val ball: Int, val pocket: Int, val first: Int,
         val window: Double, val score: Double, val direct: Boolean, val pred: PoolPhysics.Prediction,
         /** تتحمل خطأ صغيراً في الاتجاه والقوة: التسديد التلقائي لا يطلقها إلا والتنبؤ بما يُقرأ فعلاً يُدخل الكرة */
-        val firm: Boolean = true
+        val firm: Boolean = true,
+        /** نسبة النجاح المتوقعة (0–1) مع أخطاء تنفيذ واقعية */
+        val odds: Double = 1.0
     )
 
     /** نقطة الدخول في كل جيب، بترتيب جيوب المحاكاة (0 أعلى يسار، 1 أعلى وسط، 2 أعلى يمين، 3 أسفل يمين، 4 أسفل وسط، 5 أسفل يسار) */
@@ -225,15 +229,66 @@ object ShotAdvisor {
         }
         val tg = targets(t); val mine = BooleanArray(t.xs.size); for (i in tg) mine[i] = true
         if (s.score >= 0.1 && risky(t, mine, t.rule.nine == 0 && tg.all { t.ids[it] == 8 }, s.angle, s.v0, s.window, t.maxV)) return null
-        return Shot(s.angle, s.v0, s.pull, s.ball, s.pocket, s.first, s.window, s.score, s.direct, mid!!, s.firm)
+        return Shot(s.angle, s.v0, s.pull, s.ball, s.pocket, s.first, s.window, s.score, s.direct, mid!!, s.firm, s.odds)
+    }
+
+    /**
+     * الاقتراح السابق على وضع قُرئ بفرق صغير: الكرة والجيب والسرعة نفسها، والاتجاه يُضبط قليلاً إن لزم. null إن لم تعد الضربة ممكنة.
+     * بدونها كان كل فرق صغير في القراءة يبدّل الضربة، فتترك العصا هدفها إلى هدف آخر.
+     */
+    private fun refit(t: Table, s: Shot, mine: BooleanArray, black: Boolean, vmax: Double): Shot? {
+        if (s.pocket < 0 || s.ball !in t.xs.indices || avoided(t, s.angle, s.v0, s.window)) return null
+        fun hit(a: Double): Try? = attempt(t, mine, black, a, s.v0).takeIf { it.ok && it.ball == s.ball && it.pocket == s.pocket }
+        val step = rad(max(0.03, min(0.12, s.window * 0.2)))
+        var a0 = Double.NaN; var r0: Try? = null
+        // نقطة اللمس نفسها من الموضع الجديد للبيضاء: قرب الكرة يغيّر فرق صغير في موضعها الاتجاه عدة درجات
+        val gx = s.pred.ghostX - t.xs[t.cue]; val gy = s.pred.ghostY - t.ys[t.cue]
+        val base = if (s.direct && hypot(gx, gy) > 0.5 * R) atan2(gy, gx) else s.angle
+        for (k in 0..14) { val a = (if (k < 2) s.angle + k * step * 0.5 else base) + (if (k % 2 == 0) k / 2 else -(k + 1) / 2) * step; val r = hit(a); if (r != null) { a0 = a; r0 = r; break } }
+        if (r0 == null) return null
+        var lo = a0; var hi = a0
+        for (k in 1..8) { if (hit(a0 - k * step) == null) break; lo = a0 - k * step }
+        for (k in 1..8) { if (hit(a0 + k * step) == null) break; hi = a0 + k * step }
+        val width = min(s.window, deg(hi - lo) + deg(step) * 0.5)
+        // ما زال الاتجاه السابق داخل النطاق بهامش: لا يتغير أبداً
+        val a = if (s.angle - lo >= rad(width * 0.25) && hi - s.angle >= rad(width * 0.25)) s.angle else (lo + hi) / 2
+        val p = hit(a)?.pred ?: r0.pred
+        val od = odds(t, mine, black, a, s.v0, p, s.pocket, vmax)
+        if (od[0] < 0.3 || od[1] > 0.0 && s.score >= 0.1 || risky(t, mine, black, a, s.v0, width, vmax) && s.score >= 0.1) return null
+        return Shot(a, s.v0, s.pull, s.ball, s.pocket, p.firstHit, max(width, s.window * 0.5), s.score, s.direct, p, s.firm && od[0] >= 0.7, od[0])
     }
 
     /** نتيجة تجربة: ok = ضربة قانونية أدخلت كرة لي. ball/pocket: ما دخل. win: دخلت كرة الفوز في 9 كرات */
     private class Try(val ok: Boolean, val legal: Boolean, val ball: Int, val pocket: Int, val bad: Double, val pred: PoolPhysics.Prediction, val win: Boolean = false)
 
-    private fun attempt(t: Table, mine: BooleanArray, black: Boolean, a: Double, v: Double): Try {
-        val p = PoolPhysics.simulateAll(t.xs, t.ys, t.cue, cos(a), sin(a), v, t.spinTop, t.spinSide, maxTime = 14.0)
+    private fun attempt(t: Table, mine: BooleanArray, black: Boolean, a: Double, v: Double, xs: DoubleArray = t.xs, ys: DoubleArray = t.ys): Try {
+        val p = PoolPhysics.simulateAll(xs, ys, t.cue, cos(a), sin(a), v, t.spinTop, t.spinSide, maxTime = 14.0)
         return judge(t, mine, black, p, -1)
+    }
+
+    // أخطاء تنفيذ واقعية: الاتجاه (درجات) والسرعة، ومعهما خطأ قراءة مواضع الكرات (أجزاء من البكسل)
+    private val SLIP_A = doubleArrayOf(0.05, -0.05, 0.02, -0.02, 0.08, -0.08, 0.035, -0.035, 0.0, 0.0)
+    private val SLIP_V = doubleArrayOf(1.01, 0.99, 0.98, 1.02, 0.995, 1.005, 0.985, 1.015, 1.03, 0.97)
+    private const val SLIPS = 10
+    private const val SLIP_XY = 0.04
+    private val JIT = java.util.Random(7L).let { q -> Array(SLIPS) { DoubleArray(64) { (q.nextGaussian() * SLIP_XY).coerceIn(-0.09, 0.09) } } }
+
+    /** نسبة نجاح الضربة مع هذه الأخطاء، ونسبة الخطأ على اللاعب (البيضاء تدخل، ...). أساس الذكاء: ضربة تنجح على الورق وحده لا تُختار */
+    private fun odds(t: Table, mine: BooleanArray, black: Boolean, a: Double, v: Double, pred: PoolPhysics.Prediction, pocket: Int, vmax: Double): DoubleArray {
+        var ok = 0; var bad = 0; val n = t.xs.size
+        // أول لمسة ملاصقة للبيضاء (كرة أو وسادة): خط التصويب في اللعبة قصير جداً أو مغطى، فالاتجاه يُضبط بدقة أقل
+        val gd = hypot(pred.ghostX - t.xs[t.cue], pred.ghostY - t.ys[t.cue]) / R
+        val rough = if (gd.isNaN()) 1.0 else if (gd < 0.6) 5.0 else if (gd < 1.6) 2.5 else if (gd < 3.0) 1.5 else 1.0
+        for (k in 0 until SLIPS) {
+            val j = JIT[k]
+            val xs = DoubleArray(n) { t.xs[it] + j[(2 * it) and 63] }; val ys = DoubleArray(n) { t.ys[it] + j[(2 * it + 1) and 63] }
+            val r = attempt(t, mine, black, a + rad(SLIP_A[k] * rough), min(v * SLIP_V[k], vmax), xs, ys)
+            if (r.ok && (t.rule.called < 0 && !t.rule.call || r.pocket == pocket)) ok++
+            if (!r.legal) bad++
+            // لا أمل: لا داعي لبقية التجارب
+            if (k == 4 && ok == 0) return doubleArrayOf(0.0, bad / 5.0)
+        }
+        return doubleArrayOf(ok.toDouble() / SLIPS, bad.toDouble() / SLIPS)
     }
 
     /** الحكم على ضربة بقواعد هذه الطاولة. prefer: كرة تُقدَّم إن دخل أكثر من كرة */
@@ -300,19 +355,64 @@ object ShotAdvisor {
     /** جودة هامش خطأ: 0.1° ≈ ربع، 0.4° ≈ ثلثان، درجة فأكثر ≈ مضمونة */
     private fun ease(window: Double) = 1.0 - exp(-window / 0.38)
 
+    /** الطاولة بعد ضربة: المواضع، وما بقي عليها */
+    private class After(val xs: DoubleArray, val ys: DoubleArray, val on: BooleanArray)
+
+    private fun after(t: Table, xs0: DoubleArray, ys0: DoubleArray, on0: BooleanArray?, idx: IntArray?, p: PoolPhysics.Prediction): After {
+        val xs = xs0.copyOf(); val ys = ys0.copyOf(); val on = on0?.copyOf() ?: BooleanArray(t.xs.size) { true }
+        for (q in p.paths) { val i = idx?.get(q.index) ?: q.index; if (q.pocket >= 0) on[i] = false else if (q.moved) { xs[i] = q.endX; ys[i] = q.endY } }
+        return After(xs, ys, on)
+    }
+
+    /** ما يجوز لمسه في الضربة التالية. فارغة = انتهت اللعبة لصالحي */
+    private fun nextTargets(t: Table, black: Boolean, on: BooleanArray): List<Int> {
+        if (t.rule.nine > 0) { val rest = t.xs.indices.filter { on[it] && it != t.cue }; return if (rest.isEmpty()) rest else lowest(t, rest) }
+        val left = targets(t).filter { on[it] }
+        return if (left.isNotEmpty()) left else if (black) emptyList() else t.ids.indices.filter { t.ids[it] == 8 && on[it] }
+    }
+
     /** أفضل فرصة هندسية من هذا الوضع (0–1)، لتقييم موضع البيضاء بعد الضربة */
     private fun nextChance(t: Table, black: Boolean, p: PoolPhysics.Prediction): Double {
-        val n = t.xs.size
-        val xs = t.xs.copyOf(); val ys = t.ys.copyOf(); val on = BooleanArray(n) { true }
-        for (q in p.paths) { if (q.pocket >= 0) on[q.index] = false else if (q.moved) { xs[q.index] = q.endX; ys[q.index] = q.endY } }
-        if (t.rule.nine > 0) {
-            val rest = t.xs.indices.filter { on[it] && it != t.cue }
-            return if (rest.isEmpty()) 1.0 else chance(t, xs, ys, on, lowest(t, rest))
-        }
-        val left = targets(t).filter { on[it] }
-        val next = if (left.isNotEmpty()) left else if (black) return 1.0 else t.ids.indices.filter { t.ids[it] == 8 && on[it] }
+        val s = after(t, t.xs, t.ys, null, null, p)
+        val next = nextTargets(t, black, s.on)
+        return if (next.isEmpty()) 1.0 else chance(t, s.xs, s.ys, s.on, next)
+    }
+
+    /**
+     * التفكير للأمام (0–1): بعد هذه الضربة، هل توجد ضربة سهلة تترك هي أيضاً ضربة سهلة بعدها؟
+     * نجرّب أسهل ثلاث ضربات تالية بثلاث سرعات في المحاكاة، وننظر أين تقف البيضاء بعد كل منها.
+     */
+    private fun plan(t: Table, black: Boolean, p: PoolPhysics.Prediction, vmax: Double, out: () -> Boolean): Double {
+        val s = after(t, t.xs, t.ys, null, null, p)
+        val next = nextTargets(t, black, s.on)
         if (next.isEmpty()) return 1.0
-        return chance(t, xs, ys, on, next)
+        val geos = ArrayList<Pair<Geo, Double>>()
+        for (b in next) for (k in 0 until 6) { val g = direct(s.xs, s.ys, s.on, t.cue, b, k) ?: continue; geos.add(g to ease(g.width * 0.7) * (if (g.cut > 1.05) 0.75 else 1.0)) }
+        if (geos.isEmpty()) return 0.0
+        geos.sortByDescending { it.second }
+        val now = 0.8 * geos[0].second + 0.2 * (geos.getOrNull(1)?.second ?: 0.0)
+        // الكرات الباقية وحدها في المحاكاة
+        val idx = t.xs.indices.filter { s.on[it] }.toIntArray()
+        val xs = DoubleArray(idx.size) { s.xs[idx[it]] }; val ys = DoubleArray(idx.size) { s.ys[idx[it]] }
+        val c = idx.indexOf(t.cue); if (c < 0) return 0.0
+        var best = 0.0
+        for ((g, e) in geos.take(3)) {
+            val need = sqrt(2.0 * 14.0 * (g.gd + g.od + 25.0) / max(0.12, cos(g.cut) * cos(g.cut))) + 70.0
+            for (k in doubleArrayOf(1.0, 1.5, 2.1)) {
+                if (out()) return 0.55 * now + 0.45 * max(best, now * 0.5)
+                val v = (need * k).coerceIn(150.0, vmax)
+                val q = PoolPhysics.simulateAll(xs, ys, c, cos(g.angle), sin(g.angle), v, 0.0, 0.0, maxTime = 14.0)
+                if (q.paths.any { idx[it.index] == t.cue && it.pocket >= 0 }) continue
+                val u = after(t, s.xs, s.ys, s.on, idx, q)
+                // الاتجاه الهندسي تقريبي: نعدّ الكرة داخلة، ويهمنا مكان البيضاء
+                u.on[g.ball] = false
+                val n2 = nextTargets(t, black, u.on)
+                val w = e * (if (n2.isEmpty()) 1.0 else chance(t, u.xs, u.ys, u.on, n2))
+                if (w > best) best = w
+                if (v >= vmax) break
+            }
+        }
+        return 0.55 * now + 0.45 * best
     }
 
     private fun chance(t: Table, xs: DoubleArray, ys: DoubleArray, on: BooleanArray, next: List<Int>): Double {
@@ -394,13 +494,84 @@ object ShotAdvisor {
         }
     }
 
-    /** 9 كرات: الأصغر تدفع كرة أخرى إلى الجيب (كرة الفوز أولاً) */
+    /** البيضاء ترتد عن وسادة أولاً ثم تلمس الكرة فتدخل: من صورة نقطة اللمس في المرآة، ثم تصحيح الزاوية بالمحاكاة حتى تمر البيضاء بها */
+    private fun kicks(t: Table, tg: List<Int>, on: BooleanArray, vmax: Double, workers: Int, out: () -> Boolean, found: (Double, Double, Try) -> Unit) {
+        class K(val ball: Int, val pocket: Int, val side: Int, val angle: Double, val gx: Double, val gy: Double, val cost: Double, val len: Double, val cc: Double)
+        val xs = t.xs; val ys = t.ys; val c = t.cue
+        val mine = BooleanArray(xs.size); for (i in tg) mine[i] = true
+        val black = t.rule.nine == 0 && tg.all { t.ids[it] == 8 }
+        val list = ArrayList<K>()
+        for (b in tg) for (p in 0 until 6) {
+            val m = MOUTH[p]
+            val nx0 = m[0] - xs[b]; val ny0 = m[1] - ys[b]; val od = hypot(nx0, ny0); if (od < 1e-6) continue
+            val nx = nx0 / od; val ny = ny0 / od
+            if ((p == 1 || p == 4) && abs(ny) < 0.42 && od > 2.5 * R) continue
+            val gx = xs[b] - 2 * R * nx; val gy = ys[b] - 2 * R * ny
+            if (abs(gx) > XC + 0.4 || abs(gy) > YC + 0.4) continue
+            if (!clear(xs, ys, on, xs[b], ys[b], m[0], m[1], b, c)) continue
+            for (side in intArrayOf(TOP, RIGHT, BOTTOM, LEFT)) {
+                val tall = side == TOP || side == BOTTOM
+                val line = when (side) { TOP -> -YC; BOTTOM -> YC; LEFT -> -XC; else -> XC }
+                val hit = if (tall) { val a = abs(line - ys[c]); val q = abs(line - gy) * 1.12; if (a + q < 1.0) continue; doubleArrayOf(xs[c] + (gx - xs[c]) * a / (a + q), line) }
+                else { val a = abs(line - xs[c]); val q = abs(line - gx) * 1.12; if (a + q < 1.0) continue; doubleArrayOf(line, ys[c] + (gy - ys[c]) * a / (a + q)) }
+                if (railAt(hit[0], hit[1]) and side == 0) continue
+                val d1 = hypot(hit[0] - xs[c], hit[1] - ys[c]); val ix = gx - hit[0]; val iy = gy - hit[1]; val d2 = hypot(ix, iy)
+                if (d2 < 0.5) continue
+                val cc = (ix * nx + iy * ny) / d2
+                if (cc < 0.25) continue
+                if ((d1 > 0.6 && !clear(xs, ys, on, xs[c], ys[c], hit[0], hit[1], c, -1)) || !clear(xs, ys, on, hit[0], hit[1], gx, gy, c, b)) continue
+                val ang = if (d1 > 0.6) atan2(hit[1] - ys[c], hit[0] - xs[c]) else atan2(if (tall) -iy else iy, if (tall) ix else -ix)
+                list.add(K(b, p, side, ang, gx, gy, (od + 20.0) * (d1 + d2 + 20.0) / cc, d1 + d2 + od, cc))
+            }
+        }
+        list.sortWith(compareByDescending<K> { it.pocket == t.rule.called }.thenBy { it.cost })
+        spread(min(30, list.size), workers) { li ->
+            val k = list[li]
+            val need = sqrt(2.0 * 14.0 * (k.len + 40.0) / max(0.15, k.cc * k.cc)) + 130.0
+            for (v0 in doubleArrayOf(need, need * 1.35, need * 1.8)) {
+                if (out()) return@spread false
+                val v = v0.coerceIn(200.0, vmax)
+                // بُعد مسار البيضاء بعد الوسادة عن نقطة اللمس المطلوبة (بإشارة)
+                fun miss(r: Try): Double {
+                    val legs = r.pred.paths.firstOrNull { it.index == t.cue }?.legs ?: return Double.NaN
+                    val e = legs.getOrNull(0) ?: return Double.NaN
+                    if (railAt(e[e.size - 2], e[e.size - 1]) and k.side == 0) return Double.NaN
+                    val n = legs.getOrNull(1) ?: return Double.NaN
+                    if (n.size < 4) return Double.NaN
+                    val dx = n[n.size - 2] - n[0]; val dy = n[n.size - 1] - n[1]; val d = hypot(dx, dy)
+                    return if (d < 1.0) Double.NaN else ((k.gx - n[0]) * dy - (k.gy - n[1]) * dx) / d
+                }
+                var a0 = k.angle; var r0 = attempt(t, mine, black, a0, v); var f0 = miss(r0); var a1 = a0 + rad(0.25); var done = false
+                for (step in 0 until 7) {
+                    if (r0.ok && r0.ball == k.ball) { found(a0, v, r0); done = true; break }
+                    if (f0.isNaN() || out()) break
+                    val r1 = attempt(t, mine, black, a1, v); val f1 = miss(r1)
+                    if (r1.ok && r1.ball == k.ball) { found(a1, v, r1); done = true; break }
+                    if (f1.isNaN() || abs(f1 - f0) < 1e-6) break
+                    val a2 = a1 - (f1 * (a1 - a0) / (f1 - f0)).coerceIn(-rad(4.0), rad(4.0))
+                    a0 = a1; r0 = r1; f0 = f1; a1 = a2
+                    if (abs(a1 - a0) < rad(0.002)) break
+                }
+                // اللمس صحيح هندسياً، لكن الاحتكاك يحرف الكرة قليلاً: نجرب حوله
+                if (!done && !f0.isNaN() && abs(f0) < 0.6) for (q in 1..8) {
+                    if (out()) break
+                    val a = a0 + rad(0.06) * (if (q % 2 == 0) q / 2 else -(q + 1) / 2)
+                    val r = attempt(t, mine, black, a, v)
+                    if (r.ok && r.ball == k.ball) { found(a, v, r); done = true; break }
+                }
+                if (done || v >= vmax) break
+            }
+            true
+        }
+    }
+
+    /** كرتي تدفع كرة أخرى إلى الجيب: كرة الفوز في 9 كرات، أو كرة ثانية لي */
     private fun combos(t: Table, b: Int, on: BooleanArray, vmax: Double, mine: BooleanArray, out: () -> Boolean, found: (Double, Double, Try) -> Unit) {
         class C(val ball: Int, val pocket: Int, val angle: Double, val cost: Double, val len: Double, val cc: Double)
         val xs = t.xs; val ys = t.ys; val c = t.cue
         val list = ArrayList<C>()
         for (o in xs.indices) {
-            if (o == c || o == b || t.ids[o] != t.rule.nine) continue
+            if (o == c || o == b || (if (t.rule.nine > 0) t.ids[o] != t.rule.nine else !mine[o])) continue
             for (p in 0 until 6) {
                 val m = MOUTH[p]
                 val nx = m[0] - xs[o]; val ny = m[1] - ys[o]; val d2 = hypot(nx, ny); if (d2 < 1e-6) continue
@@ -425,6 +596,18 @@ object ShotAdvisor {
                 if (r.ok && r.ball == k.ball) { found(a, v, r); break }
             }
         }
+    }
+
+    /** لا ضربة قانونية وُجدت (كرتي محجوبة من كل جهة): ضربة نحو أقرب كرة لي لا تدخل فيها البيضاء، كي لا يضيع الدور واقفاً */
+    private fun anything(t: Table, tg: List<Int>, vmax: Double): Shot? {
+        val b = tg.minByOrNull { hypot(t.xs[it] - t.xs[t.cue], t.ys[it] - t.ys[t.cue]) } ?: return null
+        val a = atan2(t.ys[b] - t.ys[t.cue], t.xs[b] - t.xs[t.cue])
+        for (k in 0..24) {
+            val an = a + rad(3.0) * (if (k % 2 == 0) k / 2 else -(k + 1) / 2); val v = vmax * 0.6
+            val p = PoolPhysics.simulateAll(t.xs, t.ys, t.cue, cos(an), sin(an), v, t.spinTop, t.spinSide, maxTime = 14.0)
+            if (p.paths.none { it.pocket >= 0 && (it.index == t.cue || t.ids[it.index] == 8) }) return Shot(an, v, pullFor(v, t.maxV), -1, -1, p.firstHit, 0.0, 0.0, false, p, false, 0.0)
+        }
+        return null
     }
 
     private class Win(val a: Double, val width: Double, val v: Double, val tr: Try, val direct: Boolean)
@@ -480,20 +663,27 @@ object ShotAdvisor {
             }
             return shot(0.0, 1.0)
         }
+        if (t.stay && t.keep != null) refit(t, t.keep, mine, black, vmax)?.let { return it }
         val wins = java.util.Collections.synchronizedList(ArrayList<Win>())
         fun easyWins(w: Double) = synchronized(wins) { wins.count { it.width >= w } }
 
-        /** نطاق النجاح حول زاوية ناجحة: خطوات صغيرة إلى الجانبين حتى أول فشل */
-        fun widen(a0: Double, v: Double, step: Double, tr0: Try, direct: Boolean) {
-            var lo = a0; var hi = a0
-            for (k in 1..60) { val r = attempt(t, mine, black, a0 - k * step, v); if (!r.ok || r.ball != tr0.ball || r.pocket != tr0.pocket) break; lo = a0 - k * step; if (out()) break }
-            for (k in 1..60) { val r = attempt(t, mine, black, a0 + k * step, v); if (!r.ok || r.ball != tr0.ball || r.pocket != tr0.pocket) break; hi = a0 + k * step; if (out()) break }
+        /** نطاق النجاح حول زاوية ناجحة: خطوات إلى الجانبين حتى أول فشل، ثم تنصيف الخطوة الأخيرة */
+        fun widen(a0: Double, v: Double, step: Double, tr0: Try, direct: Boolean, steps: Int = 60): Win {
+            fun good(a: Double): Boolean { val r = attempt(t, mine, black, a, v); return r.ok && r.ball == tr0.ball && r.pocket == tr0.pocket }
+            fun side(d: Double): Double {
+                var e = a0
+                for (k in 1..steps) { if (!good(a0 + d * k * step)) { if (good(a0 + d * (k - 0.5) * step)) e = a0 + d * (k - 0.5) * step; break }; e = a0 + d * k * step; if (out()) break }
+                return e
+            }
+            val lo = side(-1.0); val hi = side(1.0)
             val mid = (lo + hi) / 2
             val tr = if (abs(mid - a0) < step * 0.25) tr0 else attempt(t, mine, black, mid, v)
-            if (tr.ok) wins.add(Win(mid, deg(hi - lo) + deg(step), v, tr, direct)) else wins.add(Win(a0, deg(step), v, tr0, direct))
+            val w = if (tr.ok) Win(mid, deg(hi - lo) + deg(step) * 0.5, v, tr, direct) else Win(a0, deg(step) * 0.5, v, tr0, direct)
+            wins.add(w)
+            return w
         }
 
-        // 1) الضربات المباشرة، الأسهل أولاً
+        // 1) الضربات المباشرة، الأسهل أولاً. كل ضربة بعدة سرعات: السرعة هي ما يحدد أين تقف البيضاء للكرة التالية
         val geos = ArrayList<Geo>()
         // الارتداد الإلزامي: لا فائدة من المباشرة
         if (!t.rule.bank) for (b in tg) for (p in 0 until 6) direct(t.xs, t.ys, on, t.cue, b, p)?.let { geos.add(it) }
@@ -502,22 +692,30 @@ object ShotAdvisor {
         spread(min(14, geos.size), workers) { gi ->
             val g = geos[gi]
             // وُجدت ضربات سهلة كافية للمفاضلة بينها: لا داعي لتجربة الأصعب
-            if (out() || easyWins(1.5) >= 12) return@spread false
+            if (out() || easyWins(0.4) >= 60) return@spread false
             // سرعة تكفي للوصول (المسافة، والقطع الرفيع ينقل سرعة أقل)، ثم أقوى منها
             val need = sqrt(2.0 * 14.0 * (g.gd + g.od + 25.0) / max(0.12, cos(g.cut) * cos(g.cut))) + 70.0
-            for (v in doubleArrayOf(need, need * 1.55, need * 2.2)) {
+            var from = Double.NaN
+            for (v in doubleArrayOf(need, need * 1.2, need * 1.42, need * 1.7, need * 2.0, need * 2.4, need * 2.9)) {
                 val vv = v.coerceIn(150.0, vmax)
                 if (out()) break
                 // ابحث عن زاوية ناجحة قرب الهندسية: التصادم والدوران يحرفان الكرة قليلاً
                 val step = rad(max(0.03, g.width / 7.0))
                 var hit: Try? = null; var ha = 0.0
                 for (k in 0..8) {
-                    val a = g.angle + (if (k % 2 == 0) k / 2 else -(k + 1) / 2) * step
+                    val a = (if (from.isNaN()) g.angle else from) + (if (k % 2 == 0) k / 2 else -(k + 1) / 2) * step
                     val r = attempt(t, mine, black, a, vv)
                     if (r.ok && r.ball == g.ball) { hit = r; ha = a; break }
                     if (out()) break
                 }
-                hit?.let { widen(ha, vv, rad(max(0.02, g.width / 14.0)), it, true) }
+                hit?.let {
+                    val w = widen(ha, vv, rad(max(0.03, g.width / 7.0)), it, true, 12); from = w.a
+                    // نطاق واسع: طرفاه يُدخلان الكرة أيضاً، والبيضاء تقف في مكان آخر
+                    if (w.width >= 1.2 && !black) for (d in doubleArrayOf(-0.3, 0.3)) {
+                        val q = attempt(t, mine, black, w.a + rad(d * w.width), vv)
+                        if (q.ok && q.ball == w.tr.ball && q.pocket == w.tr.pocket) wins.add(Win(w.a + rad(d * w.width), w.width * 0.4, vv, q, true))
+                    }
+                }
                 if (vv >= vmax) break
             }
             true
@@ -527,29 +725,33 @@ object ShotAdvisor {
         // 9 كرات: كرة الفوز بكرة وسيطة تنهي اللعبة فوراً
         if (nine > 0 && !t.rule.bank) combos(t, tg[0], on, vmax, mine, ::out) { a, v, r -> widen(a, v, rad(0.03), r, false) }
 
+        val seen = java.util.IdentityHashMap<Win, Shot?>()
+        fun rate(w: Win): Shot? {
+            if (avoided(t, w.a, w.v, w.width)) return null
+            val od = odds(t, mine, black, w.a, w.v, w.tr.pred, w.tr.pocket, vmax)
+            // تنجح على الورق وحده: آخر الخيارات
+            if (od[0] <= 0.0) return Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, 0.002 * ease(w.width), false, w.tr.pred, false, 0.0)
+            val next = if (black || w.tr.win) 1.0 else plan(t, black, w.tr.pred, vmax, ::out)
+            // الأقوى أصعب ضبطاً، وارتداد أو كرة وسيطة أقل دقة من المباشرة
+            val soft = 1.0 - 0.12 * (w.v / vmax)
+            val bank = banked(w.tr.pred, w.tr.pocket, t.xs, t.ys)
+            val plain = w.tr.ball == w.tr.pred.firstHit && !bank
+            val firmly = !near(t.doubt, w.a, w.v, w.width) && w.width >= MIN_FIRM && od[0] >= 0.85 &&
+                (!bank || (attempt(t, mine, black, w.a, w.v * 0.95).ok && attempt(t, mine, black, w.a, min(w.v * 1.05, vmax)).ok))
+            val same = t.keep != null && t.keep.ball == w.tr.ball && t.keep.pocket == w.tr.pocket
+            var q = (if (w.tr.win) 1.25 else 1.0) * od[0] * (0.7 + 0.3 * ease(w.width)) * soft * (if (plain) 1.0 else 0.85) * (0.2 + 0.8 * next) * (1.0 - w.tr.bad) *
+                (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.12 else 1.06) * (if (t.stay) 1.15 else 1.0) else 1.0) * (if (firmly || !t.firmFirst) 1.0 else 0.6)
+            // البيضاء قريبة من الدخول: لا تُختار ما دام غيرها موجوداً
+            q *= if (od[1] > 0.0 || risky(t, mine, black, w.a, w.v, w.width, vmax)) 0.15 else clearOfPocket(t, w.a, w.v, vmax)
+            return Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, q, plain, w.tr.pred, firmly, od[0])
+        }
         fun pickFrom(some: List<Win>): Shot? {
             val all = synchronized(wins) { some.toList() }
-            var top: Shot? = null
-            for (w in all.sortedByDescending { it.width }.take(18)) {
-                val e = ease(w.width)
-                val next = if (black || w.tr.win) 1.0 else nextChance(t, black, w.tr.pred)
-                // خطأ في السحب ±6%: تبقى الضربة ناجحة؟
-                var firm = 1.0
-                for (k in doubleArrayOf(0.94, 1.06)) if (!attempt(t, mine, black, w.a, min(w.v * k, vmax)).ok) firm -= 0.18
-                // الأقوى أصعب ضبطاً، وارتداد أو كرة وسيطة أقل دقة من المباشرة
-                val soft = 1.0 - 0.12 * (w.v / vmax)
-                val bank = banked(w.tr.pred, w.tr.pocket, t.xs, t.ys)
-                val plain = w.tr.ball == w.tr.pred.firstHit && !bank
-                val firmly = !t.firmFirst || (w.width >= MIN_FIRM && !near(t.doubt, w.a, w.v, w.width) &&
-                    (!bank || (attempt(t, mine, black, w.a, w.v * 0.95).ok && attempt(t, mine, black, w.a, min(w.v * 1.05, vmax)).ok)))
-                val same = t.keep != null && t.keep.ball == w.tr.ball && t.keep.pocket == w.tr.pocket
-                val q = (if (w.tr.win) 1.25 else 1.0) * e * firm * soft * (if (plain) 1.0 else 0.75) * (0.72 + 0.28 * next) * (1.0 - w.tr.bad) * (if (same) (if (abs(w.v - t.keep!!.v0) < 0.08 * w.v) 1.16 else 1.12) else 1.0) * (if (firmly) 1.0 else 0.35)
-                // البيضاء قريبة من الدخول: لا تُختار ما دام غيرها موجوداً
-                if (avoided(t, w.a, w.v, w.width)) continue
-                val score = if (risky(t, mine, black, w.a, w.v, w.width, vmax)) q * 0.15 else if (q <= (top?.score ?: -1.0)) continue else q * clearOfPocket(t, w.a, w.v, vmax)
-                if (score > (top?.score ?: -1.0)) top = Shot(w.a, w.v, pullFor(w.v, t.maxV), w.tr.ball, w.tr.pocket, w.tr.pred.firstHit, w.width, score, plain, w.tr.pred, firmly)
-            }
-            return top
+            // ترتيب سريع بالهندسة وحدها، ثم التقييم الكامل لأفضلها
+            val top = all.map { it to ease(it.width) * (if (it.direct) 1.0 else 0.8) * (0.45 + 0.55 * (if (black || it.tr.win) 1.0 else nextChance(t, black, it.tr.pred))) }.sortedByDescending { it.second }.map { it.first }.take(24)
+            val todo = synchronized(seen) { top.filter { !seen.containsKey(it) } }
+            spread(todo.size, workers) { k -> val r = if (cancelled()) null else rate(todo[k]); synchronized(seen) { seen[todo[k]] = r }; !cancelled() }
+            return synchronized(seen) { all.mapNotNull { seen[it] }.maxByOrNull { it.score } }
         }
         // الجيب الذي اختاره اللاعب يُحترم ما لم يكن غيره أسهل بوضوح (عندها عليه أن يختار الجيب المقترح)
         fun pick(): Shot? {
@@ -559,11 +761,21 @@ object ShotAdvisor {
             if (t.rule.locked) return his
             return if (his.score >= best.score * 0.75) his else best
         }
-        val easy = pick()
+        var easy = pick()
         if (cancelled()) return null
-        if (easy != null && easy.score >= (if (t.rule.bank) 0.2 else 0.38)) return easy
+        if (easy != null && easy.score >= (if (t.rule.bank) 0.2 else 0.34)) return easy
 
-        // 2) مسح: كل الاتجاهات التي تلمس كرة لي أولاً، مباشرة أو بعد وسادة
+        // 2) لا ضربة مريحة: ارتداد الكرة عن وسادة، أو البيضاء عن وسادة أولاً، أو كرتي تدفع كرة لي
+        if (!t.rule.bank) {
+            banks(t, tg, on, vmax, workers, ::out) { a, v, r -> widen(a, v, rad(0.05), r, false, 16) }
+            if (nine == 0 && !black) for (b in tg) combos(t, b, on, vmax, mine, ::out) { a, v, r -> widen(a, v, rad(0.05), r, false, 16) }
+        }
+        kicks(t, tg, on, vmax, workers, ::out) { a, v, r -> widen(a, v, rad(0.05), r, false, 16) }
+        easy = pick()
+        if (cancelled()) return null
+        if (easy != null && easy.firm && easy.score >= (if (t.rule.bank) 0.2 else 0.3)) return easy
+
+        // 3) مسح: كل الاتجاهات التي تلمس كرة لي أولاً، مباشرة أو بعد وسادة
         var safe: Win? = null; var safeQ = -1.0; val lock = Any()
         // كل لمس قانوني قريب من إدخال البيضاء: أفضلها، إن لم يوجد غيره
         var last: Win? = null; var lastQ = -1.0
@@ -574,13 +786,15 @@ object ShotAdvisor {
         for (k in 0 until 720) { val a = -PI + 2 * PI * k / 720; if (near.none { abs(atan2(sin(a - it.first), cos(a - it.first))) < it.second }) dirs.add(a) }
         // بترتيب متباعد: لو انتهى الوقت قبل نهاية المسح نكون قد جرّبنا كل النواحي لا ناحية واحدة
         val stride = intArrayOf(97, 101, 103).first { dirs.size % it != 0 }
+        // نترك وقتاً لتقييم ما وُجد
+        fun late() = cancelled() || clock() - t0 > budgetMs * 0.8
         spread(dirs.size, workers) { q ->
             val i = (q * stride) % dirs.size; val a = dirs[i]
-            if (out()) return@spread false
+            if (late()) return@spread false
             if (t.rule.bank && easyWins(0.8) >= 4) return@spread false
             for (v in if (i < cone) doubleArrayOf(min(420.0, vmax), vmax * 0.85) else doubleArrayOf(min(560.0, vmax))) {
                 val r = attempt(t, mine, black, a, v)
-                if (r.ok) widen(a, v, rad(0.05), r, false)
+                if (r.ok) widen(a, v, rad(0.05), r, false, 16)
                 else if (r.legal) {
                     // لمس قانوني بلا إدخال: الأفضل ما يلمس الكرة ممتلئة (يتحمل الخطأ) ويترك فرصة أصعب للخصم
                     val sq = (if (i < cone) 1.0 else 0.3) - 0.5 * nextChance(t, black, r.pred)
@@ -596,8 +810,10 @@ object ShotAdvisor {
             true
         }
         if (cancelled()) return null
-        (pick() ?: easy)?.let { return it }
-        val s = safe ?: last ?: return null
+        val hard = pick() ?: easy
+        // فرصة ضئيلة: لمسة قانونية آمنة أفضل من ضربة يغلب عليها الضياع
+        if (hard != null && (hard.odds >= 0.1 && hard.score >= 0.004 || safe == null)) return hard
+        val s = safe ?: last ?: return hard ?: anything(t, tg, vmax)
         return Shot(s.a, s.v, pullFor(s.v, t.maxV), -1, -1, s.tr.pred.firstHit, 0.0, 0.0, s.direct, s.tr.pred)
     }
 }

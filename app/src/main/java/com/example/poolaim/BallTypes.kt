@@ -430,6 +430,38 @@ object BallTypes {
             share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } < 0.15
     }
 
+    /**
+     * الباقي من وقت الدور (0–1)، أو NaN إن لم يظهر مؤقت. إطار مضيء حول صورة صاحب الدور (أخضر ثم برتقالي، ويومض بالأبيض)، ينقص من منتصف
+     * أعلاه مع عقارب الساعة. فالباقي متصل دائماً بمنتصف الأعلى من جهة اليسار.
+     */
+    fun timeLeft(f: RgbFrame, g: TableGeom): Double {
+        var best = Double.NaN
+        for (cx in doubleArrayOf(-29.5, 29.7)) {
+            val n = 80; val h = 9.9; val cy = -92.45
+            var total = 0; val lit = BooleanArray(n)
+            for (i in 0 until n) {
+                // المحيط كله 8h من منتصف الأعلى: يساراً، ثم نزولاً، ثم يميناً، ثم صعوداً
+                val d = (i + 0.5) / n * 8.0
+                val x: Double; val y: Double
+                if (d < 1) { x = -d; y = -1.0 } else if (d < 3) { x = -1.0; y = d - 2 } else if (d < 5) { x = d - 4; y = 1.0 } else if (d < 7) { x = 1.0; y = 6 - d } else { x = 8 - d; y = -1.0 }
+                val c = at(f, g, cx + x * h, cy + y * h)
+                if (c < 0) return Double.NaN
+                val r = (c shr 16) and 255; val q = (c shr 8) and 255; val b = c and 255
+                // مضيء: أخضر أو برتقالي أو أبيض. الصورة الافتراضية زرقاء فاتحة، والجزء المنتهي كحلي داكن
+                lit[i] = r >= 200 || (q >= 180 && b < 120)
+                if (lit[i]) total++
+            }
+            if (total < 1) continue
+            // أفضل موضع نهاية: قبله مضيء وبعده مظلم. (عصا تمر فوق الإطار تغطي جزءاً صغيراً منه)
+            var on = 0; var top = -1; var end = 0
+            for (m in 0..n) { val fit = on + (n - m) - (total - on); if (fit > top) { top = fit; end = m }; if (m < n && lit[m]) on++ }
+            if (top < n * 0.86 || end == 0) continue
+            val v = end.toDouble() / n
+            if (best.isNaN() || v > best) best = v
+        }
+        return best
+    }
+
     /** خانة: بياض رقمها (0 = فارغة)، اختلافها عن كل لون 1–7، وهل هي مخططة أو تشبه السوداء */
     private class Slot(val white: Double, val cost: DoubleArray, val stripe: Boolean, val black: Boolean)
 
