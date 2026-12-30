@@ -739,12 +739,22 @@ class ChetoService : Service() {
         !autoOn -> if (isAr) "اضغط ▶" else "tap ▶"
         PracticeHands.live == null -> if (isAr) "إذنه متوقف" else "permission stopped"
         else -> when (autoWhy) {
-            AutoShot.Why.NONE, AutoShot.Why.TABLE -> if (isAr) "ينتظر طاولة تدريب" else "waiting for a practice table"
+            AutoShot.Why.NONE, AutoShot.Why.TABLE -> tableText(isAr)
             AutoShot.Why.TURN -> if (isAr) "ينتظر الدور" else "waiting for the turn"
             AutoShot.Why.SEARCH -> if (isAr) "يبحث عن ضربة" else "searching"
             AutoShot.Why.TOUCH -> if (isAr) "الهاتف رفض اللمس" else "touch was refused"
             AutoShot.Why.PLAY -> if (isAr) "يلعب" else "playing"
         }
+    }
+
+    /** لماذا لا يعمل على هذه الطاولة: ما يراه من شريط المباراة الحقيقية */
+    private fun tableText(isAr: Boolean): String {
+        val s = engine.tableSigns
+        if (s == ChetoEngine.LUCKY) return if (isAr) "متوقف: Lucky Shot" else "off: Lucky Shot"
+        if (s == 0) return if (isAr) "يفحص الطاولة" else "checking the table"
+        val seen = listOf(BallTypes.RIVAL to (if (isAr) "خصم" else "opponent"), BallTypes.COINS to (if (isAr) "عملات" else "coins"), BallTypes.CHAT to (if (isAr) "دردشة" else "chat"),
+            BallTypes.MUTE to (if (isAr) "كتم" else "mute"), BallTypes.LIKE to (if (isAr) "إعجاب" else "like")).filter { s and it.first != 0 }.joinToString(" + ") { it.second }
+        return if (BallTypes.isMatch(s)) (if (isAr) "متوقف، مباراة: $seen" else "off, match: $seen") else (if (isAr) "يفحص الطاولة: $seen" else "checking: $seen")
     }
 
     /** «تسديد تلقائي» من القائمة: ظهور أيقونة ▶ */

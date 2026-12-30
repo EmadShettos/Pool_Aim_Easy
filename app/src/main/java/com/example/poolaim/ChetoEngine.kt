@@ -81,6 +81,8 @@ class ChetoEngine {
         private set
 
     companion object {
+        /** tableSigns: طاولة Lucky Shot */
+        const val LUCKY = 32
         /** سهم التدوير: قوس حول البيضاء بهذا النصف قطر (بنصف قطر الكرة)، ولا يُرسم لفرق أصغر من ARC_MIN (راديان) */
         const val ARC_R = 5.5
         const val ARC_MIN = 0.05
@@ -706,9 +708,16 @@ class ChetoEngine {
     private var practiceOn = false
     /** نوع آخر إثبات */
     private var practiceBy = BallTypes.Practice.NONE
-    /** ظهر خصم على هذه الطاولة، وبداية رؤية مكانه فارغاً بلا انقطاع */
-    private var rivalSeen = false
-    private var freeFrom = 0L
+    /** ثبتت مباراة حقيقية على هذه الطاولة، وعدد الصور المتتالية التي أثبتتها */
+    private var matchSeen = false
+    private var matchRun = 0
+    /** منذ متى: لا شيء من شريط المباراة / لا عملات ولا دردشة ولا أزرارها / ليست مباراة. صفر = طاولة جديدة */
+    private var emptyFrom = 0L
+    private var quietFrom = 0L
+    private var openFrom = 0L
+    /** ما يُرى الآن من شريط المباراة (BallTypes.signs)، أو LUCKY */
+    @Volatile var tableSigns = 0
+        private set
     private var tableGoneAt = 0L
 
     /**
@@ -720,31 +729,33 @@ class ChetoEngine {
         if (g == null || !suggest || (feltBase > 0 && TableVision.feltBrightness(f, g) < feltBase * 0.3)) {
             if (tableGoneAt == 0L) tableGoneAt = now
             practiceRun = 0
-            if (g == null || now - tableGoneAt > 1000L) { practiceOn = false; rivalSeen = false; freeFrom = 0L }
+            if (g == null || now - tableGoneAt > 1000L) { practiceOn = false; matchSeen = false; matchRun = 0; emptyFrom = 0L; quietFrom = 0L; openFrom = 0L; tableSigns = 0 }
             return
         }
         tableGoneAt = 0L
+        if (openFrom == 0L) { emptyFrom = now; quietFrom = now; openFrom = now }
         val sg = lineGeom(g, f.w, f.h)
         var kind = BallTypes.practice(f, sg)
-        val rival = (kind == BallTypes.Practice.NONE || kind == BallTypes.Practice.ALONE) && BallTypes.hasOpponent(f, sg)
-        if (rival) rivalSeen = true
-        if (kind == BallTypes.Practice.ALONE) {
-            // ظهر خصم على هذه الطاولة: يبقى معروفاً ولو غطى شيء صورته بضع ثوانٍ. ويلزم أن يدوم الفراغ لحظة: الشريط قد يظهر بعد الطاولة
-            if (freeFrom == 0L) freeFrom = now
-            if (now - freeFrom < (if (rivalSeen) 10000L else if (BallTypes.isOnline(f, sg)) 4000L else 1500L)) kind = BallTypes.Practice.NONE
-        } else if (kind == BallTypes.Practice.NONE) freeFrom = 0L
+        val signs = BallTypes.signs(f, sg); val match = BallTypes.isMatch(signs)
+        val lucky = kind == BallTypes.Practice.NONE && !match && BallTypes.isLuckyShot(f, sg)
+        tableSigns = if (lucky) LUCKY else signs
+        // مباراة حقيقية ظهرت على هذه الطاولة: تبقى معروفة ولو غطى شيء شريطها أو تغيّر، حتى تنتهي الطاولة أو يختفي الشريط كله 10 ثوانٍ
+        matchRun = if (match && kind == BallTypes.Practice.NONE) matchRun + 1 else 0
+        if (matchRun >= 3) matchSeen = true
+        if (signs != 0) emptyFrom = now
+        if (signs and BallTypes.RIVAL.inv() != 0) quietFrom = now
+        if (match || lucky) { emptyFrom = now; quietFrom = now; openFrom = now }
+        if (matchSeen && now - emptyFrom > 10000L) matchSeen = false
+        // غير ذلك طاولة تدريب. مهلة قصيرة لأن الشريط قد يظهر بعد الطاولة بلحظة، وأطول إن ظهر بعضه: قد يغطي إشعار باقيه
+        if (kind == BallTypes.Practice.NONE && !match && !lucky && !matchSeen &&
+            (now - emptyFrom >= 2000L || now - quietFrom >= 6000L || now - openFrom >= 8000L)) kind = BallTypes.Practice.OTHER
         if (kind != BallTypes.Practice.NONE) {
             practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now; practiceBy = kind
             if (practiceRun >= 3) practiceOn = true
         } else {
             practiceRun = 0
-            // «اللاعب الأول / اللاعب الثاني»: صورة الثاني ليست خصماً، وما يُسقط الإثبات عملات أو دردشة بلا الاسمين. غيرها: يُسقطه ظهور خصم
-            val lost = when (practiceBy) {
-                BallTypes.Practice.NAMES -> now - practiceProofAt > 1500L && BallTypes.isOnline(f, sg)
-                BallTypes.Practice.LOCAL -> BallTypes.isOnline(f, sg)
-                else -> rival
-            }
-            if (lost || now - practiceProofAt > 12000L) practiceOn = false
+            // الاسمان قد يغيبان لحظة (عصا فوقهما) ومعهما شريط مباراة كامل
+            if (lucky || now - practiceProofAt > 12000L || (match && (practiceBy != BallTypes.Practice.NAMES || now - practiceProofAt > 1500L))) practiceOn = false
         }
     }
 
@@ -924,7 +935,7 @@ class ChetoEngine {
         val sure = turnKnown && now - turnNewAt > 2000L && (hudPend == null || hudPend == hud?.group)
         if (begins || now - hudAt >= (if (sure) 400L else 40L)) {
             hudAt = now
-            val solo = BallTypes.isSolo(f, sg) || (BallTypes.noOpponent(f, sg) && BallTypes.readRow(f, sg) == null)
+            val solo = BallTypes.isSolo(f, sg) || (BallTypes.signs(f, sg) == 0 && BallTypes.badSlots(f, sg) >= 12 && BallTypes.readRow(f, sg) == null)
             val h = if (solo) null else BallTypes.readHud(f, sg)
             val grp = h?.group
             val nine = if (solo || grp != null) null else BallTypes.readRow(f, sg)

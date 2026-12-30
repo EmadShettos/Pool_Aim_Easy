@@ -308,24 +308,30 @@ object BallTypes {
     }
 
     /**
-     * طاولة تدريب، أي لا خصم حقيقي فيها. يكفي واحد من هذه:
+     * إثبات فوري أنها طاولة تدريب:
      * SOLO: وحدك، ومعك الأزرار الزرقاء أعلى اليمين (تعديل، مشاركة، تنزيل). زر «إعادة محاولة الضربة» البرتقالي لا يُعتمد عليه.
-     * NAMES: الاسمان «اللاعب الأول» و«اللاعب الثاني» معاً. يكفيان وحدهما، ولو ظهرت عملات أو دردشة: ليسا اسمي لاعبين حقيقيين.
+     * NAMES: الاسمان «اللاعب الأول» و«اللاعب الثاني» معاً. يكفيان وحدهما، ولو ظهر شريط المباراة كله: ليسا اسمي لاعبين حقيقيين.
      * LOCAL: الصورتان الافتراضيتان بلا عملات ولا دردشة (لأي لغة للعبة).
-     * ALONE: لا خصم: مكان صورته أعلى الشاشة فارغ، سواء ظهرت صورتي واسمي أو لا.
-     * القاعدة إثبات لا استنتاج: خصم باسم آخر وصورة أخرى قد يكون لاعباً حقيقياً، فليست تدريباً.
+     * OTHER: ليس فيها شريط المباراة الحقيقية (يقرره المحرك مع الوقت، انظر signs).
      */
-    enum class Practice { NONE, SOLO, LOCAL, NAMES, ALONE }
+    enum class Practice { NONE, SOLO, LOCAL, NAMES, OTHER }
 
     fun practice(f: RgbFrame, g: TableGeom): Practice = when {
         isSolo(f, g) -> Practice.SOLO
         isLocal(f, g) -> Practice.LOCAL
         areNames(f, g) -> Practice.NAMES
-        noOpponent(f, g) -> Practice.ALONE
         else -> Practice.NONE
     }
 
-    fun isPractice(f: RgbFrame, g: TableGeom): Boolean = practice(f, g) != Practice.NONE
+    /**
+     * عناصر شريط المباراة الحقيقية الظاهرة الآن. مكانها ثابت في كل الطاولات، ويتغير فيها الاسم والصورة والمبلغ فقط.
+     * المباراة الحقيقية: خصم (RIVAL) ومعه واحد على الأقل من الباقي. لا تُشترط كلها معاً: من إعدادات اللعبة يمكن إطفاء الدردشة، وقد يغطي شيء أحدها.
+     */
+    const val COINS = 1; const val MUTE = 2; const val CHAT = 4; const val LIKE = 8; const val RIVAL = 16
+
+    fun signs(f: RgbFrame, g: TableGeom): Int = onlineSigns(f, g) or (if (hasOpponent(f, g)) RIVAL else 0)
+
+    fun isMatch(signs: Int): Boolean = signs and RIVAL != 0 && signs != RIVAL
 
     /** لون خلفية الشريط العلوي كما هو على هذه الشاشة، فلا يهم لون الطاولة ولا شكلها */
     private class Back(val f: RgbFrame, val g: TableGeom) {
@@ -366,23 +372,21 @@ object BallTypes {
         return n >= 3
     }
 
-    /**
-     * لا خصم: مكان صورته خلفية فارغة فعلاً (لا مغطى)، ومكان خاناته كذلك. يكفي هذا وحده: لا يهم ظهور صورتي أو العملات أو غيرها.
-     * (زر «إعادة محاولة الضربة» تحت الخط المقروء.)
-     */
-    fun noOpponent(f: RgbFrame, g: TableGeom): Boolean {
-        if (isLuckyShot(f, g)) return false
-        val k = Back(f, g)
-        return k.known && rivalSlots(f, g, k) <= 1 && k.share(17.5, 42.0, -104.5, -104.5) >= 0.75 && k.share(17.5, 42.0, -103.3, -103.3) >= 0.75 && k.share(17.5, 42.0, -102.2, -102.2) >= 0.75 &&
-            k.share(17.5, 42.0, -81.0, -81.0) >= 0.6 // الضلع الأسفل من إطار الصورة، تحت الأزرار
-    }
+    // شعار «Lucky Shot» وسط الأعلى (سطوعه): a الأغمق
+    private val luckyLogo = arrayOf(
+        "ddddddddddddddddddddddddddddddd", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "ilmmiglmmmffimmmmihmmmkglmmmmmm",
+        "lfggljfggdklgfjjfipegghmegohggf", "kijkjlejjepemjjkjndgjjegnkmekjk", "kotsjlettgdtstnotsgittarstghctt",
+        "krzxjlezzgmzzkbckecjzzpzzkengoz", "kputjleuugquvcmnekojuuuuscmhmbs", "kklljlellfllmdkknonhlllllinghif",
+        "cijjeghiichjjlfeljggjjhkjjdkgle", "idtttttttbbpttttttnjttaettugjig", "janzzyrhinpngogvzuejzzcbkzzjljg",
+        "dpddcpwsrrssrwrkecpeddhstdddgjh", "jlngvrsqsvvtrzrnkmkljarrvlhingm", "ffmnttyjdcusvvtkhomiktsusvmhfef",
+        "demntvuwwqmpdtuwwdsvuxxuvhhiedd", "dejhnvvttuuvguvutqtutvtuuvumfdd", "ddgnqwsrsztutvtvtvststptsskledd",
+        "ddfmvrsssstrktrrutuvujgktohgedd", "ddekemsuvupgmgeifeiiknjmlmheddd", "ddeflligggkmijmikkihgfffgfedddd",
+        "dddeefggggffeeeeeeeeeddddeddddd", "ddddddddddddddddddddddddddddddd", "ddddddddddddddddddddddddddddddd",
+        "dddddddddddddddcddddddcddddddcd"
+    )
 
-    /** «Lucky Shot»: زر الرجوع الأحمر مكان القائمة الخضراء. المطلوب فيها إيقاف كرة على هدف لا إدخالها، فالاقتراح لا يصلح لها */
-    private fun isLuckyShot(f: RgbFrame, g: TableGeom): Boolean {
-        var red = 0
-        for (i in 0..12) for (j in 0..12) { val c = at(f, g, -184.0 + i, -103.0 + j); if (c >= 0 && ((c shr 16) and 255) > 140 && ((c shr 8) and 255) < 60 && (c and 255) < 60) red++ }
-        return red >= 169 * 0.4
-    }
+    /** «Lucky Shot»: المطلوب فيها إيقاف كرة على هدف لا إدخالها، فالتسديد التلقائي يضيع المحاولة */
+    fun isLuckyShot(f: RgbFrame, g: TableGeom): Boolean = likeShape(f, g, -15.0, -104.0, 1.0, luckyLogo) >= 0.5
 
     // شكل الاسمين كما تكتبهما اللعبة (متوسط تسجيلات كثيرة، مضيئاً ومعتماً): a الأغمق
     private val nameOne = arrayOf(
@@ -403,10 +407,12 @@ object BallTypes {
     )
 
     /** تشابه مكان الاسم مع شكله المعروف (‎-1 إلى 1)، أياً كان سطوعه: الاسم يعتم في دور الآخر */
-    private fun likeName(f: RgbFrame, g: TableGeom, x0: Double, shape: Array<String>): Double {
+    private fun likeName(f: RgbFrame, g: TableGeom, x0: Double, shape: Array<String>): Double = likeShape(f, g, x0, -98.0, 0.5, shape)
+
+    private fun likeShape(f: RgbFrame, g: TableGeom, x0: Double, y0: Double, step: Double, shape: Array<String>): Double {
         val n = shape.size * shape[0].length; val v = DoubleArray(n); val w = DoubleArray(n); var k = 0
         for (r in shape.indices) for (c in shape[0].indices) {
-            val px = g.cx + (x0 + c * 0.5) * g.scale; val py = g.cy + (-98.0 + r * 0.5) * g.scale
+            val px = g.cx + (x0 + c * step) * g.scale; val py = g.cy + (y0 + r * step) * g.scale
             val ix = px.roundToInt(); val iy = py.roundToInt()
             if (ix < 1 || iy < 1 || ix >= f.w - 1 || iy >= f.h - 1) return 0.0
             var a = 0; var b = 0; var d = 0
@@ -483,8 +489,8 @@ object BallTypes {
         return false
     }
 
-    /** مباراة على الإنترنت يقيناً: رهان بالعملات الذهبية بين اللاعبين، أو فقاعة الدردشة */
-    fun isOnline(f: RgbFrame, g: TableGeom): Boolean {
+    /** ما لا يظهر إلا في اللعب على الإنترنت: الرهان الذهبي، زر كتم الخصم، فقاعة دردشتي، زر الإعجاب */
+    private fun onlineSigns(f: RgbFrame, g: TableGeom): Int {
         fun share(x0: Double, x1: Double, y0: Double, y1: Double, test: (Int, Int, Int) -> Boolean): Double {
             var on = 0
             for (i in 0..15) for (j in 0..15) {
@@ -493,14 +499,18 @@ object BallTypes {
             }
             return on / 256.0
         }
-        // (زر «إعادة محاولة الضربة» البرتقالي في طاولة التدريب يبدأ بعد 4.9)
         val gold = { r: Int, q: Int, b: Int -> r > 160 && q > 110 && b < 95 }
-        return share(-10.4, 3.6, -102.4, -82.4, gold) >= 0.09 ||
-            share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } >= 0.15 ||
-            // فقاعة دردشتي الذهبية، وزر الإعجاب (إبهام أصفر على أزرق)
-            share(-95.2, -87.8, -105.9, -100.6, gold) >= 0.3 ||
-            (share(117.0, 129.0, -104.5, -92.5, gold) >= 0.12 && share(117.0, 129.0, -104.5, -92.5) { r, q, b -> b > 150 && b - r > 80 && b - q > 40 } >= 0.25)
+        var m = 0
+        // (زر «إعادة محاولة الضربة» البرتقالي في طاولة التدريب يبدأ بعد 4.9)
+        if (share(-10.4, 3.6, -102.4, -82.4, gold) >= 0.09) m = m or COINS
+        if (share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } >= 0.15) m = m or MUTE
+        if (share(-95.2, -87.8, -105.9, -100.6, gold) >= 0.3) m = m or CHAT
+        // إبهام أصفر على أزرق
+        if (share(117.0, 129.0, -104.5, -92.5, gold) >= 0.12 && share(117.0, 129.0, -104.5, -92.5) { r, q, b -> b > 150 && b - r > 80 && b - q > 40 } >= 0.25) m = m or LIKE
+        return m
     }
+
+    fun isOnline(f: RgbFrame, g: TableGeom): Boolean = onlineSigns(f, g) != 0
 
     // الصورة الافتراضية (ظل رأس أزرق وعلامة استفهام): L فاتح، D ظل، . حافة أو علامة الاستفهام
     private val silhouette = arrayOf(
