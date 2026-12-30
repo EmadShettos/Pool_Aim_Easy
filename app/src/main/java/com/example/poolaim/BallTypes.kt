@@ -103,11 +103,14 @@ object BallTypes {
     }
 
     /** عدد الخانات الـ14 التي ليست خانات: كلها تقريباً في طاولة التدريب، وواحدة أو اثنتان حين تمر العصا فوقها */
-    fun badSlots(f: RgbFrame, g: TableGeom): Int {
+    fun badSlots(f: RgbFrame, g: TableGeom): Int = badSlots(f, g, -1) + badSlots(f, g, 1)
+
+    /** خانات جهة واحدة: ‎-1 يساراً (أنا)، 1 يميناً (الخصم) */
+    private fun badSlots(f: RgbFrame, g: TableGeom, s: Int): Int {
         val r = SLOT_R * g.scale; val y = g.pxY(SLOT_Y)
-        if (y - r < 0) return 14
+        if (y - r < 0) return 7
         var bad = 0
-        for (s in intArrayOf(-1, 1)) for (k in 0 until 7) {
+        for (k in 0 until 7) {
             val x = g.pxX(s * (SLOT_X - SLOT_STEP * k))
             if (x - r < 0 || x + r >= f.w || slot(f, x, y, r) == null) bad++
         }
@@ -313,15 +316,17 @@ object BallTypes {
      * ALONE: وحدك، صورتك واسمك فقط: لا صورة خصم ولا مربع بين الصورتين.
      * NAMES: الاسمان «اللاعب الأول» و«اللاعب الثاني» معاً. يكفيان وحدهما، ولو ظهرت عملات أو دردشة: ليسا اسمي لاعبين حقيقيين.
      * LOCAL: الصورتان الافتراضيتان بلا عملات ولا دردشة (لأي لغة للعبة).
+     * FREE: لا يظهر أعلى الطاولة أي شيء من شريط المباراة الحقيقية، ولو لم تظهر صورتي ولا اسمي.
      * القاعدة إثبات لا استنتاج: خصم باسم آخر وصورة أخرى قد يكون لاعباً حقيقياً، فليست تدريباً.
      */
-    enum class Practice { NONE, SOLO, LOCAL, NAMES, ALONE }
+    enum class Practice { NONE, SOLO, LOCAL, NAMES, ALONE, FREE }
 
     fun practice(f: RgbFrame, g: TableGeom): Practice = when {
         isSolo(f, g) -> Practice.SOLO
         isLocal(f, g) -> Practice.LOCAL
         isAlone(f, g) -> Practice.ALONE
         areNames(f, g) -> Practice.NAMES
+        isFree(f, g) -> Practice.FREE
         else -> Practice.NONE
     }
 
@@ -340,12 +345,41 @@ object BallTypes {
         fun empty(c: Int) = abs(((c shr 16) and 255) - r) <= 16 && abs(((c shr 8) and 255) - q) <= 16 && abs((c and 255) - b) <= 16
         fun share(x0: Double, x1: Double): Double { var on = 0; for (i in 0..30) for (y in doubleArrayOf(-102.2, -101.4)) if (empty(at(f, g, x0 + (x1 - x0) * i / 30, y))) on++; return on / 62.0 }
         if (share(20.5, 39.0) < 0.75 || share(-9.0, 9.0) < 0.75 || row.count { empty(it) } < row.size * 0.88) return false
-        // بداية مباراة قبل ظهور صورة الخصم: عملاتها ظاهرة
-        if (isOnline(f, g)) return false
+        // بداية مباراة قبل ظهور صورة الخصم: عملاتها أو خاناته ظاهرة
+        if (isOnline(f, g) || badSlots(f, g, 1) < 6) return false
         // صورتي في مكانها: الشريط ظاهر فعلاً
         var pic = 0
         for (i in 0..12) for (j in 0..12) if (!empty(at(f, g, -36.5 + 14.0 * i / 12, -99.5 + 14.0 * j / 12))) pic++
         return pic >= 169 * 0.55
+    }
+
+    /**
+     * طاولة بلا لاعبين: كل أماكن شريط المباراة الثابتة فارغة (الفقاعتان، المربع الأوسط، صورة الخصم، زر الإعجاب، خانات الكرات).
+     * وجود واحد منها يكفي للمنع: المباراة الحقيقية قد لا تعرض عملات (بطولة أو صديق)، أو قد يغطي إشعارٌ بعض شريطها.
+     */
+    fun isFree(f: RgbFrame, g: TableGeom): Boolean {
+        if (isOnline(f, g) || isLuckyShot(f, g) || badSlots(f, g) < 12) return false
+        val ys = doubleArrayOf(-102.2, -101.4)
+        // الشريط كله عدا مكان صورتي، من الفقاعة يساراً إلى زر الإعجاب يميناً
+        val xs = (0..230).map { -98.0 + it }.filter { it < -43.5 || it > -15.5 }
+        val row = ArrayList<Int>(xs.size * 2)
+        for (x in xs) for (y in ys) { val c = at(f, g, x, y); if (c < 0) return false; row.add(c) }
+        fun mid(shift: Int) = row.map { (it shr shift) and 255 }.sorted()[row.size / 2]
+        val r = mid(16); val q = mid(8); val b = mid(0)
+        fun empty(c: Int) = c >= 0 && abs(((c shr 16) and 255) - r) <= 16 && abs(((c shr 8) and 255) - q) <= 16 && abs((c and 255) - b) <= 16
+        fun share(x0: Double, x1: Double): Double { var on = 0; for (i in 0..30) for (y in ys) if (empty(at(f, g, x0 + (x1 - x0) * i / 30, y))) on++; return on / 62.0 }
+        if (share(18.5, 41.0) < 0.75 || share(-12.0, 12.0) < 0.75 || share(-95.5, -87.5) < 0.75 || share(88.0, 96.0) < 0.75 || share(117.0, 129.0) < 0.75) return false
+        if (row.count { empty(it) } < row.size * 0.9) return false
+        // اللون نفسه عند طرفي الشاشة: إشعار فوق وسط الشريط ليس شريطاً فارغاً
+        val far = doubleArrayOf(-158.0, -152.0, -146.0, -140.0, 140.0, 146.0, 152.0, 158.0).map { at(f, g, it, -102.2) }.filter { it >= 0 }
+        return far.isEmpty() || far.count { empty(it) } * 2 >= far.size
+    }
+
+    /** «Lucky Shot»: زر الرجوع الأحمر مكان القائمة الخضراء. المطلوب فيها إيقاف كرة على هدف لا إدخالها، فالاقتراح لا يصلح لها */
+    private fun isLuckyShot(f: RgbFrame, g: TableGeom): Boolean {
+        var red = 0
+        for (i in 0..12) for (j in 0..12) { val c = at(f, g, -184.0 + i, -103.0 + j); if (c >= 0 && ((c shr 16) and 255) > 140 && ((c shr 8) and 255) < 60 && (c and 255) < 60) red++ }
+        return red >= 169 * 0.4
     }
 
     // شكل الاسمين كما تكتبهما اللعبة (متوسط تسجيلات كثيرة، مضيئاً ومعتماً): a الأغمق
@@ -458,8 +492,12 @@ object BallTypes {
             return on / 256.0
         }
         // (زر «إعادة محاولة الضربة» البرتقالي في طاولة التدريب يبدأ بعد 4.9)
-        return share(-10.4, 3.6, -102.4, -82.4) { r, q, b -> r > 160 && q > 110 && b < 95 } >= 0.09 ||
-            share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } >= 0.15
+        val gold = { r: Int, q: Int, b: Int -> r > 160 && q > 110 && b < 95 }
+        return share(-10.4, 3.6, -102.4, -82.4, gold) >= 0.09 ||
+            share(88.0, 95.9, -105.9, -100.6) { r, q, b -> min(r, min(q, b)) > 160 } >= 0.15 ||
+            // فقاعة دردشتي الذهبية، وزر الإعجاب (إبهام أصفر على أزرق)
+            share(-95.2, -87.8, -105.9, -100.6, gold) >= 0.3 ||
+            (share(117.0, 129.0, -104.5, -92.5, gold) >= 0.12 && share(117.0, 129.0, -104.5, -92.5) { r, q, b -> b > 150 && b - r > 80 && b - q > 40 } >= 0.25)
     }
 
     // الصورة الافتراضية (ظل رأس أزرق وعلامة استفهام): L فاتح، D ظل، . حافة أو علامة الاستفهام
