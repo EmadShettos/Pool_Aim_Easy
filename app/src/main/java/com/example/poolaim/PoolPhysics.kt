@@ -586,8 +586,11 @@ object PoolPhysics {
 
     // ================= محاكاة كل الكرات (الوضع التلقائي) =================
 
-    /** مسار كرة واحدة: أضلاع متصلة (x0,y0,x1,y1,...) تنتهي عند كل اصطدام، وموضع الاستقرار، والجيب (-1 = لم تدخل). */
-    class BallPath(val index: Int, val legs: List<DoubleArray>, val endX: Double, val endY: Double, val pocket: Int, val moved: Boolean)
+    /**
+     * مسار كرة واحدة: أضلاع متصلة (x0,y0,x1,y1,...) تنتهي عند كل اصطدام، وموضع الاستقرار، والجيب (-1 = لم تدخل).
+     * open: المسار مقطوع والكرة ما زالت تتحرك (فآخره ليس مكان توقفها).
+     */
+    class BallPath(val index: Int, val legs: List<DoubleArray>, val endX: Double, val endY: Double, val pocket: Int, val moved: Boolean, val open: Boolean = false)
 
     /**
      * نتيجة محاكاة الضربة لكل الكرات.
@@ -883,7 +886,7 @@ object PoolPhysics {
             val b = balls[i]
             if (started[i] && b.on) recs[i].add(b.x, b.y, true)
             recs[i].close()
-            paths.add(BallPath(i, recs[i].legs, b.x, b.y, if (b.on) -1 else b.pocket, started[i]))
+            paths.add(BallPath(i, recs[i].legs, b.x, b.y, if (b.on) -1 else b.pocket, started[i], b.on && b.moving()))
         }
         return Prediction(paths, firstHit, ghostX, ghostY, t)
     }

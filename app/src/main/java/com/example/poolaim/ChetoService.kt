@@ -1298,7 +1298,22 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
             if (!pathDash.isEmpty) c.drawPath(pathDash, lineDash)
             // مكان توقف الكرة: حلقة بحجم الكرة؛ أو حلقة كبيرة حول الجيب إن دخلته (متقطعة إن لم يكن مضموناً)
             val sure = trustPx >= walked
-            c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, if (sure) ring else ringDash)
+            val last = if (p.open) p.legs.lastOrNull { it.size >= 4 } else null
+            if (last == null) c.drawCircle(px(p.endX), py(p.endY), if (p.pocket < 0) rPx else rPx * 1.6f, if (sure) ring else ringDash)
+            else {
+                // ضربة البداية: الكرة تكمل بعد هنا إلى مكان غير مضمون. رأس سهم، لا حلقة توقف
+                val m = last.size
+                val ex = px(last[m - 2]); val ey = py(last[m - 1]); val dx = ex - px(last[m - 4]); val dy = ey - py(last[m - 3])
+                val d = hypot(dx, dy)
+                if (d > 0f && walked > skip) {
+                    val tx = dx / d; val ty = dy / d; val hs = rPx * 0.55f
+                    path.reset()
+                    path.moveTo(ex - (tx + ty) * hs, ey - (ty - tx) * hs)
+                    path.lineTo(ex, ey)
+                    path.lineTo(ex - (tx - ty) * hs, ey - (ty + tx) * hs)
+                    c.drawPath(path, line)
+                }
+            }
         }
         // الاتجاه المقترح: دائرة موضع البيضاء عند التلامس، وسهم يبيّن إلى أين تُدار العصا
         if (hint != null && !hint.to.isNaN()) {

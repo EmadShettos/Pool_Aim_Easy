@@ -2902,16 +2902,19 @@ object TableVision {
         // فلا تخدعنا أي دائرة بيضاء أخرى مرسومة على الطاولة.
         // كرة مخططة غطاؤها الأبيض نحونا تُقرأ «أشد بياضاً» من البيضاء حين تغطيها الدائرة أو العصا. حافتها ملوّنة دائماً، وحافة
         // البيضاء لا: إن وُجدت كرة بيضاء الحافة فالملوّنة ليست البيضاء، والبيضاء الحافة تُجرَّب وإن كانت أقل بياضاً من غيرها
-        coveredCue(f, g, balls)?.let { (c, rg) ->
+        // وضع البداية: البيضاء خارج المثلث حتماً (كانت السوداء وسطه تُؤخذ مكانها حين تغطي يد اللعبة البيضاء، ثم يبقى الخطأ)
+        val rack = BreakShot.find(DoubleArray(balls.size) { g.tX(balls[it].x) }, DoubleArray(balls.size) { g.tY(balls[it].y) })
+        fun racked(b: SeenBall): Boolean = rack != null && balls.indexOfFirst { it === b }.let { it >= 0 && rack.slot[it] >= 0 }
+        coveredCue(f, g, balls)?.takeIf { !racked(it.first) }?.let { (c, rg) ->
             val o = ringTouches(g, rg, c, balls)
             val a = o?.let { touchAim(f, g, c, rg, it, null, true) { x, y -> balls.any { b -> b !== c && hypot(b.x - x, b.y - y) < g.ballR * 1.15 } } } ?: redAim(g, c, rg)
             return Scene(g, withoutGhost(balls, a, c, g), c, a)
         }
         val rims = balls.map { if (it.white >= 0.25) rimColor(f, g, it.x, it.y) else 1.0 }
         fun rim(b: SeenBall) = rims[balls.indexOfFirst { it === b }]
-        val pure = balls.filter { it.white >= 0.4 && rim(it) <= CLEAN_RIM }.sortedByDescending { it.white }.take(3)
+        val pure = balls.filter { it.white >= 0.4 && !racked(it) && rim(it) <= CLEAN_RIM }.sortedByDescending { it.white }.take(3)
         fun striped(b: SeenBall): Boolean = pure.isNotEmpty() && rim(b) >= COLOR_RIM
-        val top = balls.filter { it.white >= 0.45 }.sortedByDescending { it.white }.take(3).filter { !striped(it) }
+        val top = balls.filter { it.white >= 0.45 && !racked(it) }.sortedByDescending { it.white }.take(3).filter { !striped(it) }
         val whites0 = (top + pure.filter { b -> top.none { it === b } }).sortedByDescending { it.white }
         val whites = whites0.map { refineCueCenter(f, g, it) }
         var cue: SeenBall? = whites.firstOrNull()
@@ -2953,7 +2956,7 @@ object TableVision {
         // (كانت تُختار كرة مخططة «بيضاء» فلا يُقرأ التصويب ثوانٍ في بداية دورك)
         var extraOrig: SeenBall? = null
         if (aim == null) {
-            val more = balls.filter { it.white >= 0.25 && !striped(it) && whites0.none { w -> w === it } }.sortedByDescending { it.white }.take(4)
+            val more = balls.filter { it.white >= 0.25 && !racked(it) && !striped(it) && whites0.none { w -> w === it } }.sortedByDescending { it.white }.take(4)
             for (c0 in more) {
                 val c = refineCueCenter(f, g, c0)
                 // خط اللعبة كاملاً فقط (لا قراءة من العصا ولا خط قصير): كرة مخططة بجانب خط ما قد تُقرأ «بيضاء» خطأً

@@ -107,6 +107,9 @@ class ChetoEngine {
 
         /** نصف قطر الكرة (بكسل) الذي قيست عنده الإزاحات التالية */
         private const val REF_R = 17.48
+        /** حساب الكسرة: أقل عينات قبل أول عرض، ثم الوقت المسموح في كل صورة (نانو ثانية) */
+        private const val CAST_FIRST = 8
+        private const val CAST_NS = 20_000_000L
 
         /** إزاحة صورة الكرة عن خطوط اللعبة (بكسل): وسيط 1169 تلامساً في 22 تسجيلاً، نفسها لكل الألوان والمواضع */
         private const val BALL_DX = 0.74
@@ -1578,7 +1581,18 @@ class ChetoEngine {
             (sNorm.isNaN() != simNorm.isNaN()) || (!sNorm.isNaN() && abs(angDiff(sNorm, simNorm)) >= rad(0.08)) ||
             // قرب أقصى سحب يغيّر فرق صغير في السحب السرعة كثيراً (0.998 بدل 1 = 5%): المقارنة بالسرعة أيضاً
             abs(pull - simPull) >= 0.004 || abs(v0 - simV0) >= effectivePower * 0.015 || abs(effectivePower - simPower) >= 0.5
-        if (!changed) return keep
+        // كسرة تُحسب على دفعات: نكمل ولو لم يتغير شيء
+        val casting = cast?.done == false && breakNow()
+        // إزاحة المثلث تُقرأ خمس مرات. إن غيّرت قراءة جديدة الوسيط نبدأ الحساب من جديد
+        val moved = cast != null && breakNow() && castRack?.let { readRack(f, lineGeom(geo, f.w, f.h), it) } == true
+        val fresh = changed || moved
+        if (!fresh && !casting) return keep
+        if (!fresh) {
+            val c0 = cast!!; val was = c0.size
+            c0.run(1, CAST_NS)
+            // إعادة الرسم عند 16 و32 ونهاية العينات فقط
+            if (!c0.done && was / 16 == c0.size / 16) return keep
+        }
         forceSim = false
         simN = n; simCx = cue.x; simCy = cue.y; simObj = sObj; simAng = sAng; simNorm = sNorm; simPull = pull; simPower = effectivePower; simV0 = v0; simCush = sCush; simBank = bank; simGx = sGx; simGy = sGy
         simSpinT = spTop; simSpinS = spSide
@@ -1618,10 +1632,20 @@ class ChetoEngine {
             }
         }
         if (suggest) { simXs = xs; simYs = ys }
-        val pr = PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
+        // ضربة البداية: شكل المثلث المعروف مكان القراءة، والجزء المضمون من المسارات فقط (BreakShot)
+        val rack = if (sCush || sTouch || bank) null else BreakShot.find(xs, ys, true)?.takeIf { it.slot[cueIdx] < 0 && (it.full || (castBalls === balls && castRack?.hidden.contentEquals(it.hidden)) || BreakShot.confirm(f, sg, it)) }
+        if (rack == null) { cast = null; castRack = null; castBalls = null; rackAt = null; rackShift.clear() }
+        else if (fresh || cast == null) {
+            castRack = rack; castBalls = balls
+            if (!moved) readRack(f, sg, rack)
+            val sh = rackAt ?: BreakShot.NOMINAL
+            cast = BreakShot.Cast(rack, cueIdx, BreakShot.cueX(xs[cueIdx]), BreakShot.cueY(ys[cueIdx]), sh[0], sh[1],
+                BreakShot.trueAngle(sAng), v0, spTop, spSide, pull < 0.995, rackAt != null).also { it.run(CAST_FIRST, CAST_NS) }
+        }
+        val pr = cast?.result() ?: PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
-        if (!markUncertain) {
+        if (!markUncertain || cast != null) {
             trustArr = DoubleArray(0)
         } else if (trustArr.size != n || !pullingNow || now - trustAt >= 150L) {
             val d = rad(0.1)
@@ -1700,6 +1724,33 @@ class ChetoEngine {
         val frame = Frame(sg, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
+    }
+
+    // ---------- ضربة البداية ----------
+
+    private var cast: BreakShot.Cast? = null
+    private var castRack: BreakShot.Rack? = null
+    /** قائمة الكرات التي أُثبت عليها المثلث: ما دامت هي نفسها لا يُعاد الإثبات */
+    private var castBalls: List<SeenBall>? = null
+    /** قراءات إزاحة المثلث في هذه اللعبة، ووسيطها */
+    private val rackShift = ArrayList<DoubleArray>(5)
+    private var rackAt: DoubleArray? = null
+
+    private fun breakNow(): Boolean = balls.size == simN && cueIdx >= 0 && frozen == null
+
+    /** يضيف قراءة لإزاحة المثلث. true = تغيّر الوسيط بقدر يغيّر الكسرة */
+    private fun readRack(f: RgbFrame, sg: TableGeom, rack: BreakShot.Rack): Boolean {
+        if (rackShift.size >= 5) return false
+        val s = BreakShot.shift(f, sg, rack)
+        if (s != null) {
+            // مثلث جديد (لعبة أخرى): نبدأ من جديد
+            rackShift.lastOrNull()?.let { if (hypot(it[0] - s[0], it[1] - s[1]) > 0.03) rackShift.clear() }
+            rackShift.add(s)
+        }
+        val old = rackAt
+        rackAt = if (rackShift.isEmpty()) null else DoubleArray(2) { k -> val a = rackShift.map { it[k] }.sorted(); (a[(a.size - 1) / 2] + a[a.size / 2]) / 2 }
+        val now = rackAt
+        return (old == null) != (now == null) || (old != null && now != null && hypot(old[0] - now[0], old[1] - now[1]) > 0.004)
     }
 
     /** أول نقطة على المسار (بكسلات، طول على المسار) تبتعد فيها عن كل خطوط اللعبة ودائرتها أكثر من 0.9 نصف قطر */
