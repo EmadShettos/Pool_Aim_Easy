@@ -704,10 +704,10 @@ class ChetoEngine {
     private var practiceProofAt = 0L
     /** ثبت أنها طاولة تدريب، وما زالت الطاولة نفسها ظاهرة */
     private var practiceOn = false
-    /** آخر إثبات كان بالاسمين «اللاعب الأول / اللاعب الثاني» */
-    private var practiceNames = false
-    /** آخر علامة مباراة حقيقية على هذه الطاولة، وبداية رؤية الشريط العلوي فارغاً بلا انقطاع */
-    private var matchSignAt = 0L
+    /** نوع آخر إثبات */
+    private var practiceBy = BallTypes.Practice.NONE
+    /** ظهر خصم على هذه الطاولة، وبداية رؤية مكانه فارغاً بلا انقطاع */
+    private var rivalSeen = false
     private var freeFrom = 0L
     private var tableGoneAt = 0L
 
@@ -720,27 +720,31 @@ class ChetoEngine {
         if (g == null || !suggest || (feltBase > 0 && TableVision.feltBrightness(f, g) < feltBase * 0.3)) {
             if (tableGoneAt == 0L) tableGoneAt = now
             practiceRun = 0
-            if (g == null || now - tableGoneAt > 1000L) { practiceOn = false; matchSignAt = 0L; freeFrom = 0L }
+            if (g == null || now - tableGoneAt > 1000L) { practiceOn = false; rivalSeen = false; freeFrom = 0L }
             return
         }
         tableGoneAt = 0L
         val sg = lineGeom(g, f.w, f.h)
         var kind = BallTypes.practice(f, sg)
-        val sign = kind == BallTypes.Practice.NONE && BallTypes.isOnline(f, sg)
-        if (sign) matchSignAt = now
-        // «لا لاعبين» استنتاج من فراغ: يلزم أن يدوم ثانيتين (الشريط يظهر متأخراً لحظة عند بداية المباراة)، وستاً إن ظهرت قبله علامة مباراة على الطاولة نفسها
-        if (kind == BallTypes.Practice.FREE || kind == BallTypes.Practice.ALONE) {
+        val rival = (kind == BallTypes.Practice.NONE || kind == BallTypes.Practice.ALONE) && BallTypes.hasOpponent(f, sg)
+        if (rival) rivalSeen = true
+        if (kind == BallTypes.Practice.ALONE) {
+            // ظهر خصم على هذه الطاولة: يبقى معروفاً ولو غطى شيء صورته بضع ثوانٍ. ويلزم أن يدوم الفراغ لحظة: الشريط قد يظهر بعد الطاولة
             if (freeFrom == 0L) freeFrom = now
-            val wait = if (matchSignAt != 0L) 6000L else if (kind == BallTypes.Practice.FREE) 2000L else 0L
-            if (now - freeFrom < wait) kind = BallTypes.Practice.NONE
+            if (now - freeFrom < (if (rivalSeen) 10000L else if (BallTypes.isOnline(f, sg)) 4000L else 1500L)) kind = BallTypes.Practice.NONE
         } else if (kind == BallTypes.Practice.NONE) freeFrom = 0L
         if (kind != BallTypes.Practice.NONE) {
-            practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now; practiceNames = kind == BallTypes.Practice.NAMES
+            practiceRun = min(practiceRun + 1, 1000); practiceProofAt = now; practiceBy = kind
             if (practiceRun >= 3) practiceOn = true
         } else {
             practiceRun = 0
-            // طاولة أثبتها الاسمان قد تعرض عملات ودردشة: لا تُسقطها هذه العلامات إلا إن غاب الاسمان أكثر من لحظة
-            if (practiceOn && (now - practiceProofAt > 12000L || (sign && (!practiceNames || now - practiceProofAt > 1500L)))) practiceOn = false
+            // «اللاعب الأول / اللاعب الثاني»: صورة الثاني ليست خصماً، وما يُسقط الإثبات عملات أو دردشة بلا الاسمين. غيرها: يُسقطه ظهور خصم
+            val lost = when (practiceBy) {
+                BallTypes.Practice.NAMES -> now - practiceProofAt > 1500L && BallTypes.isOnline(f, sg)
+                BallTypes.Practice.LOCAL -> BallTypes.isOnline(f, sg)
+                else -> rival
+            }
+            if (lost || now - practiceProofAt > 12000L) practiceOn = false
         }
     }
 
@@ -920,7 +924,7 @@ class ChetoEngine {
         val sure = turnKnown && now - turnNewAt > 2000L && (hudPend == null || hudPend == hud?.group)
         if (begins || now - hudAt >= (if (sure) 400L else 40L)) {
             hudAt = now
-            val solo = BallTypes.isSolo(f, sg) || ((BallTypes.isAlone(f, sg) || BallTypes.isFree(f, sg)) && BallTypes.readRow(f, sg) == null)
+            val solo = BallTypes.isSolo(f, sg) || (BallTypes.noOpponent(f, sg) && BallTypes.readRow(f, sg) == null)
             val h = if (solo) null else BallTypes.readHud(f, sg)
             val grp = h?.group
             val nine = if (solo || grp != null) null else BallTypes.readRow(f, sg)
