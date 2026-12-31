@@ -5,6 +5,8 @@
 // النسخة الرسمية دائماً هي الإصدار ذو الوسم "latest"، ونصّه يحمل build=رقم البناء،
 // ورقم الإصدار في التطبيق = 1.0.<رقم البناء> (app/build.gradle.kts).
 
+import { latestFile } from "./mediafire.js";
+
 const REPO = "EmadShettos/Pool_Aim_Easy";
 const FEED_URL = `https://github.com/${REPO}/releases.atom`;
 const API_URL = `https://api.github.com/repos/${REPO}/releases/tags/latest`;
@@ -47,7 +49,21 @@ async function fetchText(url, fetchImpl) {
   return r.text();
 }
 
+// رقم البناء من اسم ملف MediaFire (PoolAimEasy-<build>.apk) — يعمل بعد جعل المستودع خاصاً
+export function buildFromName(name) {
+  const m = String(name || "").match(/-(\d{1,7})\.apk$/i);
+  return m ? Number(m[1]) : null;
+}
+
 async function fetchLatest(fetchImpl) {
+  // المصدر الأساسي: اسم ملف MediaFire (عام، لا يحتاج GitHub)
+  try {
+    const f = await latestFile(fetchImpl);
+    const v = versionFromBuild(buildFromName(f && f.name));
+    if (v) return { version: v, source: "mediafire" };
+  } catch (_) {
+    // نرجع لموجز GitHub (يعمل ما دام المستودع عاماً)
+  }
   try {
     const v = versionFromBuild(buildFromFeed(await fetchText(FEED_URL, fetchImpl)));
     if (v) return { version: v, source: "feed" };
