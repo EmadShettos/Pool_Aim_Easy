@@ -39,8 +39,9 @@ export async function onRequestPost({ request, env }, deps = {}) {
     return json({ ok: false, error: `unauthorized: ${e.message}` }, 401);
   }
 
+  // الوضع upload يحمل ملف APK مُرمّزاً Base64 (~2–3MB)؛ باقي الأوضاع صغيرة
   const len = Number(request.headers.get("Content-Length") || 0);
-  if (len > 2048) return json({ ok: false, error: "body too large" }, 413);
+  if (len > 48 * 1024 * 1024) return json({ ok: false, error: "body too large" }, 413);
   let body;
   try {
     body = await request.json();
@@ -82,7 +83,19 @@ export async function onRequestPost({ request, env }, deps = {}) {
     if (mode === "check") return json({ ok: true, mode, ...(await client.check({ build, keep })) });
     // الرفع دائماً من النسخة الرسمية فقط
     if (body.tag !== "latest") return json({ ok: false, error: "upload only accepts the latest release" }, 400);
-    return json({ ok: true, mode, ...(await client.upload({ tag: "latest", build, keep })) });
+    // يفضّل الملف المُرسَل من البناء (Base64)؛ وإلا يسحبه من GitHub (احتياطي، يعمل ما دام المستودع عاماً)
+    let apk = null;
+    if (typeof body.apkB64 === "string" && body.apkB64) {
+      try {
+        apk = Uint8Array.from(atob(body.apkB64), (c) => c.charCodeAt(0));
+      } catch {
+        return json({ ok: false, error: "invalid apkB64" }, 400);
+      }
+      if (apk.length < 100 * 1024 || apk.length > 48 * 1024 * 1024) {
+        return json({ ok: false, error: "apk size out of range" }, 400);
+      }
+    }
+    return json({ ok: true, mode, ...(await client.upload({ tag: "latest", build, keep, apk })) });
   } catch (e) {
     const fatal = e instanceof MirrorError && e.fatal;
     return json({ ok: false, error: String((e && e.message) || e), fatal }, fatal ? 422 : 502);

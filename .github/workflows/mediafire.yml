@@ -36,6 +36,7 @@ on:
 permissions:
   contents: read
   checks: read
+  actions: read
   id-token: write
 jobs:
   mirror:
@@ -82,6 +83,20 @@ jobs:
             echo "waiting for Cloudflare (${S:-not started})…"; sleep 15
           done
           echo "::warning::Cloudflare did not report a deployment for this commit in 10 minutes; continuing"
+      # عند الرفع: نزّل ملف الـ APK الذي بناه هذا التشغيل ليُرسَل للرافع مباشرة (يعمل حتى لو المستودع خاص).
+      # إن لم يوجد ملف (تشغيل يدوي بلا بناء) يسقط الرافع إلى سحب GitHub (يعمل ما دام المستودع عاماً).
+      - name: Get the built APK (upload only)
+        if: inputs.mode == 'upload'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          if gh run download "$GITHUB_RUN_ID" -n EmadShettosRelease-APK -D apk 2>/dev/null; then
+            f=$(find apk -name '*.apk' | head -n1)
+            if [ -n "$f" ]; then echo "MF_APK=$f" >> "$GITHUB_ENV"; echo "will send $f to the uploader"; fi
+          else
+            echo "no build artifact in this run; uploader will fall back to GitHub (works only while the repo is public)"
+          fi
       - name: Send to MediaFire through Cloudflare
         env:
           # كل الطلبات تذهب إلى الموقع الرسمي، حيث بيانات MediaFire محفوظة (بيئة Production).

@@ -4,11 +4,11 @@
 // المتغيرات: MF_ENDPOINT, MF_MODE (check|upload), MF_TAG (latest|test), MF_BUILD, MF_KEEP (افتراضي 1),
 //            MF_CLEANUP_DELAY_S (افتراضي 360: ينتظر حتى يرى كل الزوار الملف الجديد قبل حذف القديم)
 
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const AUDIENCE = "poolaimeasy-mirror";
-const API_VERSION = 9; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
+const API_VERSION = 10; // يرفعه أي تغيير في دالة Cloudflare حتى ينتظر الفحص نشر النسخة الجديدة
 const IN_CI = process.env.GITHUB_ACTIONS === "true";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(m);
@@ -92,6 +92,21 @@ async function withRetry(fn, label) {
   }
 }
 
+// يقرأ ملف الـ APK الذي بناه سير العمل ويرمّزه Base64 لإرساله للرافع. يعيد null إن لم يوجد ملف محلي.
+export async function readApkB64(env, readFileImpl = readFile) {
+  const path = String(env.MF_APK || "EmadShettos-PoolAim.apk");
+  let buf;
+  try {
+    buf = await readFileImpl(path);
+  } catch {
+    return null; // لا ملف محلي (تشغيل يدوي بلا بناء): يسقط إلى سحب GitHub
+  }
+  if (buf.length < 100 * 1024 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+    throw new CallError(`${path} is not an APK`, { fatal: true });
+  }
+  return buf.toString("base64");
+}
+
 export async function main(env = process.env, deps = {}) {
   const endpoint = String(env.MF_ENDPOINT || "");
   if (!/^https:\/\/[a-z0-9.-]+\.pages\.dev\/api\/mirror$/.test(endpoint) && !env.MF_ALLOW_ANY_ENDPOINT) {
@@ -150,7 +165,9 @@ export async function main(env = process.env, deps = {}) {
     }
 
     if (tag !== "latest") throw new CallError("upload only uses the latest release", { fatal: true });
-    const u = await withRetry(() => call({ mode: "upload", tag, build, keep }), "upload");
+    // البناء يرسل ملف الـ APK مباشرة للرافع (يعمل حتى لو المستودع خاص). إن غاب الملف (تشغيل يدوي بلا بناء) يسقط لسحب GitHub.
+    const apkB64 = await readApkB64(env);
+    const u = await withRetry(() => call({ mode: "upload", tag, build, keep, ...(apkB64 ? { apkB64 } : {}) }), "upload");
     log(`${u.how}: ${u.url}`);
     const lines = ["### MediaFire", `- الملف: [${u.name}](${u.url})`,
       `- العملية: ${{ "already-there": "موجود مسبقاً", uploaded: "رُفع", replaced: "استُبدل" }[u.how] || u.how}`];

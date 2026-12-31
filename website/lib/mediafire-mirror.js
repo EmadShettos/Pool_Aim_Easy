@@ -5,7 +5,7 @@
 import { FOLDER_KEY, pickFile } from "./mediafire.js";
 
 export const REPO = "EmadShettos/Pool_Aim_Easy";
-export const MIRROR_API_VERSION = 9;
+export const MIRROR_API_VERSION = 10;
 const ASSET = "EmadShettos-PoolAim.apk";
 const VER = "1.5";
 const DEFAULT_APP_ID = "42511";
@@ -487,18 +487,28 @@ export function createClient({
       };
     },
 
-    async upload({ tag, build, keep }) {
+    async upload({ tag, build, keep, apk }) {
       const name = apkName(build);
       const folder = await folderInfo();
       const apks = await listApks();
       const existing = apks.find((f) => f.filename === name) || null;
-      const { res, size } = await downloadRelease(tag);
-      if (size && size < 100 * 1024) {
-        await res.body.cancel().catch(() => {});
-        throw new MirrorError("the release file is too small to be an APK", { fatal: true });
+      let buf;
+      if (apk) {
+        // الملف أرسله البناء مباشرة في الطلب — يعمل حتى لو كان المستودع خاصاً
+        buf = apk instanceof Uint8Array ? apk : new Uint8Array(apk);
+        if (buf.length < 100 * 1024 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+          throw new MirrorError("the uploaded file does not look like an APK", { fatal: true });
+        }
+      } else {
+        // احتياطي: سحب النسخة الرسمية من GitHub — يعمل فقط ما دام المستودع عاماً
+        const { res, size } = await downloadRelease(tag);
+        if (size && size < 100 * 1024) {
+          await res.body.cancel().catch(() => {});
+          throw new MirrorError("the release file is too small to be an APK", { fatal: true });
+        }
+        buf = await readApk(res);
       }
       let quickkey, how;
-      const buf = await readApk(res);
       const key = await uploadSimple(buf, name, existing ? "replace" : "keep");
       try {
         quickkey = await pollUpload(key);
