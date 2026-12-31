@@ -1583,8 +1583,8 @@ class ChetoEngine {
             abs(pull - simPull) >= 0.004 || abs(v0 - simV0) >= effectivePower * 0.015 || abs(effectivePower - simPower) >= 0.5
         // كسرة تُحسب على دفعات: نكمل ولو لم يتغير شيء
         val casting = cast?.done == false && breakNow()
-        // إزاحة المثلث تُقرأ خمس مرات. إن غيّرت قراءة جديدة الوسيط نبدأ الحساب من جديد
-        val moved = cast != null && breakNow() && castRack?.let { readRack(f, lineGeom(geo, f.w, f.h), it) } == true
+        // مواضع كرات البداية تُقرأ مرة بعد مرة. إن غيّرت قراءة جديدة وسيطها نبدأ الحساب من جديد
+        val moved = cast != null && breakNow() && castRack?.let { eye.look(f, lineGeom(geo, f.w, f.h), it, now) } == true
         val fresh = changed || moved
         if (!fresh && !casting) return keep
         if (!fresh) {
@@ -1634,13 +1634,14 @@ class ChetoEngine {
         if (suggest) { simXs = xs; simYs = ys }
         // ضربة البداية: شكل المثلث المعروف مكان القراءة، والجزء المضمون من المسارات فقط (BreakShot)
         val rack = if (sCush || sTouch || bank) null else BreakShot.find(xs, ys, true)?.takeIf { it.slot[cueIdx] < 0 && (it.full || (castBalls === balls && castRack?.hidden.contentEquals(it.hidden)) || BreakShot.confirm(f, sg, it)) }
-        if (rack == null) { cast = null; castRack = null; castBalls = null; rackAt = null; rackShift.clear() }
+        if (rack == null) { cast = null; castRack = null; castBalls = null; eye.clear() }
         else if (fresh || cast == null) {
             castRack = rack; castBalls = balls
-            if (!moved) readRack(f, sg, rack)
-            val sh = rackAt ?: BreakShot.NOMINAL
-            cast = BreakShot.Cast(rack, cueIdx, BreakShot.cueX(xs[cueIdx]), BreakShot.cueY(ys[cueIdx]), sh[0], sh[1],
-                BreakShot.trueAngle(sAng), v0, spTop, spSide, pull < 0.995, rackAt != null).also { it.run(CAST_FIRST, CAST_NS) }
+            if (!moved) eye.look(f, sg, rack, now)
+            cast = BreakShot.Cast(rack, cueIdx, BreakShot.cueX(xs[cueIdx]), BreakShot.cueY(ys[cueIdx]), eye,
+                BreakShot.trueAngle(sAng), v0, spTop, spSide, pull < 0.995,
+                if (sMeasured && !sNorm.isNaN()) sObj else -1, if (sNorm.isNaN()) Double.NaN else 2 * PoolPhysics.BALL_R * sin(BreakShot.trueAngle(sNorm) - BreakShot.trueAngle(sAng))
+            ).also { it.run(CAST_FIRST, CAST_NS) }
         }
         val pr = cast?.result() ?: PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
@@ -1732,26 +1733,10 @@ class ChetoEngine {
     private var castRack: BreakShot.Rack? = null
     /** قائمة الكرات التي أُثبت عليها المثلث: ما دامت هي نفسها لا يُعاد الإثبات */
     private var castBalls: List<SeenBall>? = null
-    /** قراءات إزاحة المثلث في هذه اللعبة، ووسيطها */
-    private val rackShift = ArrayList<DoubleArray>(5)
-    private var rackAt: DoubleArray? = null
+    /** مواضع كرات البداية في هذه اللعبة من قراءات متتابعة */
+    private val eye = BreakShot.Eye()
 
     private fun breakNow(): Boolean = balls.size == simN && cueIdx >= 0 && frozen == null
-
-    /** يضيف قراءة لإزاحة المثلث. true = تغيّر الوسيط بقدر يغيّر الكسرة */
-    private fun readRack(f: RgbFrame, sg: TableGeom, rack: BreakShot.Rack): Boolean {
-        if (rackShift.size >= 5) return false
-        val s = BreakShot.shift(f, sg, rack)
-        if (s != null) {
-            // مثلث جديد (لعبة أخرى): نبدأ من جديد
-            rackShift.lastOrNull()?.let { if (hypot(it[0] - s[0], it[1] - s[1]) > 0.03) rackShift.clear() }
-            rackShift.add(s)
-        }
-        val old = rackAt
-        rackAt = if (rackShift.isEmpty()) null else DoubleArray(2) { k -> val a = rackShift.map { it[k] }.sorted(); (a[(a.size - 1) / 2] + a[a.size / 2]) / 2 }
-        val now = rackAt
-        return (old == null) != (now == null) || (old != null && now != null && hypot(old[0] - now[0], old[1] - now[1]) > 0.004)
-    }
 
     /** أول نقطة على المسار (بكسلات، طول على المسار) تبتعد فيها عن كل خطوط اللعبة ودائرتها أكثر من 0.9 نصف قطر */
     private fun leaveGameLines(p: PoolPhysics.BallPath, g: TableGeom, segs: List<Float>, circles: List<Float>, R: Double): Double {
