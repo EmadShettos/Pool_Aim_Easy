@@ -76,6 +76,41 @@ export async function latestFile(fetchImpl = fetch, now = Date.now()) {
   return memo.file && now - memo.at < STALE_MS ? memo.file : null;
 }
 
+// الرابط المباشر لملف APK الأحدث: صفحة MediaFire تحوي الرابط إمّا مُعمّى في data-scrambled-url (Base64)
+// أو صريحاً في href زر التحميل. يعيد الرابط أو null (حينها يرجع التطبيق لمصدره الاحتياطي).
+export async function directLink(fetchImpl = fetch, now = Date.now()) {
+  const f = await latestFile(fetchImpl, now);
+  if (!f || !isMediafireUrl(f.url)) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetchImpl(f.url, {
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html,application/xhtml+xml" },
+      redirect: "follow",
+      signal: ctl.signal
+    });
+    if (!r.ok) return null;
+    const html = await r.text();
+    const direct = (u) => /^https?:\/\/download[^\s"'<>]+\.apk(\?|$)/i.test(u) ? u : null;
+    const scrambled = html.match(/data-scrambled-url="([^"]+)"/);
+    if (scrambled) {
+      try {
+        const u = direct(atob(scrambled[1]));
+        if (u) return u;
+      } catch {
+        // تجاهل التعمية غير الصالحة ونجرّب الرابط الصريح
+      }
+    }
+    const href = html.match(/href="(https?:\/\/download[0-9]*\.mediafire\.com\/[^"'<>]+\.apk[^"'<>]*)"/i);
+    if (href && direct(href[1])) return href[1];
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // للاختبار فقط
 export function _resetCache() {
   memo = { at: 0, file: null };

@@ -356,6 +356,10 @@ class MainActivity : Activity() {
 
     private val RELEASE_API = "https://api.github.com/repos/EmadShettos/Pool_Aim_Easy/releases/tags/${BuildConfig.UPDATE_TAG}"
     private val FALLBACK_APK = "https://github.com/EmadShettos/Pool_Aim_Easy/releases/download/${BuildConfig.UPDATE_TAG}/EmadShettos-PoolAim.apk"
+    // النسخة الرسمية تحدّث نفسها من الموقع (رقم النسخة والملف من MediaFire)، فلا تعتمد على المستودع بعد جعله خاصاً.
+    private val SITE_INFO = AppConfig.WEBSITE_URL.trimEnd('/') + "/download/info"
+    private val SITE_APK = AppConfig.WEBSITE_URL.trimEnd('/') + "/download/apk"
+    private val isOfficial = BuildConfig.UPDATE_TAG == "latest"
     private val APK_MIME = "application/vnd.android.package-archive"
     private val MANUAL_APK_NAME = "PoolAimEasy-update.apk"
     private val KEY_DM_ID = "update_dm_id"
@@ -373,37 +377,70 @@ class MainActivity : Activity() {
         return f.parse(s)?.time ?: 0L
     }
 
+    // رقم آخر نسخة رسمية من الموقع (/download/info) ورابط تحميلها (/download/apk). يعيد null عند أي فشل.
+    private fun siteLatest(): Pair<Int, String>? {
+        return try {
+            val conn = (URL(SITE_INFO).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "PoolAimApp")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache")
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            if (conn.responseCode != 200) return null
+            val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            if (!j.optBoolean("ok", false)) return null
+            val b = Regex("^1\\.0\\.(\\d{1,7})$").find(j.optString("version", ""))
+                ?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            Pair(b, SITE_APK)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun checkForUpdates() {
         if (isDownloading) return
         thread {
             try {
-                val conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "PoolAimApp")
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("Cache-Control", "no-cache")
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                }
-                if (conn.responseCode != 200) return@thread
-                val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(resp)
-                val assets = json.getJSONArray("assets")
                 var url: String? = null
+                var remoteBuild: Int? = null
                 var assetTime = 0L
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    if (a.getString("name").endsWith(".apk")) {
-                        url = a.optString("browser_download_url", FALLBACK_APK)
-                        assetTime = runCatching { parseTime(a.getString("updated_at")) }.getOrDefault(0L)
-                        break
+                // النسخة الرسمية: اسأل الموقع أولاً. عند أي فشل ارجع لمسار المستودع القديم (يعمل ما دام عاماً).
+                if (isOfficial) {
+                    val site = siteLatest()
+                    if (site != null) {
+                        remoteBuild = site.first
+                        url = site.second
                     }
                 }
-                if (url == null) return@thread
-                val remoteBuild = Regex("build=(\\d+)").find(json.optString("body", ""))
-                    ?.groupValues?.get(1)?.toIntOrNull()
+                if (url == null) {
+                    val conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "PoolAimApp")
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        setRequestProperty("Cache-Control", "no-cache")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (conn.responseCode != 200) return@thread
+                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(resp)
+                    val assets = json.getJSONArray("assets")
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        if (a.getString("name").endsWith(".apk")) {
+                            url = a.optString("browser_download_url", FALLBACK_APK)
+                            assetTime = runCatching { parseTime(a.getString("updated_at")) }.getOrDefault(0L)
+                            break
+                        }
+                    }
+                    if (url == null) return@thread
+                    remoteBuild = Regex("build=(\\d+)").find(json.optString("body", ""))
+                        ?.groupValues?.get(1)?.toIntOrNull()
+                }
                 val need = if (remoteBuild != null) {
-                    remoteBuild > BuildConfig.BUILD_NUMBER
+                    remoteBuild!! > BuildConfig.BUILD_NUMBER
                 } else {
                     val installedAt = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
                     assetTime > 0L && assetTime > (installedAt + 300_000L)
