@@ -1643,11 +1643,14 @@ class ChetoEngine {
                 if (sMeasured && !sNorm.isNaN()) sObj else -1, if (sNorm.isNaN()) Double.NaN else 2 * PoolPhysics.BALL_R * sin(BreakShot.trueAngle(sNorm) - BreakShot.trueAngle(sAng))
             ).also { it.run(CAST_FIRST, CAST_NS) }
         }
-        val pr = cast?.result() ?: PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
+        val pr = cast?.result(markUncertain) ?: PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
-        if (!markUncertain || cast != null) {
+        if (!markUncertain) {
             trustArr = DoubleArray(0)
+        } else if (cast != null) {
+            // الكسرة تحسب المؤكد والمحتمل بنفسها
+            trustArr = cast!!.sure.copyOf()
         } else if (trustArr.size != n || !pullingNow || now - trustAt >= 150L) {
             val d = rad(0.1)
             val va = PoolPhysics.simulateAll(xs.copyOf(), ys.copyOf(), cueIdx, cos(sAng + d), sin(sAng + d), v0, spTop, spSide)
@@ -1719,6 +1722,10 @@ class ChetoEngine {
                 if (lim <= R * 1.1) continue
                 skips[p.index] = min(lim, leaveGameLines(p, sg, segs, circles, R))
             }
+        }
+        // ضربة البداية: خطوطنا تمر تحت كرات المثلث، فلا تغطي أرقامها التي نقرأ منها مواضعها
+        if (cast != null) castRack?.let { rk ->
+            for (i in 0 until n) if (rk.slot[i] >= 0) { circles.add((balls[i].x).toFloat()); circles.add((balls[i].y).toFloat()); circles.add((R * 0.98).toFloat()) }
         }
         shown = true
         retireFrame()
