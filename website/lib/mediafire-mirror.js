@@ -97,7 +97,12 @@ export function planCleanup(apks, keepKey, keep) {
 // اسم ثابت: كل نسخة تحل محل السابقة داخل نفس الملف (action_on_duplicate=replace)،
 // فيبقى في المجلد ملف واحد دائماً برابط لا يتغير. (MediaFire يحجب طلبات حذف الملفات من الأتمتة.)
 export const APK_FILE_NAME = "PoolAimEasy.apk";
-export const apkName = () => APK_FILE_NAME;
+// اسم الملف يحمل رقم البناء ليقرأه الموقع والتطبيق من MediaFire مباشرة بلا حاجة إلى GitHub.
+// التنظيف يُبقي الأحدث فقط، فيبقى ملف واحد في المجلد.
+export const apkName = (build) => {
+  const n = Number(build);
+  return Number.isInteger(n) && n > 0 && n < 10_000_000 ? `PoolAimEasy-${n}.apk` : APK_FILE_NAME;
+};
 
 export function createClient({
   email,
