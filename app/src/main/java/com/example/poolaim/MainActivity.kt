@@ -665,7 +665,7 @@ class MainActivity : Activity() {
         val chetoText = if (isAr) {
             "١) من قسم «الألعاب المدعومة بالتنبؤ التلقائي» في الرئيسية اضغط أيقونة لعبتك. الرقم على الأيقونة هو إصدار اللعبة عندك: بنفسجي = مدعوم، أحمر = غير مدعوم بعد.\n" +
             "٢) اسمح بتسجيل الشاشة واضغط «ابدأ الآن». شيتو يرى الطاولة فقط، ولا يُحفظ ولا يُرسل أي شيء. بعدها تُفتح اللعبة تلقائياً.\n" +
-            "٣) في أول مرة تظهر قائمة شيتو: اختر مستوى «القوة» لعصاك بزرّي − و + (تجده في معلومات العصا داخل اللعبة).\n" +
+            "٣) في أول مرة تظهر قائمة شيتو: عُدّ خانات «قوة الضربة» المضاءة أمام عصاك في قائمة العصيان داخل اللعبة (الخضراء + البنفسجي)، واختر الرقم نفسه بزرّي − و +. أو اختر «تلقائي» وافتح قائمة العصيان مرة، فيقرأ العصا المستخدمة وحده. خانات العصا نفسها تختلف بين اللعب بلا إنترنت وبحسابك: عند الانتقال بينهما عُدّها (أو افتح القائمة) من جديد.\n" +
             "٤) صوّب كالمعتاد، وشيتو يرسم مسار الكرة البيضاء والكرة المستهدفة والارتدادات تلقائياً حسب قوة السحب.\n" +
             "٥) اضغط أيقونة شيتو العائمة لفتح القائمة: القوة (تلقائي أو يدوي)، إظهار الخطوط أو إخفاؤها، تمييز الخط غير المضمون، إبقاء الخطوط بعد التسديدة حتى تقف الكرات، اقتراح التصويب، تسديد تلقائي، وإيقاف شيتو. ويمكنك سحب الأيقونة لأي مكان.\n" +
             "٦) «اقتراح»: شغّله من القائمة فيعمل فوراً. في كل دور يختار شيتو أفضل ضربة من كراتك أنت فقط، ويرسمها، ويضع إطاراً أخضر حول الجيب وعلامتين خضراوين بجانب شريط القوة. أدر العصا مع السهم: عند الاتجاه الصحيح يهتز الهاتف ويمتلئ الجيب بالأخضر، ثم اسحب القوة إلى العلامتين واترك.\n" +
@@ -674,7 +674,7 @@ class MainActivity : Activity() {
         } else {
             "1) In \"Auto-Prediction Games\" on the home screen, tap your game's icon. The number on the icon is your game version: purple = supported, red = not supported yet.\n" +
             "2) Allow screen capture and tap Start now. Cheto only looks at the table; nothing is saved or sent. The game then opens automatically.\n" +
-            "3) The first time, the Cheto menu appears: set your cue's Force level with − and + (shown in the cue info in the game).\n" +
+            "3) The first time, the Cheto menu appears: count the lit Force bars of your cue in the game's cue list (green + purple) and set the same number with − and +. Or choose Auto and open the cue list once, and it reads the cue in use by itself. The same cue has different bars offline and on your account: count them (or open the list) again when you switch.\n" +
             "4) Aim as usual, and Cheto draws the cue ball path, the target ball path and the bounces automatically from how far you pull.\n" +
             "5) Tap the floating Cheto icon to open its menu: power (Auto or Manual), show or hide the lines, mark uncertain lines, keep the lines after the shot until the balls stop, shot suggestion, auto shot, and Stop Cheto. You can drag the icon anywhere.\n" +
             "6) \"Suggest\": turn it on in the menu and it works right away. Every turn Cheto picks the best shot among your own balls only, draws it, puts a green ring around the pocket and two green marks beside the power bar. Turn the cue the way the arrow points: at the right direction the phone vibrates and the pocket fills green, then pull to the marks and release.\n" +

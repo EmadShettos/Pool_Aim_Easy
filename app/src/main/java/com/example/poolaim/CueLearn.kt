@@ -84,6 +84,8 @@ class CueLearn {
     /** معروف من قائمة العصيان (لا من الضربات) */
     var fromMenu = false
         private set
+    /** عدد الضربات التي بُني عليها المعروف الآن */
+    val shots: Int get() = recent.size
     /** ثابت: فرق واضح عن كل القوى الأخرى */
     var sure = false
         private set
@@ -115,7 +117,12 @@ class CueLearn {
         if (c.maxOrNull()!! < 0.35) return false
         val old = bars
         if (sure) {
-            if (c[bars] < 0.45) { against.clear(); recent.add(c); if (recent.size > 6) recent.removeAt(0); return refine(old) }
+            if (c[bars] < 0.45) {
+                // ضربة خفيفة لا تفرّق بين القوتين لا تمسح دليل ما قبلها؛ التي تؤيد المعروف بوضوح تمسحه
+                if (against.isNotEmpty() && c[bestOf(sum(against))] - c[bars] > 0.15) against.clear()
+                recent.add(c); if (recent.size > 6) recent.removeAt(0)
+                return refine(old)
+            }
             against.add(c)
             if (against.size < 2) return false
             if (against.size > 3) against.removeAt(0)

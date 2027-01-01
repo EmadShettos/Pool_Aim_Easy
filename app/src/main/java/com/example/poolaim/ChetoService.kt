@@ -163,6 +163,7 @@ class ChetoService : Service() {
         engine.onLearn = { s -> runCatching { learnPool?.execute { runCatching { CueLearn.costs(s) }.getOrNull()?.let { c -> workerH?.post { engine.learned(c) } } } } }
         engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
         engine.onCuePower = { onCuePowerMeasured(it) }
+        engine.onCueDoubt = { main.post { if (running) { refreshFab(); fitPanel() } } }
         engine.restoreSpinLevel(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getInt(PREF_SPIN_LEVEL, 0))
         engine.onSpinLevel = { getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_SPIN_LEVEL, it).apply() }
         runCatching {
@@ -263,7 +264,7 @@ class ChetoService : Service() {
         else when (b) { 0 -> "بلا خانات (المبتدئين)"; 1 -> "خانة واحدة"; 2 -> "خانتان"; in 3..10 -> "$b خانات"; else -> "$b خانة" }
 
     /** «تلقائي»: العصا المعروفة الآن ومن أين عُرفت. الأرقام هي خانات اللعبة نفسها (مع بونص اللعبة البنفسجي) */
-    private fun autoCueText(isAr: Boolean): String {
+    private fun autoCueText(isAr: Boolean, inPanel: Boolean = false): String {
         val b = engine.cueBars
         val m = engine.menuCue
         return when {
@@ -272,9 +273,11 @@ class ChetoService : Service() {
                 if (isAr) "من قائمة العصيان: القوة $b$extra، التدوير ${m.spin}" else "From the cue list: power $b$extra, spin ${m.spin}"
             }
             b >= 0 && engine.cuePowerMeasured -> if (isAr) "من ضرباتك: القوة $b" else "From your shots: power $b"
-            b >= 0 -> if (isAr) "من آخر مرة: القوة $b. افتح قائمة العصيان أو العب ضربة للتأكد" else "From last time: power $b. Open the cue list or play a shot to confirm"
-            isAr -> "لم تُعرف العصا بعد: افتح قائمة العصيان في اللعبة مرة، أو العب ضربة"
-            else -> "Cue not known yet: open the game's cue list once, or play a shot"
+            // قائمة التطبيق تغطي خانات العصا: تُغلق أولاً
+            b >= 0 -> if (isAr) "من آخر مرة: القوة $b. ${if (inPanel) "للتأكد أغلق هذه القائمة ثم افتح" else "للتأكد افتح"} قائمة العصيان في اللعبة، أو العب ضربة"
+                else "From last time: power $b. To confirm, ${if (inPanel) "close this menu, then open" else "open"} the game's cue list, or play a shot"
+            isAr -> "لم تُعرف العصا بعد: ${if (inPanel) "أغلق هذه القائمة ثم افتح" else "افتح"} قائمة العصيان في اللعبة، أو العب ضربة"
+            else -> "Cue not known yet: ${if (inPanel) "close this menu, then open" else "open"} the game's cue list, or play a shot"
         }
     }
 
@@ -412,8 +415,8 @@ class ChetoService : Service() {
             visibility = View.GONE
         }
         val hint = TextView(this).apply {
-            text = if (isAr) "افتح قائمة العصيان في اللعبة، وعُدّ خانات «قوة الضربة» المضاءة أمام عصاك (الخضراء + البنفسجي)، واختر الرقم نفسه بزرّي − و +. ثم اضغط الأيقونة لإغلاق القائمة"
-            else "Open the cue list in the game, count the lit Force bars of your cue (green + purple), and set the same number with − and +. Then tap the icon to close"
+            text = if (isAr) "الرقم هو عدد خانات «قوة الضربة» المضاءة أمام عصاك في قائمة العصيان داخل اللعبة (الخضراء + البنفسجي). عُدّها، واختر الرقم نفسه بزرّي − و +. الأيقونة تغلق هذه القائمة وتفتحها"
+            else "The number is how many Force bars are lit for your cue in the game's cue list (green + purple). Count them and set the same number with − and +. The icon closes and opens this menu"
             setTextColor(0xFFFDE68A.toInt())
             textSize = 13f
             gravity = Gravity.CENTER
@@ -992,7 +995,14 @@ class ChetoService : Service() {
         levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
         autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
         powerText?.text = if (manual) barsText(powerMode, isAr) else ""
-        autoInfoV?.text = autoCueText(isAr)
+        // الضربات تخالف القوة المقفولة من قائمة العصيان: تنبيه فقط، والقوة كما هي
+        val doubt = engine.cueDoubt
+        autoInfoV?.text = autoCueText(isAr, true) + when {
+            doubt < 0 -> ""
+            isAr -> "\nالضربات أقرب إلى ${barsText(doubt, true)}: أغلق هذه القائمة ثم افتح قائمة العصيان للتأكد"
+            else -> "\nYour shots look closer to ${barsText(doubt, false)}: close this menu, then open the cue list to check"
+        }
+        autoInfoV?.setTextColor(if (doubt < 0) 0xFFA7F3D0.toInt() else 0xFFFDE68A.toInt())
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
         } else {
@@ -1082,7 +1092,7 @@ class ChetoService : Service() {
         val isAr = Lang.isAr(this)
         if (checkRows.isEmpty()) { Toast.makeText(this, if (isAr) "لا ضربات بعد" else "no shots yet", Toast.LENGTH_SHORT).show(); return }
         val game = GameLauncher.installedVersion(this) ?: "?"
-        val mode = if (powerMode != AUTO) (if (isAr) "يدوي $powerMode" else "manual $powerMode") else (if (isAr) "تلقائي" else "auto")
+        val mode = if (powerMode != AUTO) (if (isAr) "يدوي $powerMode" else "manual $powerMode") else (if (isAr) "تلقائي ${engine.cueBars}${if (engine.cueFromMenu) " من القائمة" else " من الضربات"}" else "auto ${engine.cueBars} ${if (engine.cueFromMenu) "list" else "shots"}")
         val head = "Pool Aim Easy ${BuildConfig.UPDATE_TAG}-${BuildConfig.BUILD_NUMBER} | 8BP $game\n" +
             (if (isAr) "القوة: $mode | مستوى التدوير: ${engine.spinLevel} | اقتراح: ${if (suggestWanted) "نعم" else "لا"}" else "power: $mode | spin level: ${engine.spinLevel} | suggest: ${if (suggestWanted) "on" else "off"}") +
             "\n#h ${Build.MANUFACTURER} ${Build.MODEL} sdk${Build.VERSION.SDK_INT} screen ${realW}x$realH capture ${capW}x$capH table ${engine.checkTable}"
@@ -1166,7 +1176,7 @@ class ChetoService : Service() {
             // حتى 15 إطاراً في الثانية أثناء وجود طاولة، و4 فقط خارجها (توفير البطارية)؛
             // ولنصف ثانية بعد كل ضربة كل الإطارات (قياس سرعة البيضاء = قوة العصا)
             // وأثناء سحب العصا، أو حين يحرّكها التسديد التلقائي، 30 إطاراً في الثانية
-            val gap = if (engine.wantsFastFrames) 0L else if (engine.isPulling || engine.handsMoving) 33L else if (tableSeen) 66L else 250L
+            val gap = if (engine.wantsFastFrames) 0L else if (engine.isPulling || engine.handsMoving) 33L else if (tableSeen || engine.cueListOpen) 66L else 250L
             if (now - lastFrameAt < gap || !busy.compareAndSet(false, true)) return
             lastFrameAt = now
             try {

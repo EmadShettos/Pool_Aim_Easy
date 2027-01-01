@@ -312,7 +312,27 @@ class ChetoEngine {
     /** ضربة انتهت ومواضع وقوفها معروفة: تُحسب كلفتها على خيط جانبي (CueLearn.costs) ثم تعود إلى learned */
     var onLearn: ((ShotCheck.Shot) -> Unit)? = null
 
-    fun learned(c: DoubleArray) { if (learn.add(c)) useBars("shots") }
+    fun learned(c: DoubleArray) {
+        if (!learn.fromMenu) { if (learn.add(c)) useBars("shots"); return }
+        // القوة مقفولة على قائمة العصيان: الضربات لا تغيّرها، تنبّه فقط إن دلّت على عدد خانات آخر
+        // (مثلاً انتقل بين الأوفلاين والأونلاين، فتغيرت خانات العصا نفسها، ولم يفتح القائمة)
+        watch.add(c)
+        val d = abs(watch.bars - learn.bars)
+        setDoubt(if (watch.sure && (d >= 2 || d == 1 && watch.shots >= 4)) watch.bars else -1)
+    }
+
+    private val watch = CueLearn()
+    /** عدد الخانات الذي تدل عليه الضربات حين يخالف المقفول من القائمة. -1 = لا خلاف */
+    var cueDoubt = -1
+        private set
+    var onCueDoubt: (() -> Unit)? = null
+
+    private fun setDoubt(b: Int) {
+        if (b == cueDoubt) return
+        cueDoubt = b
+        trackDebug?.invoke("cue doubt $b (locked ${learn.bars})")
+        onCueDoubt?.invoke()
+    }
 
     private fun useBars(from: String) {
         val np = PoolPhysics.barPower(learn.bars)
@@ -323,13 +343,29 @@ class ChetoEngine {
         onCuePower?.invoke(np)
     }
 
-    /** قائمة العصيان مفتوحة: العصا «قيد الاستخدام» وخاناتها. قراءتان متتاليتان متفقتان (القائمة قد تكون في حركة) */
+    /** قائمة العصيان ظاهرة الآن (تحتاج صوراً أسرع: قد يختار عصا ويغلقها فوراً) */
+    var cueListOpen = false
+        private set
+
+    /**
+     * قائمة العصيان مفتوحة: العصا «قيد الاستخدام» وخاناتها. قراءتان متتاليتان متفقتان (القائمة قد تكون في حركة)،
+     * أو آخر قراءة إن أُغلقت القائمة قبل الثانية: اختيار عصا وإغلاق سريع لا يُترك على العصا القديمة
+     */
     private fun readCueMenu(f: RgbFrame, now: Long) {
-        if (now - menuAt < 220L) return
+        if (now - menuAt < (if (cueListOpen) 90L else 200L)) return
         menuAt = now
-        val c = CueMenu.read(f)
-        val p = menuPend; menuPend = c
-        if (c == null || !c.same(p) || abs(c.y - p!!.y) > f.h / 200) return
+        cueListOpen = CueMenu.looksOpen(f)
+        val p = menuPend
+        if (!cueListOpen) { menuPend = null; if (p != null) takeCue(p); return }
+        // العصا المستخدمة خارج الجزء الظاهر من القائمة: تبقى آخر قراءة
+        val c = CueMenu.read(f) ?: return
+        menuPend = c
+        if (c.same(p) && abs(c.y - p!!.y) <= f.h / 200) takeCue(c)
+    }
+
+    private fun takeCue(c: CueMenu.Cue) {
+        // فُتحت القائمة وتأكدت العصا: التنبيه السابق انتهى
+        watch.clear(); setDoubt(-1)
         val old = menuCue
         if (c.same(old) && learn.fromMenu && learn.bars == c.power && spinLevel == c.spin) return
         menuCue = c
@@ -1790,8 +1826,8 @@ class ChetoEngine {
     var checkShots = false
         set(v) { field = v; checkSnap = null; checkPend = null }
     var onChecked: ((ShotCheck.Shot) -> Unit)? = null
-    /** «تلقائي» والقائمة لم تُفتح: نتابع كل ضربة لنعرف قوة العصا منها. المقروءة من القائمة مقفولة فلا نتابع شيئاً */
-    private val learning: Boolean get() = manualPower.isNaN() && onLearn != null && !learn.fromMenu
+    /** «تلقائي»: نتابع كل ضربة لنعرف قوة العصا منها؛ وإن كانت مقفولة على قائمة العصيان فللتنبيه فقط. لا يغيّر الخطوط */
+    private val learning: Boolean get() = manualPower.isNaN() && onLearn != null
     /** أبعاد الطاولة كما قُرئت، للتقرير: المقياس والمركز ونصف قطر الكرة */
     val checkTable: String get() = geom?.let { String.format(java.util.Locale.US, "%.4f %.2f %.2f R%.2f h%d", it.scale, it.cx, it.cy, it.ballR, savedHits) } ?: "-"
     /** مدخلات الخطوط المرسومة الآن */
