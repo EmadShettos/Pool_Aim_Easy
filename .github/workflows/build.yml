@@ -56,6 +56,18 @@ jobs:
           MAP=app/build/outputs/mapping/emadShettosRelease/mapping.txt
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
           echo "APK=$APK"
+          # 0) قفل النسختين: main لا ينشر إلا الرسمية، و Test لا ينشر إلا نسخة التجربة.
+          #    الاسم يُقرأ من ملف الـ APK نفسه، لا من إعدادات البناء. أي اختلاف يوقف البناء قبل النشر وقبل الرفع للموقع
+          case "$GITHUB_REF_NAME" in
+            main) WANT=com.example.poolaim;;
+            Test) WANT=com.example.poolaim.test;;
+            *) WANT="";; # فروع أخرى لا تُنشر أصلاً
+          esac
+          GOT=$("$BT/aapt2" dump badging "$APK" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n1)
+          echo "branch=$GITHUB_REF_NAME package=$GOT"
+          if [ -n "$WANT" ] && [ "$GOT" != "$WANT" ]; then
+            echo "::error::توقف قبل النشر: فرع $GITHUB_REF_NAME يجب أن ينشر $WANT لكن الملف هو '$GOT'"; exit 1
+          fi
           # 1) موقّع وصالح
           "$BT/apksigner" verify --verbose "$APK"
           # 2) غير قابل للتصحيح
