@@ -130,12 +130,8 @@ object ShotCheck {
 
     private fun n1(v: Double) = String.format(Locale.US, "%.1f", v)
 
-    /** مستوى العصا المقابل لسرعة مقيسة، ولو زاد عن 10 (نفس معادلة الجدول: 584 + 82·√المستوى) */
-    private fun levelText(p: Double): String {
-        if (p <= PoolPhysics.cueMaxPower(10) + 6) return PoolPhysics.cueLevelOf(p).toString()
-        val l = (p - 584.0) / 82.0
-        return String.format(Locale.US, "%.0f", l * l)
-    }
+    /** القوة بعدد خانات اللعبة (الخضراء + البنفسجي) */
+    private fun levelText(p: Double): String = PoolPhysics.barsOf(p).toString()
 
     fun line(i: Int, r: Row, isAr: Boolean): String {
         if (r.shot.rack > 0) return if (isAr) "ضربة $i: كسرة ${r.shot.rack} كرات (مسجلة، لا تدخل في الحكم)" else "Shot $i: ${r.shot.rack}-ball break (recorded, not judged)"

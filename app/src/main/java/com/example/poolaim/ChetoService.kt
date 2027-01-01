@@ -71,14 +71,18 @@ class ChetoService : Service() {
         /** أبعاد الطاولة المؤكدة: "عرض,ارتفاع,cx,cy,scale,عدد مرات التأكيد" بأبعاد صورة الالتقاط
          *  (v2: ما حُفظ في 259 قد يكون من طاولة قُرئت أبعادها خطأ، فنبدأ من جديد) */
         private const val PREF_TABLE_GEOM = "cheto_table_geom_v2"
-        /** وضع قوة العصا من القائمة العائمة: 0 = تلقائي، 1..10 = يدوي */
-        private const val PREF_POWER_MODE = "cheto_power_mode"
+        /** وضع قوة العصا القديم: 0 = تلقائي، 1..10 = مستوى يدوي. يُقرأ مرة واحدة لتحويله إلى خانات */
+        private const val PREF_POWER_MODE_OLD = "cheto_power_mode"
+        private const val PREF_MANUAL_LEVEL_OLD = "cheto_manual_level"
+        /** وضع قوة العصا: -1 = تلقائي، 0..13 = يدوي بعدد خانات «قوة الضربة» المضاءة في قائمة اللعبة (الخضراء + البنفسجي) */
+        private const val PREF_POWER_BARS = "cheto_power_bars_v1"
+        private const val AUTO = -1
         /** إغلاق تلقائي بعد هذه المدة بلا طاولة */
         private const val AUTO_STOP_MS = 15 * 60_000L
-        /** آخر مستوى يدوي اختاره المستخدم (يعود إليه عند اختيار «يدوي») */
-        private const val PREF_MANUAL_LEVEL = "cheto_manual_level"
-        /** سؤال مستوى العصا مرة واحدة عند أول تشغيل (الوضع الأساسي «يدوي») */
-        private const val PREF_CUE_ASKED = "cheto_cue_level_asked_v1"
+        /** آخر عدد خانات اختاره المستخدم يدوياً (يعود إليه عند اختيار «يدوي») */
+        private const val PREF_MANUAL_BARS = "cheto_manual_bars_v1"
+        /** سؤال خانات العصا مرة واحدة (الوضع الأساسي «يدوي»). v2: الرقم صار عدد الخانات نفسها */
+        private const val PREF_CUE_ASKED = "cheto_cue_level_asked_v2"
         /** مكان الأيقونة العائمة: الحافة (يمين/يسار) ونسبة الارتفاع، فيبقى صحيحاً في الوضعين الطولي والعرضي */
         private const val PREF_FAB_RIGHT = "cheto_fab_right"
         private const val PREF_FAB_YF = "cheto_fab_yf"
@@ -232,8 +236,7 @@ class ChetoService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val text = when {
-            powerMode in 1..10 && isAr -> "قوة العصا (يدوي): $powerMode من 10"
-            powerMode in 1..10 -> "Cue power (manual): $powerMode of 10"
+            powerMode != AUTO -> if (isAr) "قوة العصا (يدوي): ${barsText(powerMode, true)}" else "Cue power (manual): ${barsText(powerMode, false)}"
             else -> autoCueText(isAr)
         }
         return Notification.Builder(this, ch)
@@ -254,6 +257,10 @@ class ChetoService : Service() {
             startForeground(NOTIF_ID, n)
         }
     }
+
+    private fun barsText(b: Int, isAr: Boolean): String =
+        if (!isAr) (if (b == 1) "1 bar" else "$b bars")
+        else when (b) { 0 -> "بلا خانات (المبتدئين)"; 1 -> "خانة واحدة"; 2 -> "خانتان"; in 3..10 -> "$b خانات"; else -> "$b خانة" }
 
     /** «تلقائي»: العصا المعروفة الآن ومن أين عُرفت. الأرقام هي خانات اللعبة نفسها (مع بونص اللعبة البنفسجي) */
     private fun autoCueText(isAr: Boolean): String {
@@ -328,7 +335,7 @@ class ChetoService : Service() {
     private var markUncertain = true
     private var keepLines = false
     private var linesOn = true
-    private var powerMode = 0
+    private var powerMode = AUTO
     private var fabRight = true
     private var fabYFrac = 0.5f
     private var autoChipV: TextView? = null
@@ -358,12 +365,17 @@ class ChetoService : Service() {
     private fun addFab() {
         val w = wm ?: return
         val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-        // الوضع الأساسي «يدوي»: مستوى العصا الذي يختاره المستخدم أدق من أي قياس تلقائي.
-        // عند أول تشغيل لهذه النسخة نفتح القائمة مرة واحدة ليحدد مستوى عصاه
-        val askCue = !sp.getBoolean(PREF_CUE_ASKED, false)
-        powerMode = if (askCue) sp.getInt(PREF_MANUAL_LEVEL, 1).coerceIn(1, 10)
-        else sp.getInt(PREF_POWER_MODE, sp.getInt(PREF_MANUAL_LEVEL, 1)).coerceIn(0, 10)
-        if (askCue) sp.edit().putInt(PREF_POWER_MODE, powerMode).putInt(PREF_MANUAL_LEVEL, powerMode).putBoolean(PREF_CUE_ASKED, true).apply()
+        // الوضع الأساسي «يدوي». أول تشغيل بعد التحديث: المستوى القديم يتحول إلى عدد الخانات الذي يعطي القوة نفسها،
+        // فلا تتغير خطوط من كانت قوته صحيحة
+        if (!sp.contains(PREF_POWER_BARS)) {
+            val lv = sp.getInt(PREF_MANUAL_LEVEL_OLD, 1).coerceIn(1, 10)
+            val bars = PoolPhysics.barsOf(PoolPhysics.cueMaxPower(lv)).coerceIn(0, CueLearn.MAX_BARS)
+            sp.edit().putInt(PREF_MANUAL_BARS, bars).putInt(PREF_POWER_BARS, if (sp.getInt(PREF_POWER_MODE_OLD, lv) == 0) AUTO else bars).apply()
+        }
+        powerMode = sp.getInt(PREF_POWER_BARS, 0).coerceIn(AUTO, CueLearn.MAX_BARS)
+        // نفتح القائمة مرة واحدة ليختار عدد خانات عصاه (من اختار «تلقائي» لا يحتاجها)
+        val askCue = powerMode != AUTO && !sp.getBoolean(PREF_CUE_ASKED, false)
+        if (askCue) sp.edit().putBoolean(PREF_CUE_ASKED, true).apply()
         fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
         fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
         markUncertain = sp.getBoolean(PREF_MARK_UNCERTAIN, true)
@@ -400,8 +412,8 @@ class ChetoService : Service() {
             visibility = View.GONE
         }
         val hint = TextView(this).apply {
-            text = if (isAr) "اختر مستوى «القوة» لعصاك بزرّي − و + (يظهر في معلومات العصا داخل اللعبة)، ثم اضغط الأيقونة لإغلاق القائمة"
-            else "Set your cue's Force level with − and + (shown in the cue info in the game), then tap the icon to close"
+            text = if (isAr) "افتح قائمة العصيان في اللعبة، وعُدّ خانات «قوة الضربة» المضاءة أمام عصاك (الخضراء + البنفسجي)، واختر الرقم نفسه بزرّي − و +. ثم اضغط الأيقونة لإغلاق القائمة"
+            else "Open the cue list in the game, count the lit Force bars of your cue (green + purple), and set the same number with − and +. Then tap the icon to close"
             setTextColor(0xFFFDE68A.toInt())
             textSize = 13f
             gravity = Gravity.CENTER
@@ -416,16 +428,16 @@ class ChetoService : Service() {
         }
         // اختيار واحد فقط: تلقائي أو يدوي، والمختار مضاء
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val autoChip = chip(if (isAr) "تلقائي" else "Auto") { setPowerMode(0) }
+        val autoChip = chip(if (isAr) "تلقائي" else "Auto") { setPowerMode(AUTO) }
         val manualChip = chip(if (isAr) "يدوي" else "Manual") {
-            if (powerMode == 0) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-                .getInt(PREF_MANUAL_LEVEL, PoolPhysics.cueLevelOf(engine.cuePower)).coerceIn(1, 10))
+            if (powerMode == AUTO) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+                .getInt(PREF_MANUAL_BARS, PoolPhysics.barsOf(engine.cuePower)).coerceIn(0, CueLearn.MAX_BARS))
         }
         autoChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
         manualChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
         modeRow.addView(autoChip)
         modeRow.addView(manualChip)
-        // يدوي: المستوى 1..10 بزرّي − و +
+        // يدوي: عدد الخانات المضاءة 0..13 بزرّي − و +
         val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val value = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -433,9 +445,9 @@ class ChetoService : Service() {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        levelRow.addView(chip("−") { if (powerMode in 2..10) setPowerMode(powerMode - 1) })
+        levelRow.addView(chip("−") { if (powerMode > 0) setPowerMode(powerMode - 1) })
         levelRow.addView(value)
-        levelRow.addView(chip("+") { if (powerMode in 1..9) setPowerMode(powerMode + 1) })
+        levelRow.addView(chip("+") { if (powerMode in 0 until CueLearn.MAX_BARS) setPowerMode(powerMode + 1) })
         // تلقائي: المستوى المقاس من ضرباتك (للعرض فقط)
         val autoInfo = TextView(this).apply {
             setTextColor(0xFFA7F3D0.toInt())
@@ -630,9 +642,9 @@ class ChetoService : Service() {
     }
 
     private fun setPowerMode(m: Int) {
-        powerMode = m.coerceIn(0, 10)
-        val ed = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_MODE, powerMode)
-        if (powerMode in 1..10) ed.putInt(PREF_MANUAL_LEVEL, powerMode)
+        powerMode = m.coerceIn(AUTO, CueLearn.MAX_BARS)
+        val ed = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_POWER_BARS, powerMode)
+        if (powerMode != AUTO) ed.putInt(PREF_MANUAL_BARS, powerMode)
         ed.apply()
         applyPowerMode()
         refreshFab()
@@ -641,7 +653,7 @@ class ChetoService : Service() {
 
     /** المحرك يعمل على خيط الرؤية: نمرّر له الاختيار هناك */
     private fun applyPowerMode() {
-        val mp = if (powerMode in 1..10) PoolPhysics.cueMaxPower(powerMode) else Double.NaN
+        val mp = if (powerMode != AUTO) PoolPhysics.barPower(powerMode) else Double.NaN
         val h = workerH
         if (h != null) h.post { engine.manualPower = mp } else engine.manualPower = mp
     }
@@ -970,7 +982,7 @@ class ChetoService : Service() {
 
     private fun refreshFab() {
         val isAr = Lang.isAr(this)
-        val manual = powerMode in 1..10
+        val manual = powerMode != AUTO
         fun paint(v: TextView?, on: Boolean) {
             (v?.background as? GradientDrawable)?.setColor(if (on) 0xFF7C3AED.toInt() else 0xFF374151.toInt())
             v?.alpha = if (on) 1f else 0.75f
@@ -979,7 +991,7 @@ class ChetoService : Service() {
         paint(manualChipV, manual)
         levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
         autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
-        powerText?.text = if (manual) "$powerMode / 10" else ""
+        powerText?.text = if (manual) barsText(powerMode, isAr) else ""
         autoInfoV?.text = autoCueText(isAr)
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
@@ -1070,7 +1082,7 @@ class ChetoService : Service() {
         val isAr = Lang.isAr(this)
         if (checkRows.isEmpty()) { Toast.makeText(this, if (isAr) "لا ضربات بعد" else "no shots yet", Toast.LENGTH_SHORT).show(); return }
         val game = GameLauncher.installedVersion(this) ?: "?"
-        val mode = if (powerMode in 1..10) (if (isAr) "يدوي $powerMode" else "manual $powerMode") else (if (isAr) "تلقائي" else "auto")
+        val mode = if (powerMode != AUTO) (if (isAr) "يدوي $powerMode" else "manual $powerMode") else (if (isAr) "تلقائي" else "auto")
         val head = "Pool Aim Easy ${BuildConfig.UPDATE_TAG}-${BuildConfig.BUILD_NUMBER} | 8BP $game\n" +
             (if (isAr) "القوة: $mode | مستوى التدوير: ${engine.spinLevel} | اقتراح: ${if (suggestWanted) "نعم" else "لا"}" else "power: $mode | spin level: ${engine.spinLevel} | suggest: ${if (suggestWanted) "on" else "off"}") +
             "\n#h ${Build.MANUFACTURER} ${Build.MODEL} sdk${Build.VERSION.SDK_INT} screen ${realW}x$realH capture ${capW}x$capH table ${engine.checkTable}"
