@@ -137,6 +137,9 @@ class TableQueue(private val cfg: Config) {
     private var placeAt = 0L
     private var inMatch = false
     private var played = false
+    private var hadTurn = false
+    /** مباريات متتالية انتهت ولم يأتِ فيها دوره (الخصم أنهى الطاولة أو انسحب) */
+    private var noTurns = 0
     private var away = false
     private var countAt = 0L
     private var goalSeenAt = 0L
@@ -151,7 +154,10 @@ class TableQueue(private val cfg: Config) {
     private var notices = 0
 
     /** سدد المستخدم ضربة بنفسه في المباراة الحالية */
-    fun played() { if (inMatch) played = true }
+    fun played() { played = true }
+
+    /** جاء دور المستخدم في المباراة الحالية (تصويبه ظاهر على الطاولة) */
+    fun myTurn() { hadTurn = true }
 
     fun stop(why: Why = Why.USER): Do { if (stopped == null) stopped = why; return Do.Stop(stopped!!) }
 
@@ -222,11 +228,17 @@ class TableQueue(private val cfg: Config) {
 
     private fun enter(from: Place) {
         when (place) {
-            Place.MATCH -> if (!inMatch) { inMatch = true; played = false; matches++; turn++; notices = 0; drops = 0 }
+            Place.MATCH -> if (!inMatch) { inMatch = true; matches++; turn++; notices = 0; drops = 0 }
             Place.RESULT, Place.HOME, Place.TABLES -> {
-                if (inMatch) { inMatch = false; if (!played) away = true; floor = -1L }
+                if (inMatch) {
+                    inMatch = false; floor = -1L
+                    // جاء دوره ولم يسدد = غائب. لم يأتِ دوره أصلاً = الخصم أنهى الطاولة: لا ذنب له، إلا إن تكرر ثلاث مرات
+                    if (played) noTurns = 0 else if (hadTurn || ++noTurns >= 3) away = true
+                }
                 // عاد من البحث بلا مباراة: انقطاع أو لا خصم
                 else if (from == Place.SEARCH) { drops++; floor = -1L }
+                // المباراة التالية تبدأ حسابها من هنا (ضربة أول لحظة قد تسبق تأكيد شاشة المباراة)
+                played = false; hadTurn = false
                 if (place == Place.TABLES) { ends = 0; swipes = 0; goal = 0L }
                 if (place != Place.RESULT && from != Place.NOTICE) notices = 0
             }
