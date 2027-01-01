@@ -1,16 +1,16 @@
 package com.example.poolaim
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * عقل «الدخول التلقائي»: يقرر ماذا يُضغط في قوائم اللعبة بين مباراة وأخرى، ومتى يتوقف.
+ * عقل «الدخول التلقائي للطاولات»: دورة كاملة من القائمة إلى المباراة إلى شاشة النتيجة ثم من جديد.
  *
- * قواعد لا استثناء لها:
- * 1. أثناء البحث عن خصم وأثناء المباراة لا لمسة واحدة: المستخدم وحده يلعب.
- * 2. لا ضغط إلا على زر عُرف بوضوح في قراءتين متتاليتين. شاشة غير معروفة = لا لمس، ثم توقف.
- * 3. رسوم الدخول تُقرأ من بطاقة الطاولة نفسها لحظة الضغط، لا من جدول محفوظ، وتُقارن بالرصيد المقروء من الشاشة.
- * 4. قبل كل دخول عدّ تنازلي يستطيع المستخدم إلغاءه. ومباراة لم يلعب فيها = غائب: نتوقف فلا ينتظره خصم ولا يخسر عملاته.
+ * - الأوضاع: طاولة محددة، قائمة طاولات (بالترتيب أو بالتناوب أو عشوائياً)، أعلى طاولة متاحة، عشوائي.
+ * - إدارة الرصيد: نسبة الدخول القصوى، الحد الأدنى للرصيد، هدف الربح، أقصى عدد مباريات.
+ * - التوقيت: تأخير ثابت أو عشوائي قبل كل دخول، ومهلة قابلة للضبط على شاشة النتيجة.
+ * - أثناء البحث عن خصم وأثناء المباراة: سكون تام، لا لمسة واحدة.
  *
  * ملف Kotlin خالص بلا أي استيراد من Android: يرى ما تصفه له القراءة (Seen) ويعيد أمراً واحداً (Do).
  */
@@ -20,58 +20,65 @@ class TableQueue(private val cfg: Config) {
     enum class Order { FIRST, ROTATE, SHUFFLE }
 
     /**
-     * fees: رسوم الطاولات المختارة (وضعا FIXED وLIST). maxPercent: أقصى رسوم كنسبة من الرصيد.
-     * reserve: رصيد لا ننزل تحته. target: رصيد نتوقف عنده (0 = بلا هدف). maxMatches: 0 = بلا حد.
-     * waitSec: العد التنازلي قبل الدخول. resultSec: مهلة رؤية النتيجة قبل الرجوع.
+     * fees: رسوم الطاولات المختارة (FIXED وLIST)، وTableList.ALL_IN = موناكو بكل الرصيد. maxPercent: أقصى رسوم كنسبة من الرصيد.
+     * reserve: رصيد نتوقف عنده أو تحته. target: رصيد نتوقف عند بلوغه (0 = بلا هدف). maxMatches: 0 = بلا حد.
+     * delayMin وdelayMax: التأخير قبل الدخول بالثواني (متساويان = ثابت). resultSec: مهلة شاشة النتيجة.
+     * member: طاولات العضوية متاحة للحساب. other: طاولات الفعاليات والرهان المتغير، بالمبلغ المكتوب على زرها.
      */
     class Config(
-        val mode: Mode, fees: List<Long> = emptyList(), val order: Order = Order.FIRST,
-        maxPercent: Int = 25, reserve: Long = 0L, target: Long = 0L, maxMatches: Int = 20, waitSec: Int = 5, resultSec: Int = 3
+        val mode: Mode, fees: List<Long> = emptyList(), val order: Order = Order.FIRST, maxPercent: Int = 25, reserve: Long = 0L, target: Long = 0L,
+        maxMatches: Int = 50, delayMin: Int = 3, delayMax: Int = 8, resultSec: Int = 3, val member: Boolean = false, val other: Boolean = false
     ) {
-        val fees: List<Long> = fees.filter { it > 0 }.distinct()
+        val fees: List<Long> = fees.filter { it > 0 || it == TableList.ALL_IN }.distinct()
         val maxPercent = maxPercent.coerceIn(1, 100)
         val reserve = max(0L, reserve)
         val target = max(0L, target)
         val maxMatches = max(0, maxMatches)
-        val waitMs = waitSec.coerceIn(MIN_WAIT_SEC, 60) * 1000L
-        val resultMs = resultSec.coerceIn(1, 15) * 1000L
+        val delayMin = delayMin.coerceIn(0, 120)
+        val delayMax = max(this.delayMin, delayMax.coerceIn(0, 120))
+        val resultMs = resultSec.coerceIn(0, 30) * 1000L
     }
 
-    enum class Place { HOME, TABLES, SEARCH, MATCH, RESULT, NOTICE, UNKNOWN }
+    /** مرحلة الدورة. LOBBY القوائم قبل الدخول، ENTERED البحث عن خصم، MATCH المباراة، RESULT ما بعدها حتى قائمة الطاولات */
+    enum class Phase { LOBBY, ENTERED, MATCH, RESULT }
 
-    /** طاولة ظاهرة: رسومها كما كُتبت عليها، وموضع زر دخولها (بكسلات الشاشة)، وهل هي مفتوحة */
-    class Card(val fee: Long, val x: Float, val y: Float, val open: Boolean = true)
-    class Spot(val x: Float, val y: Float)
+    /** طاولة ظاهرة: رسومها وجائزتها (0 = غير مكتوبة) ومكان زر دخولها */
+    class Card(val fee: Long, val x: Double, val y: Double, val prize: Long = 0L)
+    class Spot(val x: Double, val y: Double)
 
-    /** ما قُرئ من الشاشة. button: الزر المعروف في هذه الشاشة (اللعب في الرئيسية، الرجوع في النتيجة، الإغلاق في الإشعار) */
-    class Seen(
-        val place: Place, val coins: Long? = null, val cards: List<Card> = emptyList(), val button: Spot? = null,
-        val firstEnd: Boolean = false, val lastEnd: Boolean = false
-    )
+    /** ما قُرئ من الشاشة: طاولة اللعب ظاهرة؟ الرصيد، الطاولات، وزر نعرفه في هذه الشاشة */
+    class Seen(val match: Boolean, val coins: Long? = null, val cards: List<Card> = emptyList(), val button: Spot? = null)
 
-    enum class Why { USER, TARGET, RESERVE, NO_TABLE, MAX_MATCHES, AWAY, LOST_COINS, NO_COINS_READ, STUCK, UNKNOWN_SCREEN, LONG_SEARCH, CONNECTION }
+    enum class Why { USER, TARGET, RESERVE, NO_TABLE, MAX_MATCHES }
+    /** ماذا يفعل الآن (للعرض فقط) */
+    enum class Note { NONE, LOOKING, WAITING, SEARCH, MATCH, RESULT, NO_COINS, UNKNOWN, RETRY }
 
     sealed class Do {
         object Nothing : Do()
-        class Tap(val x: Float, val y: Float, val fee: Long = 0L) : Do()
-        /** تمرير قائمة الطاولات: 1 = نحو آخرها، -1 = نحو أولها */
-        class Swipe(val dir: Int) : Do()
-        /** عدّ تنازلي ظاهر للمستخدم قبل الدخول */
-        class Count(val leftMs: Long, val fee: Long) : Do()
+        class Tap(val x: Double, val y: Double, val fee: Long = 0L) : Do()
+        /** سحب قائمة الطاولات أفقياً: الموجب يأتي بما على اليمين */
+        class Drag(val dx: Double) : Do()
+        /** شاشة لا نعرف زرها: يلمسه المستخدم مرة فنتعلمه. entry: زر الدخول في بطاقة الطاولة */
+        class Ask(val entry: Boolean) : Do()
         class Stop(val why: Why) : Do()
     }
 
     companion object {
-        const val MIN_WAIT_SEC = 3
         private const val LOOK_GAP_MS = 250L
-        private const val TAP_WAIT_MS = 6_000L
-        private const val SWIPE_WAIT_MS = 900L
-        private const val UNKNOWN_MS = 25_000L
-        private const val NO_COINS_MS = 12_000L
-        private const val SEARCH_MS = 90_000L
-        private const val MAX_SWIPES = 60
-        private const val BLINK_MS = 1_200L
-        private const val TABLES_MS = 150_000L
+        private const val TAP_WAIT_MS = 5_000L
+        private const val DRAG_WAIT_MS = 1_100L
+        /** طاولة اللعب اختفت هذه المدة = انتهت المباراة (نافذة التدوير وقائمة العصيان أقصر غالباً، ولا نلمس فيها شيئاً) */
+        private const val GONE_MS = 3_000L
+        private const val ASK_MS = 6_000L
+        private const val SEARCH_MS = 120_000L
+        /** زر نعرفه ظهر بعد الدخول: قد يكون على شاشة البحث نفسها، فلا يُضغط إلا بعد هذه المدة (انقطع البحث أو الطاولة مقفلة) */
+        private const val BACK_MS = 20_000L
+        private const val NO_COINS_MS = 10_000L
+        private const val MAX_DRAGS = 80
+        /** محاولات دخول لم تفتح الطاولة قبل تجربة غيرها، ثم مهلة ومحاولة من جديد */
+        private const val MAX_FAILS = 3
+        private const val RETRY_MS = 30_000L
+        private const val MAX_RETRIES = 3
 
         /** «10,000» و«1 193 997 400» و«2.5M» و«٢٥٠ ألف» بأرقام عربية، إلى رقم. null إن لم يكن مبلغاً واضحاً */
         fun amount(raw: String): Long? {
@@ -106,12 +113,21 @@ class TableQueue(private val cfg: Config) {
         }
     }
 
-    /** أعلى رسوم مسموحة بهذا الرصيد: النسبة، ولا ننزل تحت الاحتياطي */
+    /** أعلى رسوم مسموحة بهذا الرصيد: الرصيد × النسبة ÷ 100، ولا ينزل الدخول بالرصيد تحت الحد الأدنى */
     fun limit(coins: Long): Long = min(coins / 100 * cfg.maxPercent + coins % 100 * cfg.maxPercent / 100, coins - cfg.reserve)
 
+    var phase = Phase.LOBBY
+        private set
+    var note = Note.NONE
+        private set
+    /** الباقي من التأخير قبل الدخول، ورسوم الطاولة المقصودة */
+    var leftMs = 0L
+        private set
+    var goal = 0L
+        private set
     var matches = 0
         private set
-    /** الرصيد عند أول قراءة، وآخر قراءة */
+    /** الرصيد عند أول قراءة، وآخر قراءة: الربح الصافي بعد ضريبة الطاولة كما حسبتها اللعبة */
     var firstCoins = -1L
         private set
     var lastCoins = -1L
@@ -121,217 +137,244 @@ class TableQueue(private val cfg: Config) {
 
     private val rnd = java.util.Random()
     private var turn = 0
-    private var goal = 0L
-    /** الطاولات التي رأيناها في القائمة: الرسوم وهل هي مفتوحة */
-    private val known = LinkedHashMap<Long, Boolean>()
+    /** رسوم رأيناها في القائمة وليست في الجدول (فعاليات)، وطاولات مررنا على القائمة كلها ولم نجدها، ومرات فشل الدخول (مقفلة) */
+    private val extra = LinkedHashSet<Long>()
+    private val missing = HashSet<Long>()
+    private val fails = HashMap<Long, Int>()
     private var scanned = false
-    private var sweep = 1
-    private var ends = 0
-    private var swipes = 0
-    private var resweeps = 0
-    private var sureNone = false
+    private var noFit = 0
 
     private var prev: Seen? = null
     private var prevAt = 0L
-    private var place = Place.UNKNOWN
-    private var placeAt = 0L
-    private var inMatch = false
-    private var played = false
-    private var hadTurn = false
-    /** مباريات متتالية انتهت ولم يأتِ فيها دوره (الخصم أنهى الطاولة أو انسحب) */
-    private var noTurns = 0
-    private var away = false
-    private var countAt = 0L
-    private var goalSeenAt = 0L
+    private var matchAt = 0L
+    private var kind = 0
+    private var kindAt = 0L
+    private var enteredAt = 0L
+    private var enteredFee = 0L
     private var tapAt = 0L
-    private var tapPlace: Place? = null
     private var tries = 0
-    private var swipeAt = 0L
+    private var tapped: Spot? = null
+    /** ضُغط زر بعد انتهاء المباراة: الطاولة التالية مباراة جديدة */
+    private var pressed = false
+    private var delayMs = -1L
+    private var readyAt = 0L
+    private var seenGoalAt = 0L
     private var noCoinsAt = 0L
-    private var paidFee = 0L
-    private var floor = -1L
-    private var drops = 0
-    private var notices = 0
-
-    /** سدد المستخدم ضربة بنفسه في المباراة الحالية */
-    fun played() { played = true }
-
-    /** جاء دور المستخدم في المباراة الحالية (تصويبه ظاهر على الطاولة) */
-    fun myTurn() { hadTurn = true }
+    private var dragAt = 0L
+    private var drags = 0
+    private var dir = 1
+    private var ends = 0
+    private var stuck = 0
+    private var retryAt = 0L
+    private var retries = 0
+    private var centering = 0
+    private var beforeDrag: String? = null
 
     fun stop(why: Why = Why.USER): Do { if (stopped == null) stopped = why; return Do.Stop(stopped!!) }
 
-    /** اختيار الطاولة من المعروف. 0 = لا طاولة تناسب الرصيد والشروط */
-    private fun pick(coins: Long): Long {
+    /** المستخدم علّمنا الزر الآن: نبدأ من جديد على هذه الشاشة */
+    fun taught(now: Long) { note = Note.LOOKING; kind = 0; kindAt = now; tries = 0; tapAt = 0L; prev = null; if (phase == Phase.ENTERED) phase = Phase.LOBBY; fails.clear(); missing.clear() }
+
+    private fun allowed(fee: Long): Boolean = when (TableList.of(fee)?.kind) {
+        TableList.Kind.STANDARD -> true
+        TableList.Kind.MEMBER -> cfg.member
+        null -> cfg.other
+    }
+
+    /** الطاولات التي يقبلها الرصيد والإعدادات الآن */
+    private fun fits(coins: Long): List<Long> {
         val top = limit(coins)
-        val ok = known.filter { it.value && it.key in 1..top }.keys
+        val all = when (cfg.mode) {
+            Mode.FIXED -> cfg.fees.take(1)
+            Mode.LIST -> cfg.fees
+            else -> TableList.ALL.map { it.fee }.filter(::allowed) + extra.filter(::allowed)
+        }
+        // موناكو: رسومها كل الرصيد حتى 20 مليوناً
+        return all.map { if (it == TableList.ALL_IN) min(coins, TableList.ALL_IN_CAP) else it }.filter { it in 1..top }.distinct()
+    }
+
+    private fun open(fee: Long) = fee !in missing && (fails[fee] ?: 0) < MAX_FAILS
+
+    /** اختيار الطاولة. 0 = لا طاولة */
+    private fun pick(coins: Long): Long {
+        val l = fits(coins).filter(::open)
+        if (l.isEmpty()) return 0L
         return when (cfg.mode) {
-            Mode.FIXED -> cfg.fees.firstOrNull()?.takeIf { it in ok } ?: 0L
-            Mode.LIST -> {
-                val l = cfg.fees.filter { it in ok }
-                if (l.isEmpty()) 0L else when (cfg.order) {
-                    Order.FIRST -> l[0]
-                    Order.ROTATE -> l[turn % l.size]
-                    Order.SHUFFLE -> l[rnd.nextInt(l.size)]
-                }
+            Mode.FIXED -> l[0]
+            Mode.LIST -> when (cfg.order) {
+                Order.FIRST -> l[0]
+                Order.ROTATE -> l[turn % l.size]
+                Order.SHUFFLE -> l[rnd.nextInt(l.size)]
             }
-            Mode.HIGHEST -> ok.maxOrNull() ?: 0L
-            Mode.RANDOM -> if (ok.isEmpty()) 0L else ok.elementAt(rnd.nextInt(ok.size))
+            Mode.HIGHEST -> l.max()
+            Mode.RANDOM -> l[rnd.nextInt(l.size)]
         }
     }
 
-    /** قراءتان متتاليتان تقولان الشيء نفسه */
+    /** قراءتان متتاليتان تقولان الشيء نفسه، والقائمة ساكنة */
     private fun agree(a: Seen, b: Seen): Boolean {
-        if (a.place != b.place || a.coins != b.coins || a.cards.size != b.cards.size) return false
+        if (a.match != b.match || a.coins != b.coins || a.cards.size != b.cards.size) return false
         for (i in a.cards.indices) {
             val p = a.cards[i]; val q = b.cards[i]
-            if (p.fee != q.fee || p.open != q.open || kotlin.math.abs(p.x - q.x) > 6f || kotlin.math.abs(p.y - q.y) > 6f) return false
+            if (p.fee != q.fee || abs(p.x - q.x) > 6 || abs(p.y - q.y) > 6) return false
         }
         val p = a.button; val q = b.button
         if ((p == null) != (q == null)) return false
-        return p == null || q == null || (kotlin.math.abs(p.x - q.x) <= 6f && kotlin.math.abs(p.y - q.y) <= 6f)
+        return p == null || q == null || (abs(p.x - q.x) <= 6 && abs(p.y - q.y) <= 6)
     }
 
-    private fun tap(x: Float, y: Float, now: Long, fee: Long = 0L): Do { tapAt = now; tapPlace = place; tries++; return Do.Tap(x, y, fee) }
-
-    fun step(s: Seen, now: Long): Do {
+    /** width: عرض الصورة. يُستدعى مع كل قراءة للشاشة */
+    fun step(s: Seen, now: Long, width: Double): Do {
         stopped?.let { return Do.Stop(it) }
-        val p = prev; val same = p != null && agree(p, s)
-        if (p == null || !same || now - prevAt >= LOOK_GAP_MS) { prev = s; if (!same) { prevAt = now; return soft(s, now) }; prevAt = now } else return soft(s, now)
-
-        if (s.place != place) {
-            val from = place
-            place = s.place; placeAt = now; countAt = 0L; tries = 0; tapPlace = null; noCoinsAt = 0L
-            enter(from)
-        }
-        return when (place) {
-            Place.MATCH -> Do.Nothing
-            Place.SEARCH -> if (now - placeAt > SEARCH_MS) stop(Why.LONG_SEARCH) else Do.Nothing
-            Place.UNKNOWN -> if (now - placeAt > UNKNOWN_MS) stop(Why.UNKNOWN_SCREEN) else Do.Nothing
-            Place.NOTICE -> press(s, now, 0L)
-            Place.RESULT -> if (now - placeAt < cfg.resultMs) Do.Nothing else press(s, now, 0L)
-            Place.HOME -> checked(s, now) ?: press(s, now, 400L)
-            Place.TABLES -> checked(s, now) ?: tables(s, now)
-        }
-    }
-
-    /** قراءة لم تتأكد بعد: لا لمس. يبقى حساب المهلات حتى لا نعلق على شاشة ترتجف */
-    private fun soft(s: Seen, now: Long): Do {
-        if (countAt > 0L) {
-            // قراءة واحدة خاطئة لا تعيد العد من أوله؛ اختفاء الطاولة أو إغلاق القائمة يعيده
-            if (s.place == Place.TABLES && s.cards.any { it.fee == goal }) goalSeenAt = now
-            else if (now - goalSeenAt > BLINK_MS) countAt = 0L
-        }
-        if (place != Place.MATCH && placeAt > 0L && s.place == Place.UNKNOWN && now - placeAt > UNKNOWN_MS + TAP_WAIT_MS && place == Place.UNKNOWN) return stop(Why.UNKNOWN_SCREEN)
-        return Do.Nothing
-    }
-
-    private fun enter(from: Place) {
-        when (place) {
-            Place.MATCH -> if (!inMatch) { inMatch = true; matches++; turn++; notices = 0; drops = 0 }
-            Place.RESULT, Place.HOME, Place.TABLES -> {
-                if (inMatch) {
-                    inMatch = false; floor = -1L
-                    // جاء دوره ولم يسدد = غائب. لم يأتِ دوره أصلاً = الخصم أنهى الطاولة: لا ذنب له، إلا إن تكرر ثلاث مرات
-                    if (played) noTurns = 0 else if (hadTurn || ++noTurns >= 3) away = true
-                }
-                // عاد من البحث بلا مباراة: انقطاع أو لا خصم
-                else if (from == Place.SEARCH) { drops++; floor = -1L }
-                // المباراة التالية تبدأ حسابها من هنا (ضربة أول لحظة قد تسبق تأكيد شاشة المباراة)
-                played = false; hadTurn = false
-                if (place == Place.TABLES) { ends = 0; swipes = 0; goal = 0L }
-                if (place != Place.RESULT && from != Place.NOTICE) notices = 0
+        if (s.match) {
+            // ظهور الطاولة وحده يكفي للسكون: لا ننتظر قراءة ثانية
+            matchAt = now; prev = s; prevAt = now
+            if (phase != Phase.MATCH) {
+                // نافذة فوق الطاولة أُغلقت: المباراة نفسها، لا جديدة. وطاولة دخلها المستخدم بنفسه لا تُحسب
+                if (if (phase == Phase.RESULT) pressed else enteredFee > 0L) { matches++; turn++ }
+                phase = Phase.MATCH; kind = 0; tries = 0; enteredFee = 0L; goal = 0L; fails.clear(); missing.clear(); retries = 0; retryAt = 0L; pressed = false
             }
-            Place.NOTICE -> notices++
-            else -> Unit
+            note = Note.MATCH
+            return Do.Nothing
+        }
+        if (phase == Phase.MATCH) {
+            if (now - matchAt < GONE_MS) return Do.Nothing
+            phase = Phase.RESULT; kind = 0; tries = 0
+        }
+        val p = prev; val same = p != null && agree(p, s)
+        if (!same) { prev = s; prevAt = now; return Do.Nothing }
+        if (now - prevAt < LOOK_GAP_MS) return Do.Nothing
+        prevAt = now; prev = s
+
+        val k = if (s.cards.isNotEmpty()) 1 else if (s.button != null) 2 else 3
+        if (k != kind) { kind = k; kindAt = now; if (k != 1 || phase != Phase.ENTERED) { tries = 0; tapAt = 0L }; if (k != 1) delayMs = -1L }
+
+        if (phase == Phase.ENTERED) {
+            val t = now - enteredAt
+            if (k == 1 && t > TAP_WAIT_MS) {
+                // بقينا في قائمة الطاولات: لم يُفتح الدخول
+                phase = Phase.LOBBY
+                fails[enteredFee] = (fails[enteredFee] ?: 0) + 1
+                if (fails.values.sum() == 2) { note = Note.UNKNOWN; return Do.Ask(true) }
+            } else if (k == 2 && t > BACK_MS && now - kindAt > TAP_WAIT_MS || t > SEARCH_MS) phase = Phase.LOBBY
+            else { note = Note.SEARCH; return Do.Nothing }
+        }
+        if (k == 1 && phase == Phase.RESULT) phase = Phase.LOBBY
+        return when (k) {
+            1 -> checked(s, now) ?: tables(s, now, width)
+            2 -> press(s, now)
+            else -> {
+                note = if (phase == Phase.RESULT) Note.RESULT else Note.LOOKING
+                if (now - kindAt > ASK_MS) ask() else Do.Nothing
+            }
         }
     }
 
-    /** شروط التوقف قبل أي خطوة نحو مباراة جديدة. null = أكمل */
+    /** شاشة لا نعرف زرها. اكتمل العدد = لا حاجة للمتابعة، نتوقف هنا */
+    private fun ask(): Do {
+        if (full()) return stop(Why.MAX_MATCHES)
+        note = Note.UNKNOWN
+        return Do.Ask(false)
+    }
+
+    private fun full() = cfg.maxMatches > 0 && matches >= cfg.maxMatches
+
+    /** شروط التوقف في قائمة الطاولات قبل كل دخول. null = أكمل */
     private fun checked(s: Seen, now: Long): Do? {
-        if (away) return stop(Why.AWAY)
-        if (drops >= 3) return stop(Why.CONNECTION)
         val c = s.coins
+        if (full()) return stop(Why.MAX_MATCHES)
         if (c == null) {
             if (noCoinsAt == 0L) noCoinsAt = now
-            return if (now - noCoinsAt > NO_COINS_MS) stop(Why.NO_COINS_READ) else Do.Nothing
+            if (now - noCoinsAt > NO_COINS_MS) note = Note.NO_COINS
+            return Do.Nothing
         }
         noCoinsAt = 0L
         if (firstCoins < 0) firstCoins = c
-        // الرصيد نقص ونحن في القوائم ولم ندخل مباراة: شيء لا نعرفه صرف عملات
-        if (floor >= 0 && c < floor) return stop(Why.LOST_COINS)
-        // بعد مباراة أو بحث: أقصى ما يمكن أن ينقص هو رسوم الدخول
-        if (floor < 0 && lastCoins >= 0 && c < lastCoins - paidFee) return stop(Why.LOST_COINS)
-        if (floor < 0) paidFee = 0L
-        floor = c; lastCoins = c
+        lastCoins = c
         if (cfg.target > 0 && c >= cfg.target) return stop(Why.TARGET)
         if (c <= cfg.reserve) return stop(Why.RESERVE)
-        if (cfg.maxMatches > 0 && matches >= cfg.maxMatches) return stop(Why.MAX_MATCHES)
         return null
     }
 
-    /** زر الشاشة المعروف: ضغطة واحدة، ثم ننتظر تغيّر الشاشة؛ ومحاولة ثانية فقط */
-    private fun press(s: Seen, now: Long, settle: Long): Do {
-        if (place == Place.NOTICE && notices > 6) return stop(Why.STUCK)
-        if (now - placeAt < settle) return Do.Nothing
-        val b = s.button
-        if (b == null) return if (now - placeAt > UNKNOWN_MS) stop(Why.STUCK) else Do.Nothing
-        if (tapPlace == place && now - tapAt < TAP_WAIT_MS) return Do.Nothing
-        if (tries >= 2) return stop(Why.STUCK)
-        return tap(b.x, b.y, now)
+    /** زر نعرفه في هذه الشاشة: ضغطة، ثم ننتظر تغيّر الشاشة */
+    private fun press(s: Seen, now: Long): Do {
+        val b = s.button ?: return Do.Nothing
+        note = if (phase == Phase.RESULT) Note.RESULT else Note.LOOKING
+        // الضغطة السابقة فتحت شاشة أخرى نعرف زرها أيضاً
+        tapped?.let { if (tries > 0 && (abs(it.x - b.x) > 12 || abs(it.y - b.y) > 12)) { tries = 0; kindAt = now } }
+        if (now - max(kindAt, if (phase == Phase.RESULT) matchAt else 0L) < (if (phase == Phase.RESULT) cfg.resultMs else 500L)) return Do.Nothing
+        if (tries > 0 && now - tapAt < TAP_WAIT_MS) return Do.Nothing
+        // ضُغط ثلاث مرات ولم يتغير شيء: قد لا يكون الزر الصحيح، أو الإنترنت مقطوع. نسأل، ونعيد كل نصف دقيقة
+        if (tries >= 3 && now - tapAt < RETRY_MS) return ask()
+        tries++; tapAt = now; tapped = b; if (phase == Phase.RESULT) pressed = true
+        return Do.Tap(b.x, b.y)
     }
 
-    private fun tables(s: Seen, now: Long): Do {
-        val coins = s.coins ?: return Do.Nothing
-        // مهما كان السبب: لا نبقى في القائمة بلا دخول
-        if (now - placeAt > TABLES_MS) return stop(Why.STUCK)
-        for (c in s.cards) if (c.fee > 0) known[c.fee] = c.open
-        if (tapPlace == place) {
-            if (now - tapAt < TAP_WAIT_MS) return Do.Nothing
-            if (tries >= 2) return stop(Why.STUCK)
-        }
-        if (now - swipeAt < SWIPE_WAIT_MS) return Do.Nothing
+    private fun sign(s: Seen) = s.cards.joinToString(",") { "${it.fee}@${(it.x / 12).toInt()}" }
 
-        // «أعلى طاولة» و«عشوائي» يحتاجان رؤية القائمة كلها مرة؛ «طاولة محددة» تكفيها رؤيتها
-        if (goal == 0L || goal > limit(coins)) {
-            val needAll = cfg.mode == Mode.HIGHEST || cfg.mode == Mode.RANDOM || (cfg.mode == Mode.LIST && cfg.order != Order.FIRST)
-            goal = if (needAll && !scanned) 0L else pick(coins)
-            if (goal == 0L && scanned) {
-                // نتأكد بمسح ثانٍ قبل أن نقول لا توجد طاولة مناسبة
-                if (sureNone) return stop(Why.NO_TABLE)
-                sureNone = true; known.clear(); scanned = false; ends = 0; swipes = 0
+    private fun drag(s: Seen, dx: Double, now: Long): Do { beforeDrag = sign(s); dragAt = now; drags++; return Do.Drag(dx) }
+
+    private fun tables(s: Seen, now: Long, width: Double): Do {
+        val coins = s.coins ?: return Do.Nothing
+        note = Note.LOOKING
+        for (c in s.cards) { missing.remove(c.fee); if (TableList.of(c.fee) == null) extra.add(c.fee) }
+        if (now - dragAt < DRAG_WAIT_MS) return Do.Nothing
+        // لم تتحرك القائمة بعد السحب: وصلنا إلى طرفها
+        val still = beforeDrag != null && beforeDrag == sign(s)
+        if (beforeDrag != null) {
+            // ثلاث سحبات بلا حركة: سحبة واحدة قد تضيع فلا تُحسب طرفاً
+            if (!still) stuck = 0 else if (centering == 0 && ++stuck >= 3) { stuck = 0; ends = ends or (if (dir > 0) 2 else 1); dir = -dir }
+            beforeDrag = null
+        }
+
+        if (goal == 0L || goal > limit(coins) || !open(goal)) {
+            // رسوم الفعاليات لا تُعرف مسبقاً: «أعلى طاولة» و«عشوائي» معها يحتاجان رؤية القائمة كلها مرة
+            val look = cfg.other && !scanned && (cfg.mode == Mode.HIGHEST || cfg.mode == Mode.RANDOM)
+            goal = if (look) 0L else pick(coins)
+            delayMs = -1L; centering = 0
+            if (goal == 0L && !look) {
+                // الرصيد نفسه لا يسمح بأي طاولة: نتأكد بأربع قراءات ثم نتوقف
+                if (fits(coins).isEmpty()) return if (++noFit >= 4) stop(Why.NO_TABLE) else Do.Nothing
+                if (retries >= MAX_RETRIES) return stop(Why.NO_TABLE)
+                if (retryAt == 0L) retryAt = now + RETRY_MS
+                if (now >= retryAt) { retryAt = 0L; retries++; fails.clear(); missing.clear() }
+                note = Note.RETRY
                 return Do.Nothing
             }
-            if (goal > 0L) sureNone = false
+            noFit = 0
+            if (goal > 0L) {
+                ends = 0; drags = 0; stuck = 0
+                // القائمة مرتبة بالرسوم: نبدأ بالاتجاه الذي فيه الطاولة
+                val a = s.cards.first().fee; val z = s.cards.last().fee
+                if (a != z) { val up = z > a; if (goal > max(a, z)) dir = if (up) 1 else -1 else if (goal < min(a, z)) dir = if (up) -1 else 1 }
+            }
         }
-        val card = s.cards.filter { it.fee == goal && it.open }.let { if (it.size == 1) it[0] else null }
+        // الرسوم نفسها في بطاقتين: التي جائزتها الضعف هي طاولة الجدول
+        val card = s.cards.filter { it.fee == goal }.let { l -> if (l.size > 1) l.firstOrNull { it.prize == goal * 2 } ?: l[0] else l.firstOrNull() }
         if (goal > 0L && card != null) {
-            if (countAt == 0L) countAt = now
-            goalSeenAt = now
-            val left = cfg.waitMs - (now - countAt)
-            if (left > 0) return Do.Count(left, goal)
-            countAt = 0L
+            seenGoalAt = now
+            // تتمركز الطاولة المختارة في منتصف الشاشة، إلا إن كانت عند طرف القائمة
+            val off = card.x - width / 2
+            if (abs(off) > width * 0.10 && centering < 3 && !(still && centering > 0)) { centering++; return drag(s, off, now) }
+            if (delayMs < 0) { delayMs = cfg.delayMin * 1000L + (if (cfg.delayMax > cfg.delayMin) rnd.nextInt((cfg.delayMax - cfg.delayMin) * 1000 + 1) else 0); readyAt = now }
+            leftMs = max(0L, delayMs - (now - readyAt))
+            note = Note.WAITING
+            if (leftMs > 0) return Do.Nothing
             // آخر فحص على القراءة نفسها التي سنضغط عليها
-            if (card.fee > limit(coins) || card.fee > coins) { goal = 0L; return Do.Nothing }
-            paidFee = card.fee; floor = -1L; resweeps = 0
-            return tap(card.x, card.y, now, card.fee)
+            if (card.fee > limit(coins)) { goal = 0L; return Do.Nothing }
+            phase = Phase.ENTERED; enteredAt = now; enteredFee = card.fee; delayMs = -1L; centering = 0
+            return Do.Tap(card.x, card.y, card.fee)
         }
-        if (countAt > 0L && now - goalSeenAt <= BLINK_MS) return Do.Nothing
-        countAt = 0L
-        if (s.firstEnd) ends = ends or 1
-        if (s.lastEnd) ends = ends or 2
-        if (ends == 3) {
-            if (!scanned) { scanned = true; ends = 0; swipes = 0; return Do.Nothing }
-            // مررنا على القائمة كلها والطاولة المطلوبة ليست فيها: رسومها قُرئت خطأ أو تغيرت. نختار غيرها،
-            // وبعد مرات نمسح القائمة من جديد
-            known.remove(goal); goal = 0L; ends = 0; swipes = 0
-            if (++resweeps > 4) return stop(Why.NO_TABLE)
-            if (resweeps == 2) { known.clear(); scanned = false }
+        // قراءة واحدة بلا الطاولة لا تعيد التأخير من أوله
+        if (goal > 0L && seenGoalAt > 0L && now - seenGoalAt < 1_500L) return Do.Nothing
+        centering = 0
+        if (ends == 3 || drags > MAX_DRAGS) {
+            // مررنا على القائمة كلها
+            ends = 0; drags = 0
+            scanned = true
+            if (goal > 0L) { missing.add(goal); goal = 0L }
             return Do.Nothing
         }
-        if (++swipes > MAX_SWIPES) return stop(Why.STUCK)
-        if (s.lastEnd) sweep = -1 else if (s.firstEnd) sweep = 1
-        swipeAt = now
-        return Do.Swipe(sweep)
+        return drag(s, dir * width * 0.45, now)
     }
 }
