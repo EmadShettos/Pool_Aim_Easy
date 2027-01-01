@@ -90,7 +90,7 @@ class CueLearn {
 
     fun clear() { recent.clear(); against.clear(); bars = -1; fromMenu = false; sure = false }
 
-    /** العصا من القائمة: تُثبَّت حتى تتغير العصا، أو تُثبت ضربتان متتاليتان قوة أخرى (طاولة بلا بونص اللعبة مثلاً) */
+    /** العصا من القائمة: مكتوبة وواضحة، فتُقفل عليها. لا تغيّرها أي ضربة، بل قراءة جديدة من القائمة فقط */
     fun menu(b: Int) {
         recent.clear(); against.clear()
         bars = b.coerceIn(0, MAX_BARS); fromMenu = true; sure = true
@@ -106,6 +106,7 @@ class CueLearn {
 
     /** ضربة جديدة. true = تغيّر عدد الخانات المعروف */
     fun add(raw: DoubleArray): Boolean {
+        if (fromMenu) return false
         val k0 = bestOf(raw); val lo = raw[k0]
         // لا قوة تفسّر الضربة: قراءة خاطئة أو ضربة شديدة الحساسية
         if (lo > 1.2) return false
@@ -121,20 +122,20 @@ class CueLearn {
             val t = sum(against); val k = bestOf(t)
             if (gap(t, k) < 0.6 || t[bars] - t[k] < 1.0) return false
             recent.clear(); recent.addAll(against); against.clear()
-            bars = k; fromMenu = false
+            bars = k
             return bars != old
         }
         recent.add(c); if (recent.size > 6) recent.removeAt(0)
         val t = sum(recent); val k = bestOf(t); val g = gap(t, k)
         if (g < 0.35) return false
-        bars = k; fromMenu = false
+        bars = k
         sure = g >= 0.9 && recent.size >= 2
         return bars != old
     }
 
-    /** معروفة من الضربات: جار أوضح يصححها. المعروفة من القائمة لا تتغير هكذا */
+    /** معروفة من الضربات: جار أوضح يصححها */
     private fun refine(old: Int): Boolean {
-        if (fromMenu || recent.size < 3) return false
+        if (recent.size < 3) return false
         val t = sum(recent); val k = bestOf(t)
         if (k == bars || t[bars] - t[k] < 0.25) return false
         bars = k

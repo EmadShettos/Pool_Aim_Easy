@@ -1790,8 +1790,8 @@ class ChetoEngine {
     var checkShots = false
         set(v) { field = v; checkSnap = null; checkPend = null }
     var onChecked: ((ShotCheck.Shot) -> Unit)? = null
-    /** «تلقائي»: نتابع كل ضربة لنعرف قوة العصا منها. لا يغيّر الخطوط */
-    private val learning: Boolean get() = manualPower.isNaN() && onLearn != null
+    /** «تلقائي» والقائمة لم تُفتح: نتابع كل ضربة لنعرف قوة العصا منها. المقروءة من القائمة مقفولة فلا نتابع شيئاً */
+    private val learning: Boolean get() = manualPower.isNaN() && onLearn != null && !learn.fromMenu
     /** أبعاد الطاولة كما قُرئت، للتقرير: المقياس والمركز ونصف قطر الكرة */
     val checkTable: String get() = geom?.let { String.format(java.util.Locale.US, "%.4f %.2f %.2f R%.2f h%d", it.scale, it.cx, it.cy, it.ballR, savedHits) } ?: "-"
     /** مدخلات الخطوط المرسومة الآن */
