@@ -153,7 +153,10 @@ class ChetoService : Service() {
             override fun onStop() { main.post { stopSelf() } }
         }, main)
         running = true
-        // قوة العصا من آخر قياس (إن وُجد)، ثم تُقاس من جديد تلقائياً مع كل ضربة
+        // «تلقائي»: قوة العصا من آخر مرة (إن وُجدت)، ثم من قائمة العصيان عند فتحها، وإلا من الضربات.
+        // حساب الضربة على خيط جانبي منخفض الأولوية: لا يؤخر الخطوط
+        learnPool = Executors.newSingleThreadExecutor { t -> Thread(t, "cheto-cue").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+        engine.onLearn = { s -> runCatching { learnPool?.execute { runCatching { CueLearn.costs(s) }.getOrNull()?.let { c -> workerH?.post { engine.learned(c) } } } } }
         engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
         engine.onCuePower = { onCuePowerMeasured(it) }
         engine.restoreSpinLevel(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getInt(PREF_SPIN_LEVEL, 0))
@@ -190,6 +193,7 @@ class ChetoService : Service() {
         main.removeCallbacks(rotationWatch)
         checkOn = false
         checkPool?.shutdownNow(); checkPool = null
+        learnPool?.shutdownNow(); learnPool = null
         runCatching { vdisplay?.release() }
         vdisplay = null
         // خيط الرؤية قد يكون يقرأ صورة من القارئ الآن. إغلاقه من هنا أثناء القراءة يُسقط التطبيق كله (ومعه خدمة التسديد التلقائي)،
@@ -227,15 +231,10 @@ class ChetoService : Service() {
             this, 0, Intent(this, ChetoService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        // قوة العصا تُكتشف تلقائياً من أول ضربة ثم تتحدث مع كل ضربة
-        val level = PoolPhysics.cueLevelOf(engine.cuePower)
         val text = when {
             powerMode in 1..10 && isAr -> "قوة العصا (يدوي): $powerMode من 10"
             powerMode in 1..10 -> "Cue power (manual): $powerMode of 10"
-            (engine.cuePowerMeasured || engine.cuePowerRestored) && isAr -> "قوة العصا (تلقائي): $level من 10"
-            engine.cuePowerMeasured || engine.cuePowerRestored -> "Cue power (auto): $level of 10"
-            isAr -> "صوّب والمسارات تظهر تلقائياً؛ لدقة الارتدادات اختر قوة عصاك (يدوي)"
-            else -> "Aim and paths appear automatically; for accurate rebounds set your cue power (Manual)"
+            else -> autoCueText(isAr)
         }
         return Notification.Builder(this, ch)
             .setContentTitle(if (isAr) "شيتو يعمل: التنبؤ التلقائي" else "Cheto is running: auto prediction")
@@ -256,7 +255,23 @@ class ChetoService : Service() {
         }
     }
 
-    /** قوة العصا المقاسة: تُحفظ للجلسات القادمة وتظهر في الإشعار */
+    /** «تلقائي»: العصا المعروفة الآن ومن أين عُرفت. الأرقام هي خانات اللعبة نفسها (مع بونص اللعبة البنفسجي) */
+    private fun autoCueText(isAr: Boolean): String {
+        val b = engine.cueBars
+        val m = engine.menuCue
+        return when {
+            b >= 0 && engine.cueFromMenu && m != null -> {
+                val extra = if (m.powerBonus > 0) (if (isAr) " (منها ${m.powerBonus} بونص)" else " (${m.powerBonus} bonus)") else ""
+                if (isAr) "من قائمة العصيان: القوة $b$extra، التدوير ${m.spin}" else "From the cue list: power $b$extra, spin ${m.spin}"
+            }
+            b >= 0 && engine.cuePowerMeasured -> if (isAr) "من ضرباتك: القوة $b" else "From your shots: power $b"
+            b >= 0 -> if (isAr) "من آخر مرة: القوة $b. افتح قائمة العصيان أو العب ضربة للتأكد" else "From last time: power $b. Open the cue list or play a shot to confirm"
+            isAr -> "لم تُعرف العصا بعد: افتح قائمة العصيان في اللعبة مرة، أو العب ضربة"
+            else -> "Cue not known yet: open the game's cue list once, or play a shot"
+        }
+    }
+
+    /** قوة العصا المعروفة تلقائياً: تُحفظ للجلسات القادمة وتظهر في الإشعار */
     private fun onCuePowerMeasured(p: Double) {
         getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putFloat(PREF_CUE_POWER, p.toFloat()).apply()
         main.post {
@@ -965,13 +980,7 @@ class ChetoService : Service() {
         levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
         autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
         powerText?.text = if (manual) "$powerMode / 10" else ""
-        val lv = PoolPhysics.cueLevelOf(engine.cuePower)
-        autoInfoV?.text = when {
-            engine.cuePowerMeasured && isAr -> "المقاسة من ضرباتك: $lv / 10"
-            engine.cuePowerMeasured -> "Measured from your shots: $lv / 10"
-            isAr -> "لم تُعرف بعد (الآن $lv / 10): ثبّت القوة لحظة قبل الإفلات لتُعرف من أول ضربة"
-            else -> "Not detected yet (now $lv / 10): hold the power still a moment before releasing"
-        }
+        autoInfoV?.text = autoCueText(isAr)
         linesText?.text = if (linesOn) {
             if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
         } else {
@@ -1023,6 +1032,7 @@ class ChetoService : Service() {
     private var checkRows: List<ShotCheck.Row> = emptyList()
     /** الحساب على خيط وحده بأولوية دنيا: لا يؤخر التنبؤ */
     private var checkPool: ExecutorService? = null
+    private var learnPool: ExecutorService? = null
 
     private fun checkRow(lines: TextView): View {
         val c = chip("") { setCheck(!checkOn) }

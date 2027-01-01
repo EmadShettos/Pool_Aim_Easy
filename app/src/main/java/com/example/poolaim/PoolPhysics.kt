@@ -6,6 +6,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -83,6 +84,15 @@ object PoolPhysics {
         val maxPower = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]
         return (1.0 - sqrt(1.0 - pullFraction(powerPct))) * maxPower
     }
+
+    /**
+     * أقصى سرعة انطلاق حسب عدد خانات «قوة الضربة» المضاءة أمام العصا في قائمة اللعبة (الخضراء + بونص اللعبة البنفسجي).
+     * خطّية: 0 = 666 (المبتدئين)، 3 = 716، 5 = 747، 8 = 794، 9 = 807، 10 = 826، مقاسة من ضربات عصيان ظهرت خاناتها في القائمة.
+     */
+    fun barPower(bars: Int): Double = 666.0 + 16.0 * bars.coerceIn(0, 16)
+
+    /** أقرب عدد خانات لقوة معروفة */
+    fun barsOf(power: Double): Int = ((power - 666.0) / 16.0).roundToInt().coerceIn(0, 16)
 
     /** أقصى سرعة انطلاق لمستوى قوة العصا (1..10) */
     fun cueMaxPower(cueLevel: Int): Double = CUE_POWER[cueLevel.coerceIn(1, CUE_POWER.size) - 1]

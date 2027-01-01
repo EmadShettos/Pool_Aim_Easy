@@ -74,8 +74,8 @@ class ChetoEngine {
     private val hide = Result(Kind.HIDE)
 
     /**
-     * أقصى سرعة انطلاق للعصا الحالية (وحدة/ثانية) = «قوة العصا». تُقاس تلقائياً بعد كل ضربة من حركة البيضاء الفعلية
-     * (لا إعدادات يدوية): 666 = عصا المبتدئين (المستوى 1) ... 843 = المستوى 10.
+     * أقصى سرعة انطلاق للعصا الحالية (وحدة/ثانية) = «قوة العصا» في الوضع التلقائي: من خانات العصا المستخدمة في قائمة
+     * العصيان، وإلا من مواضع وقوف الكرات بعد الضربة (CueLearn). 666 = عصا المبتدئين (صفر خانات)، و16 لكل خانة.
      */
     var cuePower = DEFAULT_CUE_POWER
         private set
@@ -291,10 +291,52 @@ class ChetoEngine {
     /** قيمة محفوظة من جلسة سابقة (تبقى حتى تُقاس من ضربة جديدة) */
     fun restoreCuePower(p: Double) {
         if (p in 600.0..900.0) {
-            // المحفوظة من جلسة سابقة تبقى حتى تؤكد ضربتان جديدتان مستوى آخر (ضربة شاذة واحدة لا تغيّرها)
-            cuePower = PoolPhysics.cueMaxPower(PoolPhysics.cueLevelOf(p)); cuePowerRestored = true
-            powerHist.clear()
+            learn.restore(PoolPhysics.barsOf(p))
+            cuePower = PoolPhysics.barPower(learn.bars); cuePowerRestored = true
         }
+    }
+
+    // ---------- «تلقائي»: العصا من قائمة اللعبة، وإلا من الضربات ----------
+
+    private val learn = CueLearn()
+    /** عدد خانات القوة المعروف الآن (-1 = لم يُعرف) */
+    val cueBars: Int get() = learn.bars
+    /** معروف من قائمة العصيان */
+    val cueFromMenu: Boolean get() = learn.fromMenu
+    /** آخر عصا قُرئت «قيد الاستخدام» */
+    var menuCue: CueMenu.Cue? = null
+        private set
+    private var menuPend: CueMenu.Cue? = null
+    private var menuAt = 0L
+
+    /** ضربة انتهت ومواضع وقوفها معروفة: تُحسب كلفتها على خيط جانبي (CueLearn.costs) ثم تعود إلى learned */
+    var onLearn: ((ShotCheck.Shot) -> Unit)? = null
+
+    fun learned(c: DoubleArray) { if (learn.add(c)) useBars("shots") }
+
+    private fun useBars(from: String) {
+        val np = PoolPhysics.barPower(learn.bars)
+        val first = !cuePowerMeasured
+        cuePowerMeasured = true
+        trackDebug?.invoke("cue bars ${learn.bars} from $from power $np")
+        if (np != cuePower) { cuePower = np; if (manualPower.isNaN()) forceSim = true } else if (!first && from == "shots") return
+        onCuePower?.invoke(np)
+    }
+
+    /** قائمة العصيان مفتوحة: العصا «قيد الاستخدام» وخاناتها. قراءتان متتاليتان متفقتان (القائمة قد تكون في حركة) */
+    private fun readCueMenu(f: RgbFrame, now: Long) {
+        if (now - menuAt < 220L) return
+        menuAt = now
+        val c = CueMenu.read(f)
+        val p = menuPend; menuPend = c
+        if (c == null || !c.same(p) || abs(c.y - p!!.y) > f.h / 200) return
+        val old = menuCue
+        if (c.same(old) && learn.fromMenu && learn.bars == c.power && spinLevel == c.spin) return
+        menuCue = c
+        trackDebug?.invoke("cue menu: $c")
+        learn.menu(c.power)
+        useBars("menu")
+        if (c.spin != spinLevel && c.spin in 0..15) { spinLevel = c.spin; forceSim = true; onSpinLevel?.invoke(c.spin) }
     }
 
     /** قوة يختارها المستخدم من القائمة العائمة (NaN = تلقائي: القوة المقاسة) */
@@ -316,9 +358,6 @@ class ChetoEngine {
     private var trustArr = DoubleArray(0)
     private var trustAt = 0L
     var debugPull = false
-
-    /** قياسات قوة العصا في هذه الجلسة (آخر 5 ضربات صالحة) */
-    private val powerHist = ArrayList<Double>()
 
     // تتبع البيضاء بعد إطلاق الضربة (لقياس قوة العصا)
     private var trk = false
@@ -1262,10 +1301,11 @@ class ChetoEngine {
      */
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
         if (suggest) hidePocketMark(f)
+        runCatching { readCueMenu(f, now) }
         val was = shown
         val r = if (suggest) advise(step(f, now, frameTime), f, now) else step(f, now, frameTime)
         // الفحص وحده يقف إن أخطأ، والتنبؤ يكمل
-        if (checkShots) runCatching { checkStep(f, now, was) }.onFailure { checkPend = null; checkSnap = null }
+        if (checkShots || learning) runCatching { checkStep(f, now, was) }.onFailure { checkPend = null; checkSnap = null }
         if (practiceAuto) { notePractice(f, now); noteClock(f, now) }
         val lf = lastFrame
         if (keepAfterShot && shown && lf != null && (pullingNow || !weakNow.isNaN())) {
@@ -1646,7 +1686,7 @@ class ChetoEngine {
                 if (sMeasured && !sNorm.isNaN()) sObj else -1, if (sNorm.isNaN()) Double.NaN else 2 * PoolPhysics.BALL_R * sin(BreakShot.trueAngle(sNorm) - BreakShot.trueAngle(sAng))
             ).also { it.run(CAST_FIRST, CAST_NS) }
         }
-        if (checkShots) checkSnap = ShotCheck.Shot(xs.copyOf(), ys.copyOf(), cueIdx, sAng, pull, false, spTop, spSide, spinLevel, effectivePower).also { s ->
+        if (checkShots || learning) checkSnap = ShotCheck.Shot(xs.copyOf(), ys.copyOf(), cueIdx, sAng, pull, false, spTop, spSide, spinLevel, effectivePower).also { s ->
             // ضربة البداية: نوعها من شكل الكرات (مثلث 15 أو 10، معيّن 9)، ومواضعها من أنظف القراءات
             castRack?.takeIf { cast != null }?.let { rk ->
                 s.rack = if (rk.exact) 8 else rk.slot.count { it >= 0 } + rk.hidden.size
@@ -1750,6 +1790,8 @@ class ChetoEngine {
     var checkShots = false
         set(v) { field = v; checkSnap = null; checkPend = null }
     var onChecked: ((ShotCheck.Shot) -> Unit)? = null
+    /** «تلقائي»: نتابع كل ضربة لنعرف قوة العصا منها. لا يغيّر الخطوط */
+    private val learning: Boolean get() = manualPower.isNaN() && onLearn != null
     /** أبعاد الطاولة كما قُرئت، للتقرير: المقياس والمركز ونصف قطر الكرة */
     val checkTable: String get() = geom?.let { String.format(java.util.Locale.US, "%.4f %.2f %.2f R%.2f h%d", it.scale, it.cx, it.cy, it.ballR, savedHits) } ?: "-"
     /** مدخلات الخطوط المرسومة الآن */
@@ -1775,6 +1817,8 @@ class ChetoEngine {
         if (now - checkFrom > 25000L) { checkPend = null; return }
         if (!shown) checkShownAt = 0L else if (checkShownAt == 0L) checkShownAt = now
         if (trk || now - checkFrom < 900L || now - checkScanAt < 350L || (shown && now - checkShownAt < 700L)) return
+        // الخطوط مثبتة بعد التسديدة: تغطي الكرات، فننتظر التصويب التالي
+        if (frozen != null) return
         // بدأ التصويب التالي: الكرات وقفت، ومواضعها معروفة. وإلا مسحان متتاليان متطابقان
         val bs: List<SeenBall>; val c: Int
         if (shown && cueIdx in balls.indices) { bs = balls; c = cueIdx }
@@ -1794,7 +1838,14 @@ class ChetoEngine {
         p.endCue = c
         // لم تتحرك البيضاء: أُلغي السحب، لا ضربة
         if (c >= 0 && hypot(p.endXs[c] - p.xs[p.cue], p.endYs[c] - p.ys[p.cue]) < PoolPhysics.BALL_R * 0.3) return
-        onChecked?.invoke(p)
+        // كل الكرات في أماكنها والبيضاء لم تُقرأ، أو اختفى معظم الكرات: نافذة فوق الطاولة، لا ضربة
+        fun still(i: Int) = p.xs.indices.any { it != p.cue && hypot(p.endXs[i] - p.xs[it], p.endYs[i] - p.ys[it]) < PoolPhysics.BALL_R * 0.25 }
+        if (c < 0 && bs.indices.all { still(it) } && bs.size < p.xs.size && p.pull < 0.12) return
+        if (bs.size < p.xs.size - 6) return
+        // كرة ملونة لم تتحرك قُرئت «بيضاء» (البيضاء دخلت أو لم تظهر بعد)
+        if (c >= 0 && still(c)) p.endCue = -1
+        if (learning) onLearn?.invoke(p)
+        if (checkShots) onChecked?.invoke(p)
     }
 
     // ---------- ضربة البداية ----------
@@ -2522,47 +2573,13 @@ class ChetoEngine {
         if (f <= 0.05) return
         val m = v0 / f
         trackDebug?.invoke("  v0 %.0f n %d err %.3f -> power %.0f (level %d)".format(v0, n, slopeErr / b, m, PoolPhysics.cueLevelOf(m)))
+        // السحب الخفيف يقيس أعلى من الحقيقة بعدة درجات: لا يُعتمد
+        if (pull < 0.52) return
         checkPend?.measured = m
-        if (m < 620.0 || m > 885.0) return
-        addPowerSample(m)
-    }
-
-    /**
-     * قوة العصا من القياسات: أول ضربة صالحة تكفي (تُقرّب لأقرب مستوى)، ثم الوسيط لآخر 5 ضربات يصحح أي قياس شاذ.
-     * قيمة محفوظة من جلسة سابقة لا تتغير إلا بضربتين جديدتين متفقتين. تغيير العصا أثناء اللعب: ضربتان متفقتان
-     * بعيدتان عن السابق تبدآن من جديد. لا يؤثر هذا على الوضع اليدوي (القوة المختارة تبقى كما هي).
-     */
-    private fun addPowerSample(m: Double) {
-        powerHist.add(m)
-        if (powerHist.size > 5) powerHist.removeAt(0)
-        if (powerHist.size >= 4) {
-            val n0 = powerHist.size
-            val a = powerHist[n0 - 1]; val b = powerHist[n0 - 2]
-            val older = median(powerHist.subList(0, n0 - 2))
-            if (abs(a - b) / b < 0.04 && abs(a - older) / older > 0.06 && abs(b - older) / older > 0.06) {
-                powerHist.clear(); powerHist.add(b); powerHist.add(a)
-            }
-        }
-        val n = powerHist.size
-        val lv = when (n) {
-            // المحفوظة من جلسة سابقة: ضربة واحدة لا تكفي لتغييرها
-            1 -> if (cuePowerRestored && !cuePowerMeasured) return else PoolPhysics.cueLevelOf(m)
-            // ضربتان مختلفتان كثيراً: ننتظر الثالثة (الوسيط)
-            2 -> {
-                val a = powerHist[0]; val b = powerHist[1]
-                if (abs(PoolPhysics.cueLevelOf(a) - PoolPhysics.cueLevelOf(b)) > 1) return
-                PoolPhysics.cueLevelOf((a + b) / 2.0)
-            }
-            // عدد زوجي: وسيط آخر ثلاث (الأحدث)
-            else -> PoolPhysics.cueLevelOf(median(if (n % 2 == 0) powerHist.subList(1, n) else powerHist))
-        }
-        val np = PoolPhysics.cueMaxPower(lv)
-        if (!cuePowerMeasured || np != cuePower) {
-            cuePower = np
-            cuePowerMeasured = true
-            if (manualPower.isNaN()) forceSim = true
-            onCuePower?.invoke(np)
-        }
+        if (m < 640.0 || m > 890.0 || learn.bars >= 0) return
+        // لم تُعرف العصا بعد: تقدير فوري من السرعة حتى تقف الكرات فتُعرف بدقة
+        learn.restore(PoolPhysics.barsOf(m).coerceAtMost(CueLearn.MAX_BARS))
+        useBars("speed")
     }
 
     private fun median(a: List<Double>): Double {
