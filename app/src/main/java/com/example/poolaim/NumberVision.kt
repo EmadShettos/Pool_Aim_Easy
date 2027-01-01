@@ -382,7 +382,8 @@ object NumberVision {
             if ((a until b).any { it !in place && (dot(it) || gap(it) > 0.36f) }) return null
             val marked = place.count { dot(it) || gap(it) > 0.36f }
             if (marked > 0) {
-                if (place.any { !dot(it) && gap(it) < 0.14f }) return null
+                // الفاصلة قد تلتصق بالرقم الذي قبلها («4.») فيبدو أعرض من أي رقم
+                if (place.any { !dot(it) && gap(it) < 0.14f && l.glyphs[it].w < l.glyphs[it].h * 0.85f }) return null
                 for (i in place.reversed()) t = t.substring(0, i - a + 1) + " " + t.substring(i - a + 1)
             }
         }

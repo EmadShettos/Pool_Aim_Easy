@@ -26,13 +26,15 @@ object QueueEyes {
     fun see(f: RgbFrame, keys: ScreenMemory, phase: TableQueue.Phase, nine: Boolean, dx: Double, dy: Double): TableQueue.Seen {
         val nums = NumberVision.read(f)
         val c = coins(f, nums)
-        // زر علّمه المستخدم أولى من الأرقام: شاشة النتيجة فيها مبالغ أيضاً
+        val l = cards(f, nums, c)
+        val tables = TableQueue.Seen(false, c, if (dx == 0.0 && dy == 0.0) l else l.map { TableQueue.Card(it.fee, it.x + dx * f.h, it.y + dy * f.h, it.prize) })
+        // قائمة الطاولات أولاً: قد يكون فيها زر الرجوع نفسه الذي يُضغط في شاشة النتيجة. وقبل المباراة تكفي بطاقة واحدة
+        // الرصيد غير المقروء لا يُضغط معه شيء، فلا يضر أن تبقى قائمة طاولات
+        if (l.size >= 2 || (l.size == 1 && c != null && phase != TableQueue.Phase.RESULT)) return tables
         keys.find(f, nine)?.let { return TableQueue.Seen(false, c, emptyList(), it) }
         if (phase == TableQueue.Phase.RESULT) back(f)?.let { return TableQueue.Seen(false, c, emptyList(), it) }
-        val l = cards(f, nums, c)
-        // قائمة الطاولات: الرصيد ظاهر معها، وبعد المباراة لا تُصدَّق إلا بطاقتان فأكثر
-        if (l.isEmpty() || (phase == TableQueue.Phase.RESULT && l.size < 2)) return TableQueue.Seen(false, c)
-        return TableQueue.Seen(false, c, if (dx == 0.0 && dy == 0.0) l else l.map { TableQueue.Card(it.fee, it.x + dx * f.h, it.y + dy * f.h, it.prize) })
+        // بطاقة واحدة بعد المباراة قد تكون مبالغ شاشة النتيجة
+        return if (l.isEmpty() || (phase == TableQueue.Phase.RESULT && l.size < 2)) TableQueue.Seen(false, c) else tables
     }
 
     /** زر الرجوع في شاشة «الفائز» بعد المباراة: مربع أحمر أسفل اليسار فيه سهم أبيض. يُستخدم بعد المباراة فقط */
@@ -92,6 +94,24 @@ object QueueEyes {
         return best
     }
 
+    /**
+     * رسوم القائمة مرتبة بترتيب الجدول، ومتباعدة بعرض بطاقة، والمتجاورتان على الشاشة متجاورتان في الجدول (طاولة العضوية
+     * بينهما قد لا تظهر). هكذا لا تُحسب حزم العملات في المتجر «10M، 25M، 100M» قائمةَ طاولات
+     */
+    private fun inOrder(row: List<NumberVision.Num>, w: Int): Boolean {
+        if (row.size < 2) return true
+        val gaps = row.zipWithNext { p, q -> q.cx - p.cx }
+        val pitch = gaps.min()
+        if (pitch < w * 0.10) return false
+        val up = row.last().value > row.first().value
+        return row.zipWithNext().withIndex().all { (i, e) ->
+            val (p, q) = e
+            val lo = minOf(p.value, q.value); val hi = maxOf(p.value, q.value)
+            (q.value > p.value) == up && p.value != q.value &&
+                TableList.ALL.count { it.kind == TableList.Kind.STANDARD && it.fee > lo && it.fee < hi } <= Math.round(gaps[i] / pitch) - 1
+        }
+    }
+
     private fun round(v: Long): Boolean { var q = v; while (q >= 1000 && q % 10 == 0L) q /= 10; return q < 1000 }
 
     /**
@@ -99,18 +119,21 @@ object QueueEyes {
      * المعروفة على سطر واحد إن لم تُكتب الجوائز. الزر في مكان كتابة الرسوم
      */
     fun cards(f: RgbFrame, nums: List<NumberVision.Num>, coins: Long? = null): List<TableQueue.Card> {
-        // الرسوم والجوائز أرقام مدوّرة: عدد اللاعبين (52,176) ونحوه ليس منها. إلا طاولة الدخول بكل الرصيد
-        val l = nums.filter { it.value >= 25 && !cut(f, it) && (round(it.value) || (coins != null && (it.value == coins || it.value == coins * 2))) && it.cy > f.h * 0.16 && it.cy < f.h * 0.98 }
+        // موناكو: رسومها الرصيد كله (حتى 20 مليوناً)، وقد تُكتب مختصرة «3.69M»
+        val all = if (coins == null) 0L else minOf(coins, TableList.ALL_IN_CAP)
+        fun allIn(v: Long) = all > 0L && TableList.of(v) == null && abs(v - all) * 100 <= all
+        // الرسوم والجوائز أرقام مدوّرة: عدد اللاعبين (52,176) ونحوه ليس منها
+        val l = nums.filter { it.value >= 25 && !cut(f, it) && (round(it.value) || allIn(it.value) || allIn(it.value / 2)) && it.cy > f.h * 0.16 && it.cy < f.h * 0.98 }
         val out = ArrayList<TableQueue.Card>()
         val used = HashSet<NumberVision.Num>()
         for (a in l.sortedByDescending { it.cy }) {
             if (a in used) continue
-            val p = l.filter { it !== a && it !in used && abs(it.cx - a.cx) < f.w * 0.10 && it.value > a.value && it.value <= a.value * 2 && it.value >= a.value / 5 * 8 }
+            val p = l.filter { it !== a && it !in used && abs(it.cx - a.cx) < f.w * 0.10 && it.value > a.value && it.value <= a.value * 2 + (if (allIn(a.value)) a.value / 50 else 0L) && it.value >= a.value / 5 * 8 }
                 .minByOrNull { abs(it.cx - a.cx) + abs(it.cy - a.cy) * 0.3 } ?: continue
             // الرسوم نفسها مكتوبة مرتين في البطاقة (وصف وزر): الأسفل هو الزر
             used.add(a); used.add(p)
             l.filter { it !== a && it.value == a.value && abs(it.cx - a.cx) < f.w * 0.10 }.forEach { used.add(it) }
-            out.add(TableQueue.Card(a.value, a.cx, a.cy, p.value))
+            out.add(TableQueue.Card(if (allIn(a.value)) all else a.value, a.cx, a.cy, p.value))
         }
         // بطاقة لم تُقرأ جائزتها ورسومها على سطر رسوم البطاقات الأخرى
         if (out.isNotEmpty()) {
@@ -122,10 +145,14 @@ object QueueEyes {
             val t = l.filter { TableList.of(it.value) != null }
             val row = t.map { a -> t.filter { abs(it.cy - a.cy) < f.h * 0.02 } }.maxByOrNull { it.size } ?: return out
             val fees = row.sortedBy { it.cx }
-            // رسوم القائمة مرتبة تصاعدياً أو تنازلياً، ومتباعدة بعرض بطاقة
-            if (fees.size >= 2 && fees.zipWithNext().all { (p, q) -> q.cx - p.cx > f.w * 0.10 } &&
-                (fees.zipWithNext().all { (p, q) -> q.value > p.value } || fees.zipWithNext().all { (p, q) -> q.value < p.value }))
+            // «200K، 2M، 8M» ليست رسوم أي طاولة بل جوائز: السطر سطر جوائز، و«100K» فيه ليست تورونتو
+            if (l.any { a -> TableList.of(a.value) == null && !allIn(a.value) && a.value % 2 == 0L && TableList.of(a.value / 2) != null && abs(a.cy - fees[0].cy) < f.h * 0.02 }) return out
+            val mon = l.filter { allIn(it.value) && abs(it.cy - fees[0].cy) < f.h * 0.02 && it.cx < fees[0].cx - f.w * 0.10 }.maxByOrNull { it.cx }
+            if (fees.size + (if (mon != null) 1 else 0) >= 2 && inOrder(fees, f.w))
+            {
+                mon?.let { out.add(TableQueue.Card(all, it.cx, it.cy)) }
                 for (a in fees) out.add(TableQueue.Card(a.value, a.cx, a.cy))
+            }
         }
         out.sortBy { it.x }
         return out

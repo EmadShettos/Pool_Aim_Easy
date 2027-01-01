@@ -11,7 +11,9 @@ object TableList {
         CALL_8("تحديد الجيب للسوداء", "call pocket on the 8"),
         CALL_ALL("تحديد الجيب لكل الكرات", "call pocket on all shots"),
         BANK_8("ضربة مرتدة للسوداء", "cushion shot on the 8"),
-        CALL_ALL_BANK_8("تحديد الجيب للكل وضربة مرتدة للسوداء", "call pocket on all, cushion on the 8")
+        CALL_ALL_BANK_8("تحديد الجيب للكل وضربة مرتدة للسوداء", "call pocket on all, cushion on the 8"),
+        /** ماوي: الدخول الواحد مباراتان، والفوز بالاثنتين شرط الجائزة */
+        TWO_WINS_BANK_ALL("الفوز بمباراتين متتاليتين وضربة مرتدة لكل الكرات", "two wins in a row, cushion shot on all")
     }
 
     class Table(val ar: String, val en: String, val fee: Long, val rule: Rule, val kind: Kind = Kind.STANDARD) {
@@ -23,6 +25,10 @@ object TableList {
     const val ALL_IN = -1L
     const val ALL_IN_CAP = 20_000_000L
 
+    /**
+     * كلها في نافذة «1 ضد 1» نفسها، من اليسار إلى اليمين بترتيب الرسوم، وطاولات العضوية بينها. موناكو قبل أولها وماوي آخرها.
+     * اسم الطاولة في اللعبة مرسوم بزخرفة فلا يُقرأ: رسومها المكتوبة على لوحتها هي ما يعرّفها
+     */
     val ALL = listOf(
         Table("لندن", "London", 25, Rule.PLAIN),
         Table("سيدني", "Sydney", 100, Rule.PLAIN),
@@ -45,7 +51,8 @@ object TableList {
         Table("مومباي", "Mumbai", 15_000_000, Rule.CALL_ALL),
         Table("برلين", "Berlin", 25_000_000, Rule.BANK_8),
         Table("فينيسيا", "Venice", 75_000_000, Rule.CALL_ALL_BANK_8, Kind.MEMBER),
-        Table("أوساكا", "Osaka", 100_000_000, Rule.CALL_ALL_BANK_8)
+        Table("أوساكا", "Osaka", 100_000_000, Rule.CALL_ALL_BANK_8),
+        Table("ماوي", "Maui", 1_000_000_000, Rule.TWO_WINS_BANK_ALL, Kind.MEMBER)
     )
 
     private val byFee = ALL.associateBy { it.fee }

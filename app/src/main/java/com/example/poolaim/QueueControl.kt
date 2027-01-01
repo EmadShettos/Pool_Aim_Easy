@@ -46,8 +46,8 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         const val P = "queue_"
         val PERCENTS = intArrayOf(1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100)
         val MATCHES = intArrayOf(0, 1, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500)
-        /** 0 ثم 100، 250، 500، 1K ... 1B */
-        val AMOUNTS: LongArray = ArrayList<Long>().apply { add(0L); var u = 100L; while (u < 1_000_000_000L) { add(u); add(u * 5 / 2); add(u * 5); u *= 10 }; add(1_000_000_000L) }.toLongArray()
+        /** 0 ثم 100، 250، 500، 1K ... 100B */
+        val AMOUNTS: LongArray = ArrayList<Long>().apply { add(0L); var u = 100L; while (u < 100_000_000_000L) { add(u); add(u * 5 / 2); add(u * 5); u *= 10 }; add(u) }.toLongArray()
         const val EYES_MS = 300L
         const val EYES_SEARCH_MS = 900L
     }
@@ -227,6 +227,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
             TableQueue.Note.WAITING -> name(q.goal) + (if (q.leftMs <= 0L) t(" · يدخل الآن", " · entering now") else t(" · يدخل بعد ${(q.leftMs + 999) / 1000} ث", " · enters in ${(q.leftMs + 999) / 1000} s"))
             TableQueue.Note.RESULT -> t("انتهت المباراة", "match ended")
             TableQueue.Note.NO_COINS -> t("لا أرى الرصيد", "I can't see the balance")
+            TableQueue.Note.TWO_WINS -> t("ماوي مباراتان: أكمل أنت حتى قائمة الطاولات", "Maui is two matches: continue yourself until the tables list")
             TableQueue.Note.RETRY -> t("الدخول لم يفتح، أعيد المحاولة بعد قليل", "entry did not open, retrying soon")
             else -> t("يبحث عن الطاولة", "looking for the table")
         } + (if (cfgMax > 0) " · ${q.matches}/$cfgMax" else ""), false)
@@ -485,15 +486,18 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         }
         b.addView(label(t("القسم", "Section")))
         b.addView(line(chip(t("1 ضد 1", "1 on 1"), !nine) { nine = false }, chip(t("9 كرات", "9 ball"), nine) { nine = true }))
-        b.addView(line(chip(t("طاولات العضوية: ", "Member tables: ") + yes(member), member) { member = !member }, chip(t("الفعاليات والرهان المتغير: ", "Events, variable bet: ") + yes(other), other) { other = !other }))
+        // «طاولة محددة» و«قائمة» تختار منها بنفسك
+        if (mode == TableQueue.Mode.HIGHEST || mode == TableQueue.Mode.RANDOM)
+            b.addView(line(chip(t("طاولات العضوية: ", "Member tables: ") + yes(member), member) { member = !member }, chip(t("الفعاليات والرهان المتغير: ", "Events, variable bet: ") + yes(other), other) { other = !other }))
 
         if (mode == TableQueue.Mode.FIXED || mode == TableQueue.Mode.LIST) {
             b.addView(label(if (mode == TableQueue.Mode.FIXED) t("الطاولة", "Table") else t("الطاولات (الرقم = الأولوية)", "Tables (number = priority)")))
-            val all = TableList.ALL.filter { member || it.kind == TableList.Kind.STANDARD }.map { it.fee } + TableList.ALL_IN
+            // بترتيب اللعبة: موناكو أولاً وماوي أخيراً
+            val all = listOf(TableList.ALL_IN) + TableList.ALL.map { it.fee }
             for (r in all.chunked(3)) {
                 val cells = r.map { f ->
                     val i = fees.indexOf(f)
-                    val n = if (f == TableList.ALL_IN) t("موناكو\nكل الرصيد", "Monaco\nall in") else TableList.of(f)!!.let { it.name(isAr) + "\n" + TableList.short(it.fee) + " → " + TableList.short(it.prize) }
+                    val n = if (f == TableList.ALL_IN) t("موناكو\nكل الرصيد", "Monaco\nall in") else TableList.of(f)!!.let { it.name(isAr) + (if (it.kind == TableList.Kind.MEMBER) " ★" else "") + "\n" + TableList.short(it.fee) + " → " + TableList.short(it.prize) }
                     chip((if (i >= 0 && mode == TableQueue.Mode.LIST) "${i + 1}. " else "") + n, i >= 0) {
                         if (mode == TableQueue.Mode.FIXED) { fees.clear(); fees.add(f) } else if (i >= 0) fees.remove(f) else fees.add(f)
                     } as View
@@ -501,6 +505,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
                 b.addView(line(*cells.toTypedArray()))
             }
         }
+        if (mode == TableQueue.Mode.FIXED || mode == TableQueue.Mode.LIST) b.addView(label(t("★ تحتاج عضوية في حسابك داخل اللعبة", "★ needs a membership on your game account"), 0xFF9CA3AF.toInt()))
         if (TableList.ALL_IN in fees && percent < 100 && (mode == TableQueue.Mode.FIXED || mode == TableQueue.Mode.LIST))
             b.addView(label(t("موناكو تدخل بكل الرصيد: لا يدخلها إلا وأقصى دخول 100%", "Monaco is all in: it is entered only when the max entry is 100%"), 0xFFFDE68A.toInt()))
         b.addView(label(t("إدارة الرصيد", "Bankroll")))

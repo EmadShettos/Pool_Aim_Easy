@@ -51,7 +51,7 @@ class TableQueue(private val cfg: Config) {
 
     enum class Why { USER, TARGET, RESERVE, NO_TABLE, MAX_MATCHES }
     /** ماذا يفعل الآن (للعرض فقط) */
-    enum class Note { NONE, LOOKING, WAITING, SEARCH, MATCH, RESULT, NO_COINS, UNKNOWN, RETRY }
+    enum class Note { NONE, LOOKING, WAITING, SEARCH, MATCH, RESULT, NO_COINS, UNKNOWN, RETRY, TWO_WINS }
 
     sealed class Do {
         object Nothing : Do()
@@ -156,6 +156,8 @@ class TableQueue(private val cfg: Config) {
     private var tapped: Spot? = null
     /** ضُغط زر بعد انتهاء المباراة: الطاولة التالية مباراة جديدة */
     private var pressed = false
+    /** طاولة الدخول الواحد فيها مباراتان (ماوي): بعد الأولى لا نضغط شيئاً، فالخروج بينهما يضيع الرسوم */
+    private var duo = false
     private var delayMs = -1L
     private var readyAt = 0L
     private var seenGoalAt = 0L
@@ -232,6 +234,7 @@ class TableQueue(private val cfg: Config) {
             if (phase != Phase.MATCH) {
                 // نافذة فوق الطاولة أُغلقت: المباراة نفسها، لا جديدة. وطاولة دخلها المستخدم بنفسه لا تُحسب
                 if (if (phase == Phase.RESULT) pressed else enteredFee > 0L) { matches++; turn++ }
+                if (enteredFee > 0L) duo = TableList.of(enteredFee)?.rule == TableList.Rule.TWO_WINS_BANK_ALL
                 phase = Phase.MATCH; kind = 0; tries = 0; enteredFee = 0L; goal = 0L; fails.clear(); missing.clear(); retries = 0; retryAt = 0L; pressed = false
             }
             note = Note.MATCH
@@ -259,7 +262,8 @@ class TableQueue(private val cfg: Config) {
             } else if (k == 2 && t > BACK_MS && now - kindAt > TAP_WAIT_MS || t > SEARCH_MS) phase = Phase.LOBBY
             else { note = Note.SEARCH; return Do.Nothing }
         }
-        if (k == 1 && phase == Phase.RESULT) phase = Phase.LOBBY
+        if (k == 1 && phase == Phase.RESULT) { phase = Phase.LOBBY; duo = false }
+        if (duo && phase == Phase.RESULT) { note = Note.TWO_WINS; return Do.Nothing }
         return when (k) {
             1 -> checked(s, now) ?: tables(s, now, width)
             2 -> press(s, now)
@@ -301,7 +305,7 @@ class TableQueue(private val cfg: Config) {
         val b = s.button ?: return Do.Nothing
         note = if (phase == Phase.RESULT) Note.RESULT else Note.LOOKING
         // الضغطة السابقة فتحت شاشة أخرى نعرف زرها أيضاً
-        tapped?.let { if (tries > 0 && (abs(it.x - b.x) > 12 || abs(it.y - b.y) > 12)) { tries = 0; kindAt = now } }
+        tapped?.let { if (tries > 0 && (abs(it.x - b.x) > 12 || abs(it.y - b.y) > 12)) { tries = 0; kindAt = now; if (phase == Phase.RESULT) phase = Phase.LOBBY } }
         if (now - max(kindAt, if (phase == Phase.RESULT) matchAt else 0L) < (if (phase == Phase.RESULT) cfg.resultMs else 500L)) return Do.Nothing
         if (tries > 0 && now - tapAt < TAP_WAIT_MS) return Do.Nothing
         // ضُغط ثلاث مرات ولم يتغير شيء: قد لا يكون الزر الصحيح، أو الإنترنت مقطوع. نسأل، ونعيد كل نصف دقيقة
@@ -344,9 +348,11 @@ class TableQueue(private val cfg: Config) {
             noFit = 0
             if (goal > 0L) {
                 ends = 0; drags = 0; stuck = 0
-                // القائمة مرتبة بالرسوم: نبدأ بالاتجاه الذي فيه الطاولة
-                val a = s.cards.first().fee; val z = s.cards.last().fee
-                if (a != z) { val up = z > a; if (goal > max(a, z)) dir = if (up) 1 else -1 else if (goal < min(a, z)) dir = if (up) -1 else 1 }
+                // القائمة مرتبة بالرسوم من اليسار إلى اليمين: نبدأ بالاتجاه الذي فيه الطاولة. موناكو أقصى اليسار ورسومها
+                // الرصيد نفسه، فلا تدخل في المقارنة
+                val l = s.cards.filter { TableList.of(it.fee) != null }.map { it.fee }
+                if (TableList.of(goal) == null && goal == min(coins, TableList.ALL_IN_CAP)) dir = -1
+                else if (l.isNotEmpty()) { val up = l.last() >= l.first(); if (goal > l.max()) dir = if (up) 1 else -1 else if (goal < l.min()) dir = if (up) -1 else 1 }
             }
         }
         // الرسوم نفسها في بطاقتين: التي جائزتها الضعف هي طاولة الجدول
