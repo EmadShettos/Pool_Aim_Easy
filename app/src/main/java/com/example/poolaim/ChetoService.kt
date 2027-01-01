@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -34,6 +36,8 @@ import android.view.MotionEvent
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.graphics.Color
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 import kotlin.math.max
@@ -55,6 +59,8 @@ class ChetoService : Service() {
         const val ACTION_STOP = "com.example.poolaim.CHETO_STOP"
         private const val NOTIF_ID = 7
         private const val MAX_LONG_SIDE = 1920
+        /** فحص الدقة يظهر في نسخة التجربة وحدها */
+        private val CHECK = BuildConfig.UPDATE_TAG == "test"
         /** قوة العصا المقاسة تلقائياً (أقصى سرعة انطلاق) من آخر جلسة */
         // مفتاح جديد: القيم المحفوظة من النسخ السابقة قيست بقراءة شريط قوة خاطئة، فلا نستعيدها
         // v4: القيمة المحفوظة سابقاً قد تكون منحرفة (تعلّمها من طاولات بأبعاد مقروءة خطأ)، فنبدأ من عصا المبتدئين
@@ -182,6 +188,8 @@ class ChetoService : Service() {
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) }
         main.removeCallbacks(rotationWatch)
+        checkOn = false
+        checkPool?.shutdownNow(); checkPool = null
         runCatching { vdisplay?.release() }
         vdisplay = null
         // خيط الرؤية قد يكون يقرأ صورة من القارئ الآن. إغلاقه من هنا أثناء القراءة يُسقط التطبيق كله (ومعه خدمة التسديد التلقائي)،
@@ -475,7 +483,8 @@ class ChetoService : Service() {
         pnl.addView(full(title))
         pnl.addView(gap()); pnl.addView(full(modeRow))
         pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
-        pnl.addView(gap()); pnl.addView(full(lines))
+        pnl.addView(gap()); pnl.addView(full(if (CHECK) checkRow(lines) else lines))
+        if (CHECK) pnl.addView(full(checkBox()))
         pnl.addView(gap()); pnl.addView(full(uncertain))
         pnl.addView(gap()); pnl.addView(full(keep))
         pnl.addView(gap()); pnl.addView(full(sugRow))
@@ -990,6 +999,74 @@ class ChetoService : Service() {
         val first = askHintV?.visibility == View.VISIBLE
         for (v in listOf(uncertainText, keepText, suggestText, practiceText)) v?.visibility = if (first) View.GONE else View.VISIBLE
         speedText?.visibility = if (first || !autoWanted) View.GONE else View.VISIBLE
+        if (CHECK) {
+            checkText?.text = if (checkOn) (if (isAr) "فحص الدقة: نعم" else "Accuracy check: on") else (if (isAr) "فحص الدقة: لا" else "Accuracy check: off")
+            paint(checkText, checkOn)
+            checkText?.visibility = if (first) View.GONE else View.VISIBLE
+            checkBoxV?.visibility = if (first || !checkOn) View.GONE else View.VISIBLE
+            val rows = checkRows
+            checkInfo?.text = if (rows.isEmpty()) (if (isAr) "العب عادي. النتيجة تظهر هنا بعد كل ضربة" else "play normally. results appear here after each shot")
+                else ShotCheck.line(rows.size, rows.last(), isAr) + "\n" + ShotCheck.summary(rows, isAr)
+            // مكان النتيجة: يختفي الخياران مؤقتاً كي لا تطول القائمة عن الشاشة
+            if (checkOn) { uncertainText?.visibility = View.GONE; keepText?.visibility = View.GONE }
+        }
+    }
+
+    // ---------- فحص الدقة (نسخة التجربة فقط) ----------
+
+    private var checkText: TextView? = null
+    private var checkInfo: TextView? = null
+    private var checkBoxV: LinearLayout? = null
+    /** مطفأ عند كل تشغيل */
+    private var checkOn = false
+    /** آخر الضربات المفحوصة (تُستبدل القائمة كاملة، ولا تُعدَّل) */
+    private var checkRows: List<ShotCheck.Row> = emptyList()
+    /** الحساب على خيط وحده بأولوية دنيا: لا يؤخر التنبؤ */
+    private var checkPool: ExecutorService? = null
+
+    private fun checkRow(lines: TextView): View {
+        val c = chip("") { setCheck(!checkOn) }
+        checkText = c
+        lines.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
+        return LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; addView(lines); addView(c) }
+    }
+
+    private fun checkBox(): View {
+        val isAr = Lang.isAr(this)
+        val info = TextView(this).apply { setTextColor(0xFFA7F3D0.toInt()); textSize = 13f; gravity = Gravity.CENTER; maxLines = 4 }
+        val copy = chip(if (isAr) "نسخ التقرير" else "Copy report") { copyCheck() }
+        val again = chip(if (isAr) "جولة جديدة" else "New round") { checkRows = emptyList(); refreshFab() }
+        copy.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        again.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; addView(copy); addView(again) }
+        checkInfo = info
+        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6f), 0, 0); addView(full(info)); addView(full(row)) }.also { checkBoxV = it }
+    }
+
+    private fun setCheck(on: Boolean) {
+        checkOn = on
+        if (on && checkPool == null) checkPool = Executors.newSingleThreadExecutor { t -> Thread(t, "cheto-check").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+        workerH?.post {
+            engine.onChecked = if (!on) null else { s ->
+                runCatching { checkPool?.execute { runCatching { ShotCheck.judge(s) }.onSuccess { r -> main.post { if (checkOn) { checkRows = (checkRows + r).takeLast(12); refreshFab() } } } } }
+            }
+            engine.checkShots = on
+        }
+        refreshFab()
+    }
+
+    private fun copyCheck() {
+        val isAr = Lang.isAr(this)
+        if (checkRows.isEmpty()) { Toast.makeText(this, if (isAr) "لا ضربات بعد" else "no shots yet", Toast.LENGTH_SHORT).show(); return }
+        val game = GameLauncher.installedVersion(this) ?: "?"
+        val mode = if (powerMode in 1..10) (if (isAr) "يدوي $powerMode" else "manual $powerMode") else (if (isAr) "تلقائي" else "auto")
+        val head = "Pool Aim Easy ${BuildConfig.UPDATE_TAG}-${BuildConfig.BUILD_NUMBER} | 8BP $game\n" +
+            (if (isAr) "القوة: $mode | مستوى التدوير: ${engine.spinLevel} | اقتراح: ${if (suggestWanted) "نعم" else "لا"}" else "power: $mode | spin level: ${engine.spinLevel} | suggest: ${if (suggestWanted) "on" else "off"}") +
+            "\n#h ${Build.MANUFACTURER} ${Build.MODEL} sdk${Build.VERSION.SDK_INT} screen ${realW}x$realH capture ${capW}x$capH table ${engine.checkTable}"
+        val text = ShotCheck.report(checkRows, head, isAr)
+        val ok = runCatching { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("check", text)) }.isSuccess
+        Toast.makeText(this, if (ok) (if (isAr) "اتنسخ التقرير" else "report copied") else (if (isAr) "لم يُنسخ، خذ صورة شاشة" else "not copied, take a screenshot"), Toast.LENGTH_SHORT).show()
     }
 
     // ---------- التقاط الشاشة ----------

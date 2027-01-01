@@ -501,7 +501,7 @@ class ChetoEngine {
     /** إخفاء، وإن كان بسبب ضربة (سحب قبل لحظات) والزر مفعّل: تبقى خطوطها كما رُسمت آخر مرة أثناء السحب */
     private fun leaveShot(now: Long): Result {
         val last = pullHist.lastOrNull()
-        if (!keepAfterShot || !shown || last == null || now - pullFrameAt > 1200L) return hideNow(now)
+        if (!keepAfterShot || checkShots || !shown || last == null || now - pullFrameAt > 1200L) return hideNow(now)
         // لحظة الإفلات تنطلق عصا الشريط فتُقرأ القوة خطأ لإطار أو إطارين (0.87 ← 1.00): خطوط الضربة هي المرسومة بآخر قوة ثابتة
         val best = if (!steadyPull.isNaN() && pullFrameAt - steadyAt <= 250L) pullHist.minByOrNull { abs(it.pull - steadyPull) }?.takeIf { abs(it.pull - steadyPull) <= 0.006 } ?: last else last
         val fr = best.frame
@@ -1262,7 +1262,10 @@ class ChetoEngine {
      */
     fun process(f: RgbFrame, now: Long, frameTime: Double = now / 1000.0): Result {
         if (suggest) hidePocketMark(f)
+        val was = shown
         val r = if (suggest) advise(step(f, now, frameTime), f, now) else step(f, now, frameTime)
+        // الفحص وحده يقف إن أخطأ، والتنبؤ يكمل
+        if (checkShots) runCatching { checkStep(f, now, was) }.onFailure { checkPend = null; checkSnap = null }
         if (practiceAuto) { notePractice(f, now); noteClock(f, now) }
         val lf = lastFrame
         if (keepAfterShot && shown && lf != null && (pullingNow || !weakNow.isNaN())) {
@@ -1522,7 +1525,7 @@ class ChetoEngine {
                     // (نحو الوسادة: العصا دارت تحت خطنا فلم تُقرأ، نخفي أسرع ونقرأ من صورة نظيفة)
                     if (!released && now - lastAimAt < (if (onCush) 200L else 350L)) return keep
                     // الزر مفعّل والقوة يدوية: لا حاجة للقياس، فتُثبت الخطوط كاملة فوراً
-                    if (released && !(keepAfterShot && !manualPower.isNaN())) startTracking(geo, frameTime)
+                    if (released && (checkShots || !(keepAfterShot && !manualPower.isNaN()))) startTracking(geo, frameTime)
                     trackDebug?.invoke("hide: aim lost released=$released miss=$aimMiss")
                     // الشريط في مكانه ولا سحب: الكرات لم تتحرك، الخط وحده لم يُقرأ
                     stillAt = if (!released && barX >= 0 && now - barSeenAt < 200L && now - pullingAt > 900L) now else 0L
@@ -1643,6 +1646,13 @@ class ChetoEngine {
                 if (sMeasured && !sNorm.isNaN()) sObj else -1, if (sNorm.isNaN()) Double.NaN else 2 * PoolPhysics.BALL_R * sin(BreakShot.trueAngle(sNorm) - BreakShot.trueAngle(sAng))
             ).also { it.run(CAST_FIRST, CAST_NS) }
         }
+        if (checkShots) checkSnap = ShotCheck.Shot(xs.copyOf(), ys.copyOf(), cueIdx, sAng, pull, false, spTop, spSide, spinLevel, effectivePower).also { s ->
+            // ضربة البداية: نوعها من شكل الكرات (مثلث 15 أو 10، معيّن 9)، ومواضعها من أنظف القراءات
+            castRack?.takeIf { cast != null }?.let { rk ->
+                s.rack = if (rk.exact) 8 else rk.slot.count { it >= 0 } + rk.hidden.size
+                s.extra = (0 until 15).mapNotNull { k -> eye.at(k)?.let { String.format(java.util.Locale.US, "%d:%.3f,%.3f", k, it[0], it[1]) } }.joinToString(" ")
+            }
+        }
         val pr = cast?.result(markUncertain) ?: PoolPhysics.simulateAll(xs, ys, cueIdx, ux, uy, v0, spTop, spSide)
         // الثقة: نفس الضربة بتصويب ±0.1 درجة؛ حيث تفترق المسارات أكثر من 3 وحدات (≈ ثلاثة أرباع قطر كرة) يبدأ الجزء غير المضمون.
         // أثناء سحب القوة تكفي إعادة حسابها كل 150 ملّي ثانية (ثلاث محاكاة بدل واحدة)
@@ -1732,6 +1742,59 @@ class ChetoEngine {
         val frame = Frame(sg, pr, cueIdx, f.w, f.h, colors, skips, segs.toFloatArray(), (R * 0.5).toFloat(), circles.toFloatArray(), trustArr)
         lastFrame = frame
         return Result(Kind.SHOW, frame)
+    }
+
+    // ---------- فحص الدقة (نسخة التجربة) ----------
+
+    /** مفعّل: بعد كل ضربة تُقرأ مواضع وقوف الكرات وتُسلَّم مع المدخلات إلى onChecked. لا يغيّر الخطوط ولا القوة */
+    var checkShots = false
+        set(v) { field = v; checkSnap = null; checkPend = null }
+    var onChecked: ((ShotCheck.Shot) -> Unit)? = null
+    /** أبعاد الطاولة كما قُرئت، للتقرير: المقياس والمركز ونصف قطر الكرة */
+    val checkTable: String get() = geom?.let { String.format(java.util.Locale.US, "%.4f %.2f %.2f R%.2f h%d", it.scale, it.cx, it.cy, it.ballR, savedHits) } ?: "-"
+    /** مدخلات الخطوط المرسومة الآن */
+    private var checkSnap: ShotCheck.Shot? = null
+    /** ضربة أُطلقت وننتظر وقوف كراتها */
+    private var checkPend: ShotCheck.Shot? = null
+    private var checkFrom = 0L
+    private var checkScanAt = 0L
+    private var checkShownAt = 0L
+    private var checkPrev: List<SeenBall>? = null
+
+    private fun checkStep(f: RgbFrame, now: Long, wasShown: Boolean) {
+        // أثناء حركة الكرات قد يُقرأ تصويب عابر ثم يختفي: لا يبدّل الضربة التي ننتظرها
+        if (wasShown && !shown && now - pullingAt < 900L && (checkPend == null || now - checkFrom > 2500L)) checkSnap?.let { s ->
+            // قوة الإفلات: آخر قراءة ثابتة (لحظة الإفلات تنطلق عصا الشريط فتُقرأ أعلى)
+            val steady = !steadyPull.isNaN() && now - steadyAt <= 900L
+            val q = s.with(if (steady) steadyPull else s.pull, steady)
+            checkSnap = null
+            if (q.pull >= 0.03) { checkPend = q; checkFrom = now; checkPrev = null; checkScanAt = now; checkShownAt = 0L }
+        }
+        val p = checkPend ?: return
+        val g = geom ?: return
+        if (now - checkFrom > 25000L) { checkPend = null; return }
+        if (!shown) checkShownAt = 0L else if (checkShownAt == 0L) checkShownAt = now
+        if (trk || now - checkFrom < 900L || now - checkScanAt < 350L || (shown && now - checkShownAt < 700L)) return
+        // بدأ التصويب التالي: الكرات وقفت، ومواضعها معروفة. وإلا مسحان متتاليان متطابقان
+        val bs: List<SeenBall>; val c: Int
+        if (shown && cueIdx in balls.indices) { bs = balls; c = cueIdx }
+        else {
+            checkScanAt = now
+            val sc = TableVision.analyze(f, g) ?: return
+            val old = checkPrev; checkPrev = sc.balls
+            if (old == null || old.size != sc.balls.size || sc.balls.any { b -> old.none { hypot(it.x - b.x, it.y - b.y) < g.ballR * 0.2 } }) return
+            bs = sc.balls; c = sc.cue?.let { q -> bs.indexOfFirst { hypot(it.x - q.x, it.y - q.y) < g.ballR * 0.5 } } ?: -1
+        }
+        checkPend = null
+        // في البداية قد تكون كرات من المثلث تحت خط اللعبة فلم تُعدّ، فيزيد العدد بعدها
+        if (bs.isEmpty() || (p.rack == 0 && bs.size > p.xs.size)) return
+        val sg = lineGeom(g, f.w, f.h); val k = g.ballR / REF_R
+        p.endXs = DoubleArray(bs.size) { sg.tX(bs[it].x - (if (it == c) 0.0 else BALL_DX * k)) }
+        p.endYs = DoubleArray(bs.size) { sg.tY(bs[it].y - (if (it == c) 0.0 else BALL_DY * k)) }
+        p.endCue = c
+        // لم تتحرك البيضاء: أُلغي السحب، لا ضربة
+        if (c >= 0 && hypot(p.endXs[c] - p.xs[p.cue], p.endYs[c] - p.ys[p.cue]) < PoolPhysics.BALL_R * 0.3) return
+        onChecked?.invoke(p)
     }
 
     // ---------- ضربة البداية ----------
@@ -2459,6 +2522,7 @@ class ChetoEngine {
         if (f <= 0.05) return
         val m = v0 / f
         trackDebug?.invoke("  v0 %.0f n %d err %.3f -> power %.0f (level %d)".format(v0, n, slopeErr / b, m, PoolPhysics.cueLevelOf(m)))
+        checkPend?.measured = m
         if (m < 620.0 || m > 885.0) return
         addPowerSample(m)
     }
