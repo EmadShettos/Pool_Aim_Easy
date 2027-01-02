@@ -1,8 +1,9 @@
 package com.example.poolaim
 
 /**
- * جدول طاولات 8 Ball Pool: الاسم، رسوم الدخول، الجائزة، والقاعدة. الطاولة تُعرف على الشاشة برسومها (أرقام بكل اللغات).
- * الرسوم قد تغيّرها اللعبة: الرقم المكتوب على الشاشة هو ما يُقارن بالرصيد دائماً.
+ * جدول طاولات 8 Ball Pool.
+ * «1 ضد 1»: الطاولة تُعرف من **الجائزة** المكتوبة على لوحتها (اسمها مرسوم بزخرفة فلا يُقرأ)، ورسوم الدخول نصف الجائزة.
+ * «9 كرات»: لا جائزة على اللوحة. كل طاولاتها تفتح نافذة الرهان نفسها، والاختيار فيها برسوم الدخول.
  */
 object TableList {
     enum class Kind { STANDARD, MEMBER }
@@ -21,21 +22,18 @@ object TableList {
         fun name(isAr: Boolean) = if (isAr) ar else en
     }
 
-    /** موناكو: الدخول بكل الرصيد (حتى 20 مليون). رقم رمزي في الاختيارات لأن رسومها هي الرصيد نفسه */
+    /** موناكو: الدخول بكل الرصيد (حتى 20 مليوناً). رقم رمزي في الاختيارات لأن رسومها هي الرصيد نفسه */
     const val ALL_IN = -1L
     const val ALL_IN_CAP = 20_000_000L
 
-    /**
-     * كلها في نافذة «1 ضد 1» نفسها، من اليسار إلى اليمين بترتيب الرسوم، وطاولات العضوية بينها. موناكو قبل أولها وماوي آخرها.
-     * اسم الطاولة في اللعبة مرسوم بزخرفة فلا يُقرأ: رسومها المكتوبة على لوحتها هي ما يعرّفها
-     */
+    /** كلها في نافذة «1 ضد 1» نفسها، من اليسار إلى اليمين بترتيب الجائزة. موناكو قبل أولها وماوي آخرها */
     val ALL = listOf(
-        Table("لندن", "London", 25, Rule.PLAIN),
+        Table("لندن", "London", 50, Rule.PLAIN),
         Table("سيدني", "Sydney", 100, Rule.PLAIN),
-        Table("موسكو", "Moscow", 500, Rule.PLAIN),
-        Table("طوكيو", "Tokyo", 2_500, Rule.PLAIN),
+        Table("لشبونة", "Lisbon", 500, Rule.CALL_8),
+        Table("طوكيو", "Tokyo", 2_500, Rule.CALL_8),
         Table("كانكون", "Cancun", 7_500, Rule.CALL_ALL, Kind.MEMBER),
-        Table("لاس فيغاس", "Las Vegas", 10_000, Rule.CALL_8),
+        Table("لاس فيغاس", "Las Vegas", 10_000, Rule.CALL_ALL),
         Table("جاكرتا", "Jakarta", 50_000, Rule.CALL_8),
         Table("مونت كارلو", "Monte Carlo", 75_000, Rule.BANK_8, Kind.MEMBER),
         Table("تورونتو", "Toronto", 100_000, Rule.CALL_8),
@@ -43,7 +41,7 @@ object TableList {
         Table("دبي", "Dubai", 500_000, Rule.CALL_8),
         Table("كان", "Cannes", 750_000, Rule.BANK_8, Kind.MEMBER),
         Table("شنغهاي", "Shanghai", 1_000_000, Rule.CALL_8),
-        Table("باريس", "Paris", 2_500_000, Rule.CALL_8),
+        Table("باريس", "Paris", 2_500_000, Rule.CALL_ALL),
         Table("روما", "Rome", 4_000_000, Rule.BANK_8),
         Table("بانكوك", "Bangkok", 5_000_000, Rule.CALL_ALL),
         Table("الدوحة", "Doha", 7_500_000, Rule.BANK_8, Kind.MEMBER),
@@ -56,7 +54,15 @@ object TableList {
     )
 
     private val byFee = ALL.associateBy { it.fee }
+    private val order = ALL.withIndex().associate { it.value.prize to it.index }
     fun of(fee: Long): Table? = byFee[fee]
+    /** مكان الطاولة في القائمة من جائزتها. ‎-1 = ليست جائزة أي طاولة */
+    fun place(prize: Long): Int = order[prize] ?: -1
+
+    /** رهانات «9 كرات»، واحدة في كل طاولاتها */
+    val BETS = longArrayOf(100, 500, 2_500, 10_000, 50_000, 100_000, 500_000, 2_500_000, 10_000_000)
+    /** طاولات «9 كرات» من اليسار إلى اليمين */
+    val NINE = listOf("ميامي" to "Miami", "دالاس" to "Dallas", "إسطنبول" to "Istanbul", "بكين" to "Beijing")
 
     /** المبلغ مختصراً كما تكتبه اللعبة: 2.5M، 50K، 25 */
     fun short(v: Long): String {

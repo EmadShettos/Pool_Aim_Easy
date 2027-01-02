@@ -491,6 +491,8 @@ class ChetoEngine {
     val currentBalls: List<SeenBall> get() = balls
     /** هل الطاولة ظاهرة الآن (لتقليل معدل الالتقاط خارج اللعب) */
     val hasTable: Boolean get() = geom != null
+    /** ما يُرى من شريط المباراة في هذه الصورة. قراءة فقط، لا تغيّر شيئاً في المحرك. 0 = لا شيء */
+    fun liveSigns(f: RgbFrame): Int = geom?.let { BallTypes.signs(f, lineGeom(it, f.w, f.h)) } ?: 0
     val currentCue: Int get() = cueIdx
 
     fun reset() {

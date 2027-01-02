@@ -271,6 +271,20 @@ object NumberVision {
         return out
     }
 
+    /** حرف مقروء ومكانه. X = رسم غير مفهوم */
+    class Glyph(val c: Char, val x: Double, val y: Double)
+
+    /** كل الحروف المضيئة في الصورة كما فُهمت، بلا تجميع في مبالغ */
+    fun glyphs(f: RgbFrame): List<Glyph> {
+        val feat = FloatArray(FEATURES); val p = FloatArray(CLASSES.length); val out = ArrayList<Glyph>()
+        for (l in lines(f, 0)) for (b in l.glyphs) {
+            features(l.map, f.w, b, feat); NumberNet.run(feat, p)
+            var k = 0; for (q in p.indices) if (p[q] > p[k]) k = q
+            out.add(Glyph(if (p[k] >= 0.85f) CLASSES[k] else 'X', (b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0))
+        }
+        return out
+    }
+
     /** ثلاثة أرقام متتالية فأكثر داخل المستطيل: مبلغ أو سعر («250,000»، «18.99»). «1 ضد 1» ليس منها */
     fun priced(f: RgbFrame, x0: Double, y0: Double, x1: Double, y1: Double): Boolean {
         val feat = FloatArray(FEATURES); val p = FloatArray(CLASSES.length)

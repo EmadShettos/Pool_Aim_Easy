@@ -29,13 +29,10 @@ import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.TextView
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.view.MotionEvent
 import android.graphics.drawable.GradientDrawable
-import android.graphics.Typeface
-import android.graphics.Color
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -90,14 +87,14 @@ class ChetoService : Service() {
         private const val PREF_MARK_UNCERTAIN = "cheto_mark_uncertain"
         /** إبقاء خطوط الضربة بعد الإفلات حتى تقف الكرات (مطفأ افتراضياً) */
         private const val PREF_KEEP_LINES = "cheto_keep_after_shot"
-        /** اقتراح التصويب: يعمل فور تشغيله من القائمة (مطفأ افتراضياً). ومكان أيقونة ▶ (للتسديد التلقائي) كنسبة من الشاشة */
+        /** اقتراح التصويب: يعمل فور تشغيله من القائمة (مطفأ افتراضياً) */
         private const val PREF_SUGGEST = "cheto_suggest"
-        private const val PREF_SUG_X = "cheto_suggest_x"
-        private const val PREF_SUG_Y = "cheto_suggest_y"
         /** التسديد التلقائي على طاولات التدريب فقط: ظهور أيقونة ▶ (مطفأ افتراضياً، ويحتاج إذناً اختيارياً) */
         private const val PREF_PRACTICE_AUTO = "cheto_practice_auto"
         /** سرعة التسديد التلقائي: سريع (وإلا عادي) */
         private const val PREF_AUTO_FAST = "cheto_auto_fast"
+        /** مفتاح «الدخول التلقائي للطاولات» ظاهر فوق اللعبة (مطفأ افتراضياً) */
+        private const val PREF_QUEUE_ICON = "queue_icon"
         /** أقصى وقت للبحث عن ضربة */
         private const val ADVISE_MS = 1000L
 
@@ -163,7 +160,7 @@ class ChetoService : Service() {
         engine.onLearn = { s -> runCatching { learnPool?.execute { runCatching { CueLearn.costs(s) }.getOrNull()?.let { c -> workerH?.post { engine.learned(c) } } } } }
         engine.restoreCuePower(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getFloat(PREF_CUE_POWER, 0f).toDouble())
         engine.onCuePower = { onCuePowerMeasured(it) }
-        engine.onCueDoubt = { main.post { if (running) { refreshFab(); fitPanel() } } }
+        engine.onCueDoubt = { main.post { if (running) refreshFab() } }
         engine.restoreSpinLevel(getSharedPreferences("pool_aim", Context.MODE_PRIVATE).getInt(PREF_SPIN_LEVEL, 0))
         engine.onSpinLevel = { getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putInt(PREF_SPIN_LEVEL, it).apply() }
         runCatching {
@@ -211,12 +208,16 @@ class ChetoService : Service() {
         projection = null
         overlay?.let { v -> runCatching { wm?.removeView(v) } }
         overlay = null
+        menu?.close()
+        menu = null
         fab?.let { v -> runCatching { wm?.removeView(v) } }
         fab = null
         PracticeHands.onLive = null
         queue?.close()
         queue = null
-        removeAutoButton()
+        setAuto(false)
+        dock?.remove()
+        dock = null
         advId = -1
         advisorT?.quitSafely()
         advisorT = null
@@ -324,49 +325,24 @@ class ChetoService : Service() {
         runCatching { w.addView(v, lp) }.onSuccess { overlay = v }
     }
 
-    // ---------- الأيقونة العائمة: أيقونة التطبيق، تلتصق بأقرب حافة (يسار/يمين)، وتفتح قائمة الإعدادات ----------
+    // ---------- الأيقونة العائمة: أيقونة التطبيق، تلتصق بأقرب حافة (يسار/يمين)، وتفتح القائمة ----------
 
-    private var fab: LinearLayout? = null
+    private var fab: View? = null
     private var fabLp: WindowManager.LayoutParams? = null
-    private var fabIcon: View? = null
-    private var panel: View? = null
-    private var powerText: TextView? = null
-    private var linesText: TextView? = null
-    private var uncertainText: TextView? = null
-    private var keepText: TextView? = null
-    private var suggestText: TextView? = null
-    private var practiceText: TextView? = null
-    private var speedText: TextView? = null
-    private var queueText: TextView? = null
+    private var menu: ChetoMenu? = null
+    private val menuShown get() = menu?.isOpen == true
+    /** القائمة تغطي معظم الطاولة: لا تُقرأ الصور تحتها */
+    @Volatile private var covered = false
+    /** شرح خانات العصا، في أول تشغيل فقط */
+    private var askCue = false
     private var markUncertain = true
     private var keepLines = false
     private var linesOn = true
     private var powerMode = AUTO
     private var fabRight = true
     private var fabYFrac = 0.5f
-    private var autoChipV: TextView? = null
-    private var manualChipV: TextView? = null
-    private var levelRowV: LinearLayout? = null
-    private var autoInfoV: TextView? = null
-    private var askHintV: TextView? = null
 
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
-
-    private fun chip(t: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = t
-        setTextColor(Color.WHITE)
-        textSize = 14f
-        gravity = Gravity.CENTER
-        maxLines = 1
-        setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
-        background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(0xFF374151.toInt()) }
-        setOnClickListener { onClick() }
-    }
-
-    private fun full(v: View): View {
-        v.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        return v
-    }
 
     private fun addFab() {
         val w = wm ?: return
@@ -380,7 +356,7 @@ class ChetoService : Service() {
         }
         powerMode = sp.getInt(PREF_POWER_BARS, 0).coerceIn(AUTO, CueLearn.MAX_BARS)
         // نفتح القائمة مرة واحدة ليختار عدد خانات عصاه (من اختار «تلقائي» لا يحتاجها)
-        val askCue = powerMode != AUTO && !sp.getBoolean(PREF_CUE_ASKED, false)
+        askCue = powerMode != AUTO && !sp.getBoolean(PREF_CUE_ASKED, false)
         if (askCue) sp.edit().putBoolean(PREF_CUE_ASKED, true).apply()
         fabRight = sp.getBoolean(PREF_FAB_RIGHT, true)
         fabYFrac = sp.getFloat(PREF_FAB_YF, 0.5f).coerceIn(0f, 1f)
@@ -403,146 +379,25 @@ class ChetoService : Service() {
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
-            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f))
             contentDescription = if (isAr) "قائمة شيتو" else "Cheto menu"
         }
 
-        // القائمة: عرض ثابت مناسب للنص العربي، وتفتح نحو داخل الشاشة
-        val pnl = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(10f), dp(12f), dp(12f))
-        }
-        // أطول من الشاشة (شاشة قصيرة، خط كبير): تُمرَّر بالإصبع ولا يُقص منها زر
-        val box = MenuScroll(this) { realSize().y - dp(8f) }.apply {
-            background = GradientDrawable().apply { cornerRadius = dp(14f).toFloat(); setColor(0xF0111827.toInt()) }
-            layoutParams = LinearLayout.LayoutParams(dp(236f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(6f); marginEnd = dp(6f)
-            }
-            visibility = View.GONE
-            addView(pnl)
-        }
-        val hint = TextView(this).apply {
-            text = if (isAr) "الرقم هو عدد خانات «قوة الضربة» المضاءة أمام عصاك في قائمة العصيان داخل اللعبة (الخضراء + البنفسجي). عُدّها، واختر الرقم نفسه بزرّي − و +. الأيقونة تغلق هذه القائمة وتفتحها"
-            else "The number is how many Force bars are lit for your cue in the game's cue list (green + purple). Count them and set the same number with − and +. The icon closes and opens this menu"
-            setTextColor(0xFFFDE68A.toInt())
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(6f))
-            visibility = if (askCue) View.VISIBLE else View.GONE
-        }
-        val title = TextView(this).apply {
-            text = if (isAr) "قوة العصا (اختيار واحد فقط)" else "Cue power (one choice)"
-            setTextColor(0xFFD1D5DB.toInt())
-            textSize = 13f
-            gravity = Gravity.CENTER
-        }
-        // اختيار واحد فقط: تلقائي أو يدوي، والمختار مضاء
-        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val autoChip = chip(if (isAr) "تلقائي" else "Auto") { setPowerMode(AUTO) }
-        val manualChip = chip(if (isAr) "يدوي" else "Manual") {
-            if (powerMode == AUTO) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-                .getInt(PREF_MANUAL_BARS, PoolPhysics.barsOf(engine.cuePower)).coerceIn(0, CueLearn.MAX_BARS))
-        }
-        autoChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
-        manualChip.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
-        modeRow.addView(autoChip)
-        modeRow.addView(manualChip)
-        // يدوي: عدد الخانات المضاءة 0..13 بزرّي − و +
-        val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val value = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        levelRow.addView(chip("−") { if (powerMode > 0) setPowerMode(powerMode - 1) })
-        levelRow.addView(value)
-        levelRow.addView(chip("+") { if (powerMode in 0 until CueLearn.MAX_BARS) setPowerMode(powerMode + 1) })
-        // تلقائي: المستوى المقاس من ضرباتك (للعرض فقط)
-        val autoInfo = TextView(this).apply {
-            setTextColor(0xFFA7F3D0.toInt())
-            textSize = 13f
-            gravity = Gravity.CENTER
-        }
-        val lines = chip("") {
-            linesOn = !linesOn
-            overlay?.visibility = if (linesOn) View.VISIBLE else View.INVISIBLE
-            refreshFab()
-        }
-        // ما يتغيّر بفرق تصويب عُشر درجة (بعد ارتدادات أو تصادمات متتالية) يُرسم متقطعاً: لا تعتمد عليه
-        val uncertain = chip("") {
-            markUncertain = !markUncertain
-            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_MARK_UNCERTAIN, markUncertain).apply()
-            val v = markUncertain
-            workerH?.post { engine.markUncertain = v }
-            refreshFab()
-        }
-        // خطوط الضربة تبقى ثابتة بعد الإفلات حتى تقف الكرات أو يبدأ دور جديد
-        val keep = chip("") {
-            keepLines = !keepLines
-            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_KEEP_LINES, keepLines).apply()
-            applyKeepLines()
-            refreshFab()
-        }.apply { maxLines = 2 }
-        // اقتراح التصويب: يعمل ويتوقف من هذا الزر مباشرة، بلا أيقونة
-        val sug = chip("") {
-            suggestWanted = !suggestWanted
-            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_SUGGEST, suggestWanted).apply()
-            applySuggest()
-            refreshFab()
-        }
-        // التسديد التلقائي (طاولات التدريب فقط): يُظهر أيقونة ▶ الخاصة به. الضغط عليها يبدأ، والضغط مرة أخرى يوقف
-        val auto = chip("") {
-            if (!autoWanted && (!PracticeHands.isEnabled(this) || PracticeHands.isStopped(this))) { handsForQueue = false; askHands() } else wantAuto(!autoWanted)
-        }.apply { maxLines = 2 }
-        // سرعته: عادي، أو سريع (نصف الوقت)
-        val speed = chip("") {
-            autoFast = !autoFast
-            getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_AUTO_FAST, autoFast).apply()
-            val v = autoFast
-            workerH?.post { autoShot?.fast = v }
-            refreshFab()
-        }
-        val sugRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        sug.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        auto.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
-        sugRow.addView(sug)
-        sugRow.addView(auto)
-        val stop = chip(if (isAr) "إيقاف شيتو" else "Stop Cheto") { stopSelf() }
-        // السرعة تحت زر «تسديد تلقائي» وبجانب زر الإيقاف (لا سطر جديد، فلا تطول القائمة عن الشاشة)، وتظهر فقط والتسديد التلقائي مفعّل
-        val stopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        speed.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
-        stop.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        stopRow.addView(stop)
-        stopRow.addView(speed)
-        // الدخول التلقائي للطاولات: يفتح نافذته، وفيها التشغيل والإيقاف وكل الإعدادات
-        val queueChip = chip("") { togglePanel(); queue?.toggleSettings() }.apply { maxLines = 2 }
-        queueText = queueChip
-        fun gap(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6f)) }
-        pnl.addView(full(hint))
-        pnl.addView(full(title))
-        pnl.addView(gap()); pnl.addView(full(modeRow))
-        pnl.addView(gap()); pnl.addView(full(levelRow)); pnl.addView(full(autoInfo))
-        pnl.addView(gap()); pnl.addView(full(if (CHECK) checkRow(lines) else lines))
-        if (CHECK) pnl.addView(full(checkBox()))
-        pnl.addView(gap()); pnl.addView(full(uncertain))
-        pnl.addView(gap()); pnl.addView(full(keep))
-        pnl.addView(gap()); pnl.addView(full(sugRow))
-        pnl.addView(gap()); pnl.addView(full(queueChip))
-        pnl.addView(gap()); pnl.addView(full(stopRow))
-
-        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+        menu = ChetoMenu(
+            this, w, { realSize() },
+            listOf(
+                ChetoMenu.Group(RailIcon.Kind.AIM, if (isAr) "الخطوط وقوة العصا والاقتراح" else "Lines, cue power, suggestion") { k, b -> fillAim(k, b) },
+                ChetoMenu.Group(RailIcon.Kind.AUTO, if (isAr) "التسديد التلقائي والدخول التلقائي" else "Auto shot and auto entry") { k, b -> fillAuto(k, b) }
+            ),
+            onStop = { stopSelf() }, onOpen = ::menuChanged
+        )
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(46f), dp(46f),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        lp.title = "ChetoMenu"
-        fab = root; fabLp = lp; fabIcon = icon; panel = box; powerText = value; linesText = lines; uncertainText = uncertain; keepText = keep; suggestText = sug; practiceText = auto; speedText = speed
-        askHintV = hint
-        autoChipV = autoChip; manualChipV = manualChip; levelRowV = levelRow; autoInfoV = autoInfo
+        lp.title = "ChetoIcon"
+        fab = icon; fabLp = lp
         arrangeFab()
 
         // السحب لأي مكان، وعند رفع الإصبع تلتصق بأقرب حافة (يسار أو يمين)
@@ -561,10 +416,6 @@ class ChetoService : Service() {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (!moved && hypot(dx, dy) > dp(8f)) {
                         moved = true
-                        // لا نعيد ترتيب العناصر أثناء اللمس (كان يُغلق شيتو): نخفي القائمة فقط، فتبقى الأيقونة وحدها
-                        panel?.visibility = View.GONE
-                        askHintV?.visibility = View.GONE
-                        queue?.menuOpen = false
                         p.gravity = Gravity.TOP or Gravity.START
                     }
                     if (moved) {
@@ -584,7 +435,7 @@ class ChetoService : Service() {
                         main.post { arrangeFab() }
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
-                        main.post { togglePanel() }
+                        main.post { menu?.toggle() }
                     }
                     true
                 }
@@ -592,72 +443,43 @@ class ChetoService : Service() {
             }
         }
         icon.setOnClickListener { }
-        runCatching { w.addView(root, lp) }.onFailure { fab = null }
+        runCatching { w.addView(icon, lp) }.onFailure { fab = null }
         suggestWanted = sp.getBoolean(PREF_SUGGEST, false)
         autoWanted = sp.getBoolean(PREF_PRACTICE_AUTO, false) && PracticeHands.isEnabled(this)
+        queueWanted = sp.getBoolean(PREF_QUEUE_ICON, false) && PracticeHands.isEnabled(this)
         autoFast = sp.getBoolean(PREF_AUTO_FAST, false)
-        // فُعّل الإذن بعد أن طلبه من القائمة: يعمل الزر وتظهر الأيقونة
-        PracticeHands.onLive = { main.post { if (running) { if (handsAsked == 2 && !autoWanted && !handsForQueue) wantAuto(true); handsAsked = 0; refreshFab() } } }
+        // فُعّل الإذن بعد أن طلبه من القائمة: يعمل الزر الذي طلبه وتظهر أيقونته
+        PracticeHands.onLive = { main.post { if (running) { if (handsAsked == 2) { if (handsForQueue) wantQueue(true) else wantAuto(true) }; handsAsked = 0; refreshFab() } } }
         applySuggest()
-        if (autoWanted) addAutoButton()
+        dock = AutoDock(this, w, { realSize() }, ::tapQueue) { setAuto(!autoOn) }.apply { avoid = { fabRight to fabYFrac } }
         workerH?.let { h -> queue = QueueControl(this, w, main, h, queueHost) }
+        showDock()
         refreshFab()
-        if (askCue && fab != null) main.post { if (panel?.visibility != View.VISIBLE) togglePanel() }
+        if (askCue && fab != null) main.post { menu?.open(0) }
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
-    }
-
-    /** ترتيب الأيقونة والقائمة: القائمة دائماً نحو داخل الشاشة */
-    private fun arrangeChildren(right: Boolean) {
-        val root = fab ?: return
-        val icon = fabIcon ?: return
-        val pnl = panel ?: return
-        // الترتيب الصحيح موجود: لا نلمس العناصر
-        if (root.childCount == 2 && root.getChildAt(if (right) 1 else 0) === icon) return
-        root.removeAllViews()
-        if (right) { root.addView(pnl); root.addView(icon) } else { root.addView(icon); root.addView(pnl) }
     }
 
     /** يضع الأيقونة ملتصقة بحافتها، على نفس النسبة من ارتفاع الشاشة (يبقى صحيحاً بعد تدوير الشاشة) */
     private fun arrangeFab() {
         val p = fabLp ?: return
         val real = realSize()
-        arrangeChildren(fabRight)
         p.gravity = Gravity.TOP or (if (fabRight) Gravity.END else Gravity.START)
         p.x = 0
         p.y = (fabYFrac * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
         if (fab?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(fab, p) }
-        fitPanel()
     }
 
-    /** إن كانت القائمة المفتوحة ستخرج من أسفل الشاشة نرفعها */
-    private fun fitPanel() {
-        val root = fab ?: return
-        val p = fabLp ?: return
-        if (panel?.visibility != View.VISIBLE) return
-        root.post {
-            val real = realSize()
-            val over = p.y + root.height - real.y
-            if (over > 0) {
-                p.y = (p.y - over).coerceAtLeast(0)
-                runCatching { wm?.updateViewLayout(root, p) }
-            }
-        }
+    /** القائمة فُتحت أو أُغلقت. وهي مفتوحة: لا خطوط حولها، ولا خطوة للدخول التلقائي */
+    private fun menuChanged(open: Boolean) {
+        covered = open
+        queue?.menuOpen = open
+        if (!open) askCue = false
+        showLines()
     }
 
-    private fun togglePanel() {
-        val pnl = panel ?: return
-        if (pnl.visibility == View.VISIBLE) {
-            pnl.visibility = View.GONE
-            askHintV?.visibility = View.GONE
-            queue?.menuOpen = false
-            arrangeFab()
-            return
-        }
-        refreshFab()
-        pnl.visibility = View.VISIBLE
-        queue?.menuOpen = true
-        fitPanel()
-    }
+    /** خطوط التنبؤ ظاهرة؟ اختيار المستخدم، إلا فوق القائمة المفتوحة وقوائم اللعبة أثناء الدخول التلقائي */
+    private var hushed = false
+    private fun showLines() { overlay?.visibility = if (linesOn && !hushed && !menuShown) View.VISIBLE else View.INVISIBLE }
 
     private fun setPowerMode(m: Int) {
         powerMode = m.coerceIn(AUTO, CueLearn.MAX_BARS)
@@ -741,8 +563,10 @@ class ChetoService : Service() {
     private var handsAsked = 0
     /** طلبه «دخول تلقائي»: تفعيل الإذن لا يُظهر أيقونة التسديد */
     private var handsForQueue = false
-    private var autoBtn: SuggestButton? = null
-    private var autoLp: WindowManager.LayoutParams? = null
+    /** «الدخول التلقائي» مختار من القائمة: مفتاحه ظاهر فوق أيقونة التسديد */
+    private var queueWanted = false
+    /** الأيقونتان الملتصقتان فوق اللعبة */
+    private var dock: AutoDock? = null
     // على خيط الرؤية فقط
     private var autoShot: AutoShot? = null
     private var autoTicking = false
@@ -771,7 +595,7 @@ class ChetoService : Service() {
                 val now = SystemClock.uptimeMillis()
                 a.expire(now)
                 // القائمة مفتوحة فوق اللعبة: لا تبدأ ضربة
-                val menu = panel?.visibility == View.VISIBLE && a.state == AutoShot.State.WAIT
+                val menu = covered && a.state == AutoShot.State.WAIT
                 // الطاولة غير مقروءة (خرج من اللعبة، نافذة): لا حركة، ويكمل حين تعود
                 val l = engine.autoLook(now, blockedNow())
                 if (l == null) { if (autoBlindAt == 0L) autoBlindAt = now else if (now - autoBlindAt > 400L) a.lost() }
@@ -817,8 +641,26 @@ class ChetoService : Service() {
     private fun wantAuto(on: Boolean) {
         autoWanted = on
         getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_PRACTICE_AUTO, on).apply()
-        if (on) addAutoButton() else removeAutoButton()
+        if (!on) setAuto(false)
+        showDock()
         refreshFab()
+    }
+
+    /** «الدخول التلقائي للطاولات» من القائمة: ظهور مفتاحه */
+    private fun wantQueue(on: Boolean) {
+        queueWanted = on
+        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(PREF_QUEUE_ICON, on).apply()
+        if (!on) queue?.stop()
+        showDock()
+        refreshFab()
+    }
+
+    private fun showDock() { dock?.show(queueWanted, autoWanted); dock?.queueOn = queue?.on == true; dock?.shotOn = autoOn }
+
+    /** المفتاح الأصفر فوق اللعبة */
+    private fun tapQueue() {
+        val q = queue ?: return
+        if (q.on) q.stop() else { q.start(); if (q.on) menu?.close() }
     }
 
     /** الإذن غير مفعّل: أول ضغطة رسالة واحدة، والتي بعدها تفتح صفحة الإذن مباشرة. الزر لا يعمل قبل تفعيله */
@@ -835,7 +677,7 @@ class ChetoService : Service() {
             return
         }
         handsAsked = 2
-        if (panel?.visibility == View.VISIBLE) togglePanel()
+        menu?.close()
         val me = android.content.ComponentName(this, PracticeHands::class.java).flattenToString()
         // تنتقل القائمة في معظم الهواتف إلى اسم الإذن نفسه وتضيئه
         val at = android.os.Bundle().apply { putString(":settings:fragment_args_key", me) }
@@ -852,7 +694,7 @@ class ChetoService : Service() {
         // الإذن مفعّل لكن الهاتف أوقف خدمته: لا يتحول الزر إلى ⏸ وهو لا يعمل
         if (go && PracticeHands.isStopped(this)) { askHands(); return }
         autoOn = go
-        autoBtn?.on = go
+        dock?.shotOn = go
         applySuggest()
         workerH?.post {
             autoBlindAt = 0L
@@ -884,8 +726,6 @@ class ChetoService : Service() {
             if (PracticeHands.isEnabled(this@ChetoService) && !PracticeHands.isStopped(this@ChetoService)) return true
             handsForQueue = true
             askHands()
-            // الضغطة الأولى رسالة فقط. الثانية تفتح صفحة الإذن: لا تبقى نافذتنا فوقها
-            if (handsAsked == 2) queue?.closeSettings()
             return false
         }
         override fun stroke(xs: FloatArray, ys: FloatArray, ms: Long, first: Boolean, more: Boolean, done: (Boolean) -> Unit): Boolean {
@@ -894,16 +734,18 @@ class ChetoService : Service() {
         }
         override fun covers(x: Float, y: Float): Boolean {
             val l = IntArray(2)
-            for (v in listOf<View?>(fab, autoBtn)) {
+            for (v in listOf<View?>(fab, dock?.view)) {
                 if (v == null || v.visibility != View.VISIBLE) continue
                 v.getLocationOnScreen(l)
                 if (x >= l[0] - dp(6f) && x <= l[0] + v.width + dp(6f) && y >= l[1] - dp(6f) && y <= l[1] + v.height + dp(6f)) return true
             }
             return false
         }
-        override fun hide(on: Boolean) { val s = if (on) View.GONE else View.VISIBLE; fab?.visibility = s; autoBtn?.visibility = s }
-        override fun redraw() { main.post { fabIcon?.invalidate() } }
-        override fun changed() { refreshFab() }
+        override fun hide(on: Boolean) { val s = if (on) View.GONE else View.VISIBLE; fab?.visibility = s; dock?.view?.visibility = s }
+        override fun redraw() { main.post { fab?.invalidate() } }
+        override fun changed() { dock?.queueOn = queue?.on == true; refreshFab() }
+        override fun lines(show: Boolean) { if (running) { hushed = !show; showLines() } }
+        override fun openMenu() { menu?.open(1) }
     }
 
     /** أماكن أيقوناتنا على الشاشة (بكسلات الالتقاط): الإصبع لا يلمسها */
@@ -912,7 +754,7 @@ class ChetoService : Service() {
         if (w <= 0 || h <= 0 || capW <= 0) return emptyList()
         val kx = capW.toDouble() / w; val ky = capH.toDouble() / h
         val out = ArrayList<DoubleArray>()
-        autoLp?.let { out.add(doubleArrayOf(it.x * kx, it.y * ky, (it.x + dp(46f)) * kx, (it.y + dp(46f)) * ky)) }
+        dock?.bounds()?.let { out.add(doubleArrayOf(it[0] * kx, it[1] * ky, it[2] * kx, it[3] * ky)) }
         val fy = fabYFrac * (h - dp(46f))
         val fx = if (fabRight) w - dp(46f) else 0
         out.add(doubleArrayOf(fx * kx, fy * ky, (fx + dp(46f)) * kx, (fy + dp(46f)) * ky))
@@ -964,142 +806,78 @@ class ChetoService : Service() {
         }
     }
 
-    private fun addAutoButton() {
-        if (autoBtn != null) return
-        val w = wm ?: return
-        val b = SuggestButton(this)
-        b.contentDescription = if (Lang.isAr(this)) "تسديد تلقائي" else "Auto shot"
-        val lp = WindowManager.LayoutParams(
-            dp(46f), dp(46f),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        )
-        lp.title = "ChetoAuto"
-        lp.gravity = Gravity.TOP or Gravity.START
-        autoBtn = b; autoLp = lp
-        placeAutoButton()
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
-        b.setOnTouchListener { v, e ->
-            val p = autoLp ?: return@setOnTouchListener false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false; true }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && hypot(dx, dy) > dp(8f)) moved = true
-                    if (moved) {
-                        val real = realSize()
-                        p.x = (startX + dx.roundToInt()).coerceIn(0, (real.x - dp(46f)).coerceAtLeast(0))
-                        p.y = (startY + dy.roundToInt()).coerceIn(0, (real.y - dp(46f)).coerceAtLeast(0))
-                        runCatching { wm?.updateViewLayout(autoBtn, p) }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (moved) {
-                        val real = realSize()
-                        getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit()
-                            .putFloat(PREF_SUG_X, p.x.toFloat() / (real.x - dp(46f)).coerceAtLeast(1))
-                            .putFloat(PREF_SUG_Y, p.y.toFloat() / (real.y - dp(46f)).coerceAtLeast(1)).apply()
-                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
-                        v.performClick()
-                    }
-                    true
-                }
-                else -> false
+    /** القائمة المفتوحة تطابق الحالة دائماً */
+    private fun refreshFab() { menu?.refresh() }
+
+    private fun keep(key: String, v: Boolean) = getSharedPreferences("pool_aim", Context.MODE_PRIVATE).edit().putBoolean(key, v).apply()
+
+    /** المجموعة الأولى: قوة العصا، الخطوط، اقتراح التصويب */
+    private fun fillAim(k: MenuKit, b: LinearLayout) {
+        if (askCue) b.addView(k.note(k.t("الرقم هو عدد خانات «قوة الضربة» المضاءة أمام عصاك في قائمة العصيان داخل اللعبة (الخضراء + البنفسجي). عُدّها، واختر الرقم نفسه بزرّي − و +. الأيقونة تغلق هذه القائمة وتفتحها",
+            "The number is how many Force bars are lit for your cue in the game's cue list (green + purple). Count them and set the same number with − and +. The icon closes and opens this menu"), MenuColors.WARN))
+        b.addView(k.section(k.t("قوة العصا", "Cue power")))
+        val manual = powerMode != AUTO
+        b.addView(k.choice(Triple(k.t("تلقائي", "Auto"), !manual) { setPowerMode(AUTO) }, Triple(k.t("يدوي", "Manual"), manual) {
+            if (powerMode == AUTO) setPowerMode(getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
+                .getInt(PREF_MANUAL_BARS, PoolPhysics.barsOf(engine.cuePower)).coerceIn(0, CueLearn.MAX_BARS))
+        }))
+        if (manual) b.addView(k.stepper(k.t("الخانات المضاءة", "Lit bars"), barsText(powerMode, k.isAr), { if (powerMode > 0) setPowerMode(powerMode - 1) }, { if (powerMode in 0 until CueLearn.MAX_BARS) setPowerMode(powerMode + 1) }))
+        else {
+            // الضربات تخالف القوة المقفولة من قائمة العصيان: تنبيه فقط، والقوة كما هي
+            val doubt = engine.cueDoubt
+            b.addView(k.note(autoCueText(k.isAr, true) + when {
+                doubt < 0 -> ""
+                k.isAr -> "\nالضربات أقرب إلى ${barsText(doubt, true)}: أغلق هذه القائمة ثم افتح قائمة العصيان للتأكد"
+                else -> "\nYour shots look closer to ${barsText(doubt, false)}: close this menu, then open the cue list to check"
+            }, if (doubt < 0) MenuColors.INFO else MenuColors.WARN))
+        }
+        b.addView(k.section(k.t("الخطوط", "Lines")))
+        b.addView(k.toggle(k.t("إظهار الخطوط", "Show lines"), linesOn) { linesOn = !linesOn; showLines(); refreshFab() })
+        // ما يتغيّر بفرق تصويب عُشر درجة (بعد ارتدادات أو تصادمات متتالية) يُرسم متقطعاً: لا تعتمد عليه
+        b.addView(k.toggle(k.t("غير المضمون متقطع", "Uncertain lines dashed"), markUncertain) {
+            markUncertain = !markUncertain; keep(PREF_MARK_UNCERTAIN, markUncertain)
+            val v = markUncertain
+            workerH?.post { engine.markUncertain = v }
+            refreshFab()
+        })
+        // خطوط الضربة تبقى ثابتة بعد الإفلات حتى تقف الكرات أو يبدأ دور جديد
+        b.addView(k.toggle(k.t("إبقاء الخطوط بعد التسديدة", "Keep lines after the shot"), keepLines) { keepLines = !keepLines; keep(PREF_KEEP_LINES, keepLines); applyKeepLines(); refreshFab() })
+        b.addView(k.section(k.t("الاقتراح", "Suggestion")))
+        b.addView(k.toggle(k.t("اقتراح التصويب", "Aim suggestion"), suggestWanted) { suggestWanted = !suggestWanted; keep(PREF_SUGGEST, suggestWanted); applySuggest(); refreshFab() })
+        if (CHECK) {
+            b.addView(k.section(k.t("نسخة التجربة", "Test version")))
+            b.addView(k.toggle(k.t("فحص الدقة", "Accuracy check"), checkOn) { setCheck(!checkOn) })
+            if (checkOn) {
+                val rows = checkRows
+                b.addView(k.note(if (rows.isEmpty()) k.t("العب عادي. النتيجة تظهر هنا بعد كل ضربة", "play normally. results appear here after each shot")
+                    else ShotCheck.line(rows.size, rows.last(), k.isAr) + "\n" + ShotCheck.summary(rows, k.isAr), MenuColors.INFO))
+                b.addView(k.choice(Triple(k.t("نسخ التقرير", "Copy report"), false) { copyCheck() }, Triple(k.t("جولة جديدة", "New round"), false) { checkRows = emptyList(); refreshFab() }))
             }
         }
-        b.setOnClickListener { setAuto(!autoOn) }
-        runCatching { w.addView(b, lp) }.onFailure { autoBtn = null; autoLp = null }
     }
 
-    /** مكانها كنسبة من الشاشة (يبقى صحيحاً بعد التدوير). الافتراضي: أسفل اليمين */
-    private fun placeAutoButton() {
-        val p = autoLp ?: return
-        val sp = getSharedPreferences("pool_aim", Context.MODE_PRIVATE)
-        val real = realSize()
-        p.x = (sp.getFloat(PREF_SUG_X, 1f).coerceIn(0f, 1f) * (real.x - dp(46f)).coerceAtLeast(0)).roundToInt()
-        // قبل أن يحركها المستخدم: لا تقع فوق أيقونة شيتو إن كانت أسفل اليمين أيضاً
-        val first = if (fabRight && kotlin.math.abs(fabYFrac - 0.76f) < 0.17f) fabYFrac - 0.18f else 0.76f
-        p.y = (sp.getFloat(PREF_SUG_Y, first).coerceIn(0f, 1f) * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
-        if (autoBtn?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(autoBtn, p) }
-    }
-
-    private fun removeAutoButton() {
-        setAuto(false)
-        autoBtn?.let { v -> runCatching { wm?.removeView(v) } }
-        autoBtn = null
-        autoLp = null
-    }
-
-    private fun refreshFab() {
-        val isAr = Lang.isAr(this)
-        val manual = powerMode != AUTO
-        fun paint(v: TextView?, on: Boolean) {
-            (v?.background as? GradientDrawable)?.setColor(if (on) 0xFF7C3AED.toInt() else 0xFF374151.toInt())
-            v?.alpha = if (on) 1f else 0.75f
+    /** المجموعة الثانية: التسديد التلقائي، والدخول التلقائي للطاولات */
+    private fun fillAuto(k: MenuKit, b: LinearLayout) {
+        fun ready() = PracticeHands.isEnabled(this) && !PracticeHands.isStopped(this)
+        // طاولات التدريب فقط. المفتاح يُظهر أيقونة ▶: الضغط عليها يبدأ، والضغط مرة أخرى يوقف
+        b.addView(k.toggle(k.t("تسديد تلقائي", "Auto shot"), autoWanted, if (autoWanted) whyText(k.isAr) else "") {
+            if (!autoWanted && !ready()) { handsForQueue = false; askHands() } else wantAuto(!autoWanted)
+        })
+        // سرعته: عادي، أو سريع (نصف الوقت)
+        if (autoWanted) {
+            fun fast(v: Boolean) { autoFast = v; keep(PREF_AUTO_FAST, v); workerH?.post { autoShot?.fast = v }; refreshFab() }
+            b.addView(k.choice(Triple(k.t("السرعة: عادي", "Speed: normal"), !autoFast) { fast(false) }, Triple(k.t("السرعة: سريع", "Speed: fast"), autoFast) { fast(true) }))
         }
-        paint(autoChipV, !manual)
-        paint(manualChipV, manual)
-        levelRowV?.visibility = if (manual) View.VISIBLE else View.GONE
-        autoInfoV?.visibility = if (manual) View.GONE else View.VISIBLE
-        powerText?.text = if (manual) barsText(powerMode, isAr) else ""
-        // الضربات تخالف القوة المقفولة من قائمة العصيان: تنبيه فقط، والقوة كما هي
-        val doubt = engine.cueDoubt
-        autoInfoV?.text = autoCueText(isAr, true) + when {
-            doubt < 0 -> ""
-            isAr -> "\nالضربات أقرب إلى ${barsText(doubt, true)}: أغلق هذه القائمة ثم افتح قائمة العصيان للتأكد"
-            else -> "\nYour shots look closer to ${barsText(doubt, false)}: close this menu, then open the cue list to check"
-        }
-        autoInfoV?.setTextColor(if (doubt < 0) 0xFFA7F3D0.toInt() else 0xFFFDE68A.toInt())
-        linesText?.text = if (linesOn) {
-            if (isAr) "الخطوط: ظاهرة" else "Lines: shown"
-        } else {
-            if (isAr) "الخطوط: مخفية" else "Lines: hidden"
-        }
-        uncertainText?.text = if (markUncertain) {
-            if (isAr) "غير المضمون: متقطع" else "Uncertain: dashed"
-        } else {
-            if (isAr) "غير المضمون: كالباقي" else "Uncertain: like the rest"
-        }
-        paint(uncertainText, markUncertain)
-        keepText?.text = if (keepLines) {
-            if (isAr) "إبقاء الخطوط بعد التسديدة: نعم" else "Keep lines after the shot: on"
-        } else {
-            if (isAr) "إبقاء الخطوط بعد التسديدة: لا" else "Keep lines after the shot: off"
-        }
-        paint(keepText, keepLines)
-        suggestText?.text = if (suggestWanted) (if (isAr) "اقتراح: نعم" else "Suggest: on") else (if (isAr) "اقتراح: لا" else "Suggest: off")
-        paint(suggestText, suggestWanted)
-        practiceText?.text = if (autoWanted) (if (isAr) "تسديد تلقائي: نعم" else "Auto shot: on") + "\n" + whyText(isAr) else (if (isAr) "تسديد تلقائي: لا" else "Auto shot: off")
-        paint(practiceText, autoWanted)
-        speedText?.text = if (autoFast) (if (isAr) "السرعة: سريع" else "Speed: fast") else (if (isAr) "السرعة: عادي" else "Speed: normal")
-        paint(speedText, autoFast)
-        val qs = queue?.status().orEmpty()
-        queueText?.text = (if (isAr) "دخول تلقائي للطاولات" else "Auto table entry") + (if (qs.isEmpty()) "" else ": $qs")
-        paint(queueText, qs.isNotEmpty())
-        // أول تشغيل: الشرح ظاهر، فنخفي الخيارات الثانوية كي لا تخرج القائمة من الشاشة
-        val first = askHintV?.visibility == View.VISIBLE
-        for (v in listOf(uncertainText, keepText, suggestText, practiceText, queueText)) v?.visibility = if (first) View.GONE else View.VISIBLE
-        speedText?.visibility = if (first || !autoWanted) View.GONE else View.VISIBLE
-        if (CHECK) {
-            checkText?.text = if (checkOn) (if (isAr) "فحص الدقة: نعم" else "Accuracy check: on") else (if (isAr) "فحص الدقة: لا" else "Accuracy check: off")
-            paint(checkText, checkOn)
-            checkText?.visibility = if (first) View.GONE else View.VISIBLE
-            checkBoxV?.visibility = if (first || !checkOn) View.GONE else View.VISIBLE
-            val rows = checkRows
-            checkInfo?.text = if (rows.isEmpty()) (if (isAr) "العب عادي. النتيجة تظهر هنا بعد كل ضربة" else "play normally. results appear here after each shot")
-                else ShotCheck.line(rows.size, rows.last(), isAr) + "\n" + ShotCheck.summary(rows, isAr)
-            // مكان النتيجة: يختفي الخياران مؤقتاً كي لا تطول القائمة عن الشاشة
-            if (checkOn) { uncertainText?.visibility = View.GONE; keepText?.visibility = View.GONE }
-        }
+        b.addView(k.gap())
+        b.addView(k.toggle(k.t("الدخول التلقائي للطاولات", "Auto table entry"), queueWanted,
+            if (!queueWanted) "" else if (queue?.on == true) k.t("يعمل", "running") else k.t("شغّله من المفتاح العائم", "start it from the floating switch")) {
+            if (!queueWanted && !ready()) { handsForQueue = true; askHands() } else wantQueue(!queueWanted)
+        })
+        if (queueWanted) queue?.fill(k, b)
     }
 
     // ---------- فحص الدقة (نسخة التجربة فقط) ----------
 
-    private var checkText: TextView? = null
-    private var checkInfo: TextView? = null
-    private var checkBoxV: LinearLayout? = null
     /** مطفأ عند كل تشغيل */
     private var checkOn = false
     /** آخر الضربات المفحوصة (تُستبدل القائمة كاملة، ولا تُعدَّل) */
@@ -1107,26 +885,6 @@ class ChetoService : Service() {
     /** الحساب على خيط وحده بأولوية دنيا: لا يؤخر التنبؤ */
     private var checkPool: ExecutorService? = null
     private var learnPool: ExecutorService? = null
-
-    private fun checkRow(lines: TextView): View {
-        val c = chip("") { setCheck(!checkOn) }
-        checkText = c
-        lines.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
-        return LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; addView(lines); addView(c) }
-    }
-
-    private fun checkBox(): View {
-        val isAr = Lang.isAr(this)
-        val info = TextView(this).apply { setTextColor(0xFFA7F3D0.toInt()); textSize = 13f; gravity = Gravity.CENTER; maxLines = 4 }
-        val copy = chip(if (isAr) "نسخ التقرير" else "Copy report") { copyCheck() }
-        val again = chip(if (isAr) "جولة جديدة" else "New round") { checkRows = emptyList(); refreshFab() }
-        copy.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        again.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6f) }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; addView(copy); addView(again) }
-        checkInfo = info
-        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6f), 0, 0); addView(full(info)); addView(full(row)) }.also { checkBoxV = it }
-    }
 
     private fun setCheck(on: Boolean) {
         checkOn = on
@@ -1197,8 +955,10 @@ class ChetoService : Service() {
             if (p.x != realW || p.y != realH) {
                 // تدوير الشاشة: الأيقونة العائمة تبقى ملتصقة بحافتها على نفس نسبة الارتفاع
                 arrangeFab()
-                placeAutoButton()
+                dock?.place()
                 queue?.rotated()
+                // مقاس القائمة من مقاس الشاشة
+                menu?.let { if (it.isOpen) { val first = askCue; it.close(); askCue = first; it.open() } }
                 val vd = vdisplay
                 if (vd != null) {
                     realW = p.x; realH = p.y
@@ -1270,12 +1030,14 @@ class ChetoService : Service() {
     @Volatile private var lastTableAt = SystemClock.uptimeMillis()
 
     private fun process(f: RgbFrame, now: Long, frameTime: Double) {
+        // القائمة تغطي الطاولة: القراءة من خلفها خطأ. ضربة التسديد التلقائي الجارية وحدها تبقى تحت المراقبة حتى تُلغى
+        if (covered && !engine.handsMoving) return
         val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
         if (tableSeen) lastTableAt = now
         present(r)
         if (engine.suggest) afterSuggest(r)
-        queue?.onFrame(f, tableSeen, engine.cueListOpen, now)
+        queue?.onFrame(f, tableSeen, engine.cueListOpen, now) { engine.liveSigns(f) }
         // الخطوط مثبتة بعد التسديدة: مراقبة دورية حتى لو توقفت الإطارات (شاشة ساكنة)
         if (engine.isFrozen && !ticking) { ticking = true; workerH?.postDelayed(frozenTick, 200L) }
     }
@@ -1539,12 +1301,5 @@ class ChetoOverlayView(ctx: Context) : View(ctx) {
     private companion object {
         /** بُعد رأس المثلث عن محور شريط القوة (بنصف قطر الكرة) */
         const val BAR_GAP = 2.45f
-    }
-}
-
-/** قائمة تُمرَّر بالإصبع إن زاد طولها عن الحد */
-class MenuScroll(ctx: Context, private val cap: () -> Int) : android.widget.ScrollView(ctx) {
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(cap().coerceAtLeast(1), View.MeasureSpec.AT_MOST))
     }
 }

@@ -60,6 +60,26 @@ class ScreenMemory {
             return sab / sqrt(saa * sbb)
         }
 
+        /** إضاءة الصورة الصغيرة حول النقطة */
+        fun gray(f: RgbFrame, x: Double, y: Double): IntArray { val p = grab(f, x, y); return IntArray(N * N) { i -> ((p[i * 3].toInt() and 255) + (p[i * 3 + 1].toInt() and 255) + (p[i * 3 + 2].toInt() and 255)) / 3 } }
+
+        /** كلمة «تأكيد» على الزر الأخضر كما في نافذة رهان اللعبة */
+        private const val CONFIRM = "4f4f4f4f504f4f4f4f4f4f504f4f4f4f4f4f50504f4f4f4f504f4f4f4f4f50504f4f4f4f4f5050504f4f4f4f5050504f5050504f4f4f505050504f4f4f505050504f4e4f505050504e4e4e4e4e4e4e4e4e4e4e4e4e51525252524749555353534d4d4d4d4d4d4d4d4d4d4d4d4e545454506aaa92535453524d4d4d4d4d4d4d4d4d4d4d4d4e545554458b756c4e4a4b4c4d4d4e4e4e4e4e4e4e4e4e4e57504158729db89c534a484c4d4d50535555555554535456505398cfa164ac6b535051604c4c4f525657575756565675adcdb25c4041bf3f549c8fae4c4c4d4d4f55555555564ca89054463e434bc144547257494c4c548e415656565657499dcd773d4a4a49c04d504246554d4d52b84b5b5c5b5951494f69b1c6504949b74a4f3d9f8e4f4d47bb6c535356535d464b4d4ba99b484c973c4e3d84ab4e4b4594ad625e665ebf594b4e4e2fab53508d454a3e4f976c6f7291ee66394e9fd68d575963c69c544a7b6f344fa36fafc6c5be8ba8d4bd8e6dbfd3cdc4ab414444549ac2b6975b393839393b38333439435356493a3a3f403f3e3a333749533c3c3c3d3e3c36625eaa9a574f494a49494a49474f4b4d4d3c3c3c3c3c3e386f5e5f56514c49494949494949494949493d3d3d3d3d3f3834353c41484542424242424242424242423d3d3d3d3d3f3c3a3a404143413f3f3f3f3f3f3f3f3f3f3f434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343414141414141414141414141414141414141414141414141"
+
+        /** الزر الأخضر هو زر «تأكيد» المعروف (كتابته نفسها)، لا زر اشتراك أو شراء بالشكل نفسه */
+        fun isConfirm(f: RgbFrame, x: Double, y: Double): Boolean {
+            val t = DoubleArray(N * N) { ((Character.digit(CONFIRM[2 * it], 16) shl 4) or Character.digit(CONFIRM[2 * it + 1], 16)).toDouble() }
+            val mt = t.average()
+            var best = 0.0; val d = f.h * 0.004
+            for (dy in -2..2) for (dx in -2..2) {
+                val g = gray(f, x + dx * d, y + dy * d); val mg = g.average()
+                var ab = 0.0; var aa = 0.0; var bb = 0.0
+                for (i in t.indices) { val p = t[i] - mt; val q = g[i] - mg; ab += p * q; aa += p * p; bb += q * q }
+                if (bb > 1) best = max(best, ab / sqrt(aa * bb))
+            }
+            return best >= 0.88
+        }
+
         /** تفاوت الإضاءة في الصورة: مكان فارغ أو متدرج بلا شكل لا يصلح علامة */
         private fun busy(a: ByteArray): Double {
             val n = N * N; val l = DoubleArray(n) { i -> ((a[i * 3].toInt() and 255) + (a[i * 3 + 1].toInt() and 255) + (a[i * 3 + 2].toInt() and 255)) / 3.0 }

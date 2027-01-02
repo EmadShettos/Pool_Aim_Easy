@@ -1,160 +1,306 @@
 package com.example.poolaim
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * ماذا يوجد على الشاشة خارج المباراة: الرصيد، وبطاقات الطاولات برسومها. من الأرقام وحدها، فتعمل بكل لغات اللعبة.
+ * أي شاشة من شاشات اللعبة ظاهرة الآن خارج المباراة، وأين أزرارها. من الأرقام والألوان والأشكال وحدها، فتعمل بكل لغات اللعبة.
+ * المقاسات من تسجيلات حقيقية (صورة 1920×864)، وتُحسب نسبةً إلى ارتفاع الشاشة ووسطها.
  * ملف Kotlin خالص بلا أي استيراد من Android.
  */
 object QueueEyes {
-    /** الرصيد: رقم في أعلى يمين الشاشة قبله أيقونة العملة الذهبية (لا رزمة النقد الخضراء) */
-    fun coins(f: RgbFrame, nums: List<NumberVision.Num>): Long? {
-        var best: NumberVision.Num? = null
-        for (n in nums) {
-            // أقل من رسوم أصغر طاولة: رقم آخر (مستوى، عدد صناديق)
-            if (n.value < 25 || n.cy > f.h * 0.22 || n.cx < f.w * 0.5 || cut(f, n)) continue
-            if (gold(f, n) < 0.10) continue
-            if (best == null || n.cx > best.cx) best = n
+    /**
+     * TABLES طاولات «1 ضد 1»، NINE طاولات «9 كرات»، BET نافذة الرهان، DIALOG أي نافذة أخرى فوق اللعبة، VS شاشة اللاعبين (البحث
+     * عن خصم قبل المباراة، والفائز بعدها)، HOME الرئيسية، SHEET درج «اللعب الخاص»، KEY شاشة علّمنا المستخدم زرها،
+     * LIST قائمة طاولات تتحرك أو لوحتها غير مقروءة (معتمة بقفلها).
+     */
+    enum class View { NONE, LIST, TABLES, NINE, BET, DIALOG, VS, HOME, SHEET, KEY }
+
+    private fun r(c: Int) = (c shr 16) and 255
+    private fun g(c: Int) = (c shr 8) and 255
+    private fun b(c: Int) = c and 255
+
+    /** حصة بكسلات المستطيل التي تحقق الشرط */
+    private inline fun share(f: RgbFrame, x0: Double, y0: Double, x1: Double, y1: Double, step: Int = 2, ok: (Int) -> Boolean): Double {
+        val a = max(0, x0.toInt()); val z = min(f.w, x1.toInt()); val t = max(0, y0.toInt()); val e = min(f.h, y1.toInt())
+        var n = 0; var all = 0
+        var y = t
+        while (y < e) { var x = a; while (x < z) { all++; if (ok(f.px[y * f.w + x])) n++; x += step }; y += step }
+        return if (all == 0) 0.0 else n.toDouble() / all
+    }
+
+    // ---------- الرصيد ----------
+
+    class Coins(val value: Long, val lobby: Boolean)
+
+    private fun gold(c: Int) = r(c) >= 140 && g(c) in 70..225 && r(c) - b(c) >= 80 && r(c) >= g(c) + 8
+
+    /**
+     * الرصيد: في القوائم تحت كومة العملات الذهبية في الشريط العلوي، وفي شاشة اللاعبين بجوار عملة ذهبية. آخر رقم من اليمين.
+     * النقود الورقية الخضراء بجواره لا ذهب معها
+     */
+    fun coins(f: RgbFrame, nums: List<NumberVision.Num>): Coins? {
+        for (n in nums.filter { it.value >= 25 && it.cx > f.w * 0.55 && it.cy < f.h * 0.16 && !cut(f, it) }.sortedByDescending { it.cx }) {
+            val u = n.h.toDouble()
+            if (n.cy > f.h * 0.07 && share(f, n.cx - 2.6 * u, n.cy - 4.4 * u, n.cx + 2.6 * u, n.cy - 1.0 * u) { gold(it) } >= 0.16) return Coins(n.value, true)
+            if (gear(f, n) >= 0.10) return Coins(n.value, false)
         }
-        return best?.value
+        return null
+    }
+
+    /** نسبة اللون الذهبي في أفضل مربع بارتفاع الأيقونة على يسار الرقم، على السطر نفسه */
+    private fun gear(f: RgbFrame, n: NumberVision.Num): Double {
+        val side = (n.h * 1.6).coerceAtLeast(10.0)
+        var x = n.x0 - side; val end = (n.x0 - f.w * 0.12).coerceAtLeast(0.0)
+        var best = 0.0
+        while (x >= end) { best = max(best, share(f, x, n.cy - side / 2, x + side, n.cy + side / 2) { gold(it) }); x -= side / 2 }
+        return best
     }
 
     /** رقم عند حافة الشاشة قد يكون نصفه خارجها: «100» من «100,000» */
-    private fun cut(f: RgbFrame, n: NumberVision.Num) = n.x0 < n.h * 1.2 || n.x1 > f.w - n.h * 1.2
+    private fun cut(f: RgbFrame, n: NumberVision.Num) = n.x0 < n.h * 0.5 || n.x1 > f.w - n.h * 0.5
 
-    /** وصف الشاشة للعقل. dx وdy: مكان زر الدخول من رقم الرسوم (نسبة من ارتفاع الشاشة)، صفر = الرسوم مكتوبة على الزر نفسه */
-    fun see(f: RgbFrame, keys: ScreenMemory, phase: TableQueue.Phase, nine: Boolean, dx: Double, dy: Double): TableQueue.Seen {
-        val nums = NumberVision.read(f)
-        val c = coins(f, nums)
-        val l = cards(f, nums, c)
-        val tables = TableQueue.Seen(false, c, if (dx == 0.0 && dy == 0.0) l else l.map { TableQueue.Card(it.fee, it.x + dx * f.h, it.y + dy * f.h, it.prize) })
-        // قائمة الطاولات أولاً: قد يكون فيها زر الرجوع نفسه الذي يُضغط في شاشة النتيجة. وقبل المباراة تكفي بطاقة واحدة
-        // الرصيد غير المقروء لا يُضغط معه شيء، فلا يضر أن تبقى قائمة طاولات
-        if (l.size >= 2 || (l.size == 1 && c != null && phase != TableQueue.Phase.RESULT)) return tables
-        keys.find(f, nine)?.let { return TableQueue.Seen(false, c, emptyList(), it) }
-        if (phase == TableQueue.Phase.RESULT) back(f)?.let { return TableQueue.Seen(false, c, emptyList(), it) }
-        // بطاقة واحدة بعد المباراة قد تكون مبالغ شاشة النتيجة
-        return if (l.isEmpty() || (phase == TableQueue.Phase.RESULT && l.size < 2)) TableQueue.Seen(false, c) else tables
+    // ---------- طاولات «1 ضد 1» ----------
+
+    /**
+     * اللوحات الظاهرة من جوائزها. الجائزة على سطر واحد في كل اللوحات، وبجوارها أرقام أخرى (نقاط الدوري «+158»، الجواهر «80») أصغر
+     * منها أو ليست جائزة أي طاولة
+     */
+    fun cards(f: RgbFrame, nums: List<NumberVision.Num>): List<TableQueue.Card> {
+        val l = nums.filter { TableList.place(it.value) >= 0 && it.cy > f.h * 0.44 && it.cy < f.h * 0.64 && it.h > f.h * 0.016 && !cut(f, it) }
+        val top = l.maxByOrNull { it.h } ?: return emptyList()
+        val out = ArrayList<NumberVision.Num>()
+        for (a in l.filter { abs(it.cy - top.cy) < f.h * 0.018 }.sortedByDescending { it.h }) if (out.none { abs(it.cx - a.cx) < f.w * 0.17 * (max(it.h, a.h) / (f.h * 0.037)).coerceAtMost(1.0) }) out.add(a)
+        out.sortBy { it.cx }
+        return out.map { TableQueue.Card(it.value, it.cx, it.cy, it.h.toDouble()) }
     }
 
-    /** زر الرجوع في شاشة «الفائز» بعد المباراة: مربع أحمر أسفل اليسار فيه سهم أبيض. يُستخدم بعد المباراة فقط */
+    private fun pale(c: Int): Boolean { val lo = min(r(c), min(g(c), b(c))); return lo > 175 && max(r(c), max(g(c), b(c))) - lo < 34 }
+
+    /** اللوحة في منتصف الشاشة مقفلة: قفل كبير فوقها (كؤوس ناقصة)، أو شريط ذهبي أسفلها (عضوية) */
+    fun locked(f: RgbFrame, y: Double): Boolean {
+        val u = f.h / 864.0; val cx = f.w / 2.0
+        if (share(f, cx + 110 * u, y - 81 * u, cx + 230 * u, y - 51 * u) { pale(it) } > 0.35 && share(f, cx + 110 * u, y + 39 * u, cx + 230 * u, y + 62 * u) { pale(it) } > 0.25) return true
+        return share(f, cx - 80 * u, y + 124 * u, cx + 100 * u, y + 146 * u) { r(it) > 130 && r(it) - b(it) > 50 } > 0.55 &&
+            share(f, cx - 160 * u, y + 54 * u, cx + 220 * u, y + 79 * u) { max(r(it), max(g(it), b(it))) < 75 } > 0.6
+    }
+
+    // ---------- طاولات «9 كرات» ----------
+
+    private fun ribbon(c: Int) = r(c) >= 85 && g(c) >= r(c) * 0.72 && g(c) <= r(c) * 1.04 && b(c) < r(c) * 0.42
+
+    /** شريط «9 BALL» الأصفر المائل على ركن لوحة ركنها العلوي الأيسر عند (x, y) وحجمها k: أصفر على الشريط وغير أصفر حوله */
+    private fun ribbonAt(f: RgbFrame, x: Double, y: Double, k: Double): Boolean {
+        var on = 0; var all = 0; var off = 0; var rest = 0
+        for (i in 0..14) {
+            // على امتداد حافتي الشريط (لا وسطه حيث الكتابة)
+            val t = i / 14.0
+            for ((a, d) in listOf(52.0 to 1, 84.0 to 1, 118.0 to 0)) {
+                val px = (x + (a * t + 2) * k).toInt(); val py = (y + (a * (1 - t) + 2) * k).toInt()
+                if (px !in 0 until f.w || py !in 0 until f.h) continue
+                val hit = ribbon(f.px[py * f.w + px])
+                if (d == 1) { all++; if (hit) on++ } else { rest++; if (hit) off++ }
+            }
+        }
+        return all >= 20 && on >= all * 0.62 && off <= rest * 0.35
+    }
+
+    class Nine(val left: Boolean, val right: Boolean, val tone: Int)
+
+    /** طاولات «9 كرات» واقفة ولوحة منها في المنتصف. left وright: لوحة على يسارها ويمينها. tone: لون لوحتها لنعرف أنها تغيّرت */
+    fun nine(f: RgbFrame): Nine? {
+        val u = f.h / 864.0; val cx = f.w / 2.0
+        fun near(x: Double, y: Double, k: Double): Boolean { for (dy in -2..2) for (dx in -2..2) if (ribbonAt(f, x + dx * 4 * u, y + dy * 4 * u, k)) return true; return false }
+        if (!near(cx - 308 * u, 137 * u, u)) return null
+        // هامش اللوحة الأيسر: لونها بلا كتابة ولا رسم
+        var a = 0; var c = 0; var d = 0; var n = 0
+        for (y in (230 * u).toInt()..(330 * u).toInt() step 3) for (x in (cx - 298 * u).toInt()..(cx - 286 * u).toInt() step 2) { val p = f.px[y * f.w + x]; a += r(p); c += g(p); d += b(p); n++ }
+        return Nine(near(cx - 953 * u, 259 * u, 0.63 * u), near(cx + 562 * u, 259 * u, 0.63 * u), ((a / n) shl 16) or ((c / n) shl 8) or (d / n))
+    }
+
+    // ---------- النوافذ ----------
+
+    /** زر الإغلاق: دائرة حمراء فيها × أبيض، أعلى يمين النافذة */
+    fun close(f: RgbFrame): TableQueue.Spot? {
+        val q = f.h / 864.0 * 29
+        fun red(x: Int, y: Int): Boolean { if (x !in 0 until f.w || y !in 0 until f.h) return false; val c = f.px[y * f.w + x]; return r(c) >= 115 && r(c) - g(c) >= 75 && r(c) - b(c) >= 70 }
+        fun white(x: Int, y: Int): Boolean { if (x !in 0 until f.w || y !in 0 until f.h) return false; val c = f.px[y * f.w + x]; return min(r(c), min(g(c), b(c))) > 170 }
+        val a = (q * 0.36).toInt(); val d = (q * 0.62).toInt()
+        var sx = 0.0; var sy = 0.0; var n = 0
+        var y = q.toInt()
+        while (y < f.h * 0.5) {
+            var x = (f.w * 0.35).toInt()
+            while (x < f.w - q) {
+                if (white(x, y) && white(x + a, y + a) && white(x - a, y + a) && white(x + a, y - a) && white(x - a, y - a) &&
+                    red(x + d, y) && red(x - d, y) && red(x, y + d) && red(x, y - d)) {
+                    var c = 0
+                    for (k in 0..7) { val t = PI / 8 + k * PI / 4; if (red((x + q * 0.82 * cos(t)).toInt(), (y + q * 0.82 * sin(t)).toInt())) c++ }
+                    // الأولى تكفي: النوافذ فوق بعضها لكل منها زر، والأعلى هو الأمامي غالباً
+                    if (c >= 6 && (n == 0 || (abs(sx / n - x) < q && abs(sy / n - y) < q))) { sx += x; sy += y; n++ }
+                }
+                x += 2
+            }
+            y += 2
+        }
+        return if (n == 0) null else TableQueue.Spot(sx / n, sy / n)
+    }
+
+    private fun green(c: Int) = g(c) >= 140 && g(c) - r(c) >= 85 && g(c) - b(c) >= 85
+
+    /** الزر الأخضر الكبير في وسط النافذة (تأكيد). null = لا زر في الوسط */
+    fun ok(f: RgbFrame): TableQueue.Spot? {
+        val cx = f.w / 2
+        // عمودان على جانبي الكتابة: كلاهما أخضر على طول ارتفاع الزر
+        val dx = (f.h * 0.135).toInt()
+        var best = 0; var at = -1; var run = 0
+        var y = (f.h * 0.30).toInt()
+        while (y <= f.h) {
+            val on = y < f.h && green(f.px[y * f.w + cx - dx]) && green(f.px[y * f.w + cx + dx])
+            if (on) run += 2 else { if (run > best) { best = run; at = y - run }; run = 0 }
+            y += 2
+        }
+        if (at < 0 || best < f.h * 0.06 || best > f.h * 0.17) return null
+        val my = at + best / 2
+        var a = cx - dx; while (a > 0 && green(f.px[my * f.w + a])) a--
+        var z = cx + dx; while (z < f.w - 1 && green(f.px[my * f.w + z])) z++
+        if (z - a < f.h * 0.28 || z - a > f.h * 0.55 || abs((a + z) / 2 - cx) > f.w * 0.05) return null
+        return TableQueue.Spot((a + z) / 2.0, my.toDouble())
+    }
+
+    /** الأرقام الظاهرة في كل خانة رهان، والحرف بعدها */
+    private val CELLS = arrayOf("100", "500", "25K", "10K", "50K", "100K", "500K", "25M", "10M")
+
+    /**
+     * نافذة الرهان في «9 كرات»: تسع خانات ثابتة فوق زر «تأكيد»، واحدة في كل الطاولات. كل خانة تُقرأ أرقامها وتُقارن بمبلغها، ولا تُعرف
+     * النافذة إلا إن طابقت ست خانات على الأقل. المختارة خانتها أغمق
+     */
+    fun bets(f: RgbFrame, ok: TableQueue.Spot): List<TableQueue.Bet> {
+        val u = f.h / 864.0; val cx = f.w / 2.0
+        val xs = doubleArrayOf(cx - 391 * u, cx - 34 * u, cx + 325 * u); val ys = doubleArrayOf(ok.y - 477 * u, ok.y - 363 * u, ok.y - 249 * u)
+        if (ys[0] < 0) return emptyList()
+        // الخانة رمادية محايدة: أرخص فحص قبل القراءة
+        fun tone(i: Int): Double { var s = 0; var n = 0; for (dy in -12..12 step 3) for (dx in -116..-88 step 4) { val x = (xs[i % 3] + dx * u).toInt().coerceIn(0, f.w - 1); val y = (ys[i / 3] + dy * u).toInt().coerceIn(0, f.h - 1); val c = f.px[y * f.w + x]; if (max(r(c), max(g(c), b(c))) - min(r(c), min(g(c), b(c))) > 40) return -1.0; s += r(c) + g(c) + b(c); n++ }; return s / 3.0 / n }
+        val dark = DoubleArray(9) { tone(it) }
+        if (dark.count { it < 0 } > 1) return emptyList()
+        val all = NumberVision.glyphs(f)
+        var same = 0
+        for (i in 0..8) {
+            val t = all.filter { abs(it.y - ys[i / 3]) < 14 * u && it.x > xs[i % 3] - 82 * u && it.x < xs[i % 3] + 60 * u }.sortedBy { it.x }.joinToString("") { it.c.toString() }
+            val num = CELLS[i].trimEnd('K', 'M'); val unit = CELLS[i].drop(num.length)
+            // مبلغ آخر في هذه الخانة: ليست النافذة التي نعرفها، فلا نضغط فيها شيئاً
+            if (t.isNotEmpty() && t[0].isDigit() && t[0] != num[0]) return emptyList()
+            if (!t.startsWith(num)) continue
+            val next = t.drop(num.length).firstOrNull()
+            // غير المفهوم (X) بعد الأرقام مقبول: الحرف الصغير قد ينقسم
+            if (next != null && (next.isDigit() || (next != 'X' && unit != next.toString()))) continue
+            if (unit == "K" && next == null) continue
+            same++
+        }
+        if (same < 6) return emptyList()
+        val mid = dark.sorted()[5]
+        return List(9) { TableQueue.Bet(TableList.BETS[it], xs[it % 3], ys[it / 3], dark[it] in 0.0..(mid * 0.6)) }
+    }
+
+    // ---------- الرئيسية ----------
+
+    /** أعرض مقطع أفقي متصل بلون البطاقة على هذا الصف: منتصفه، أو ‎-1 */
+    private inline fun band(f: RgbFrame, y: Int, least: Double, ok: (Int) -> Boolean): Int {
+        var run = 0; var best = 0; var end = 0
+        for (x in 0..f.w) { if (x < f.w && ok(f.px[y * f.w + x])) run++ else { if (run > best) { best = run; end = x }; run = 0 } }
+        return if (best >= least) end - best / 2 else -1
+    }
+
+    private fun play(c: Int) = g(c) in 105..190 && r(c) < 62 && b(c) < 26 && g(c) - r(c) > 80
+    private fun special(c: Int) = r(c) <= 16 && g(c) in 50..92 && b(c) >= 138 && b(c) - g(c) >= 72
+    private fun violet(c: Int) = r(c) in 50..125 && g(c) < 48 && b(c) in 125..205
+
+    /** بطاقة «اللعب 1 ضد 1» الخضراء، أو «اللعب خاص» الزرقاء (nine) في الرئيسية. home: الرئيسية ظاهرة ولو لم تظهر بطاقتنا */
+    fun home(f: RgbFrame, nine: Boolean): Pair<Boolean, TableQueue.Spot?> {
+        val least = f.h * 0.20; var seen = 0; var at = -1; var hits = 0
+        // أعلى البطاقة بلا كتابة. ثلاثة صفوف متجاورة على الأقل
+        var y = (f.h * 0.372).toInt(); val z = (f.h * 0.402).toInt()
+        while (y <= z) {
+            val a = band(f, y, least) { play(it) }; val b = band(f, y, least) { special(it) }; val c = band(f, y, least) { violet(it) }
+            if (a >= 0 || b >= 0 || c >= 0) seen++
+            val want = if (nine) b else a
+            if (want >= 0 && (at < 0 || abs(want - at) < f.h * 0.05)) { at = want; hits++ }
+            y += 4
+        }
+        return (seen >= 4) to (if (hits >= 4) TableQueue.Spot(at.toDouble(), f.h * 0.49) else null)
+    }
+
+    /** درج «اللعب الخاص»: «9 كرات» بنفسجية وبجوارها حمراء داكنة على الصف نفسه */
+    fun sheet(f: RgbFrame): TableQueue.Spot? {
+        var at = -1; var hits = 0
+        var y = (f.h * 0.746).toInt(); val z = (f.h * 0.772).toInt(); val least = f.h * 0.18
+        while (y <= z) {
+            val a = band(f, y, least) { violet(it) }
+            val b = band(f, y, least) { r(it) in 120..200 && g(it) < 28 && b(it) in 20..80 }
+            if (a >= 0 && b > a) { at = a; hits++ }
+            y += 4
+        }
+        return if (hits >= 3) TableQueue.Spot(at.toDouble(), f.h * 0.84) else null
+    }
+
+    // ---------- الوصف الكامل ----------
+
+    /** وصف الشاشة للعقل. nineSection: القسم المختار «9 كرات» */
+    fun see(f: RgbFrame, keys: ScreenMemory, nineSection: Boolean): TableQueue.Seen {
+        val nums = NumberVision.read(f)
+        val x = close(f); val g = ok(f)
+        val bets = if (g != null) bets(f, g) else emptyList()
+        if (bets.isNotEmpty()) return TableQueue.Seen(false, View.BET, bets = bets, ok = g, close = x)
+        if (x != null) {
+            return TableQueue.Seen(false, View.DIALOG, spot = keys.find(f, nineSection) ?: g?.takeIf { ScreenMemory.isConfirm(f, it.x, it.y) }, ok = g, close = x)
+        }
+        val c = coins(f, nums); val back = back(f)
+        if (c != null && c.lobby || back != null) {
+            val l = cards(f, nums)
+            // في شاشة اللاعبين مبلغ واحد في الوسط: اللوحات تحتاج شريط القوائم العلوي أو لوحتين
+            if (l.isNotEmpty() && (c?.lobby == true || l.size >= 2)) return TableQueue.Seen(false, View.TABLES, c?.value, l, back = back, locked = locked(f, l.maxByOrNull { it.size }!!.y))
+            nine(f)?.let { return TableQueue.Seen(false, View.NINE, c?.value, back = back, locked = locked(f, f.h * 0.539), left = it.left, right = it.right, tone = it.tone) }
+        }
+        sheet(f)?.let { return TableQueue.Seen(false, View.SHEET, c?.value, spot = it) }
+        if (back == null) { val (on, at) = home(f, nineSection); if (on) return TableQueue.Seen(false, View.HOME, c?.value, spot = at) }
+        keys.find(f, nineSection)?.let { return TableQueue.Seen(false, View.KEY, c?.value, spot = it, back = back) }
+        if (back != null) return if (c?.lobby == true) TableQueue.Seen(false, View.LIST, c.value, back = back) else TableQueue.Seen(false, View.VS, c?.value, spot = back, back = back)
+        g?.let { return TableQueue.Seen(false, View.DIALOG, c?.value, spot = it.takeIf { s -> ScreenMemory.isConfirm(f, s.x, s.y) }, ok = it) }
+        return TableQueue.Seen(false, View.NONE, c?.value)
+    }
+
+    /** زر الرجوع: مربع أحمر أسفل اليسار فيه سهم أبيض. في قوائم الطاولات وفي شاشة اللاعبين */
     fun back(f: RgbFrame): TableQueue.Spot? {
         val x1 = (f.w * 0.16).toInt(); val y0 = (f.h * 0.78).toInt()
-        fun red(c: Int): Boolean { val r = (c shr 16) and 255; return r >= 150 && r - ((c shr 8) and 255) >= 110 && r - (c and 255) >= 110 }
+        fun red(c: Int): Boolean = r(c) >= 150 && r(c) - g(c) >= 110 && r(c) - b(c) >= 110
         // أكبر صف أعمدة متصلة فيها أحمر كافٍ، ثم حدوده الرأسية
         val need = f.h * 0.045
-        var s = -1; var a = -1; var b = -1
+        var s = -1; var a = -1; var e = -1
         for (x in 0..x1) {
             var n = 0
             if (x < x1) { var y = y0; while (y < f.h) { if (red(f.px[y * f.w + x])) n += 2; y += 2 } }
-            if (n >= need) { if (s < 0) s = x } else if (s >= 0) { if (x - s > b - a) { a = s; b = x }; s = -1 }
+            if (n >= need) { if (s < 0) s = x } else if (s >= 0) { if (x - s > e - a) { a = s; e = x }; s = -1 }
         }
-        val w = b - a
+        val w = e - a
         if (a < 0 || w < f.h * 0.06 || w > f.h * 0.18) return null
         var top = f.h; var bot = 0
-        for (y in y0 until f.h) { var n = 0; for (x in a until b) if (red(f.px[y * f.w + x])) n++; if (n > w * 0.45) { if (y < top) top = y; if (y > bot) bot = y } }
+        for (y in y0 until f.h) { var n = 0; for (x in a until e) if (red(f.px[y * f.w + x])) n++; if (n > w * 0.45) { if (y < top) top = y; if (y > bot) bot = y } }
         val h = bot - top + 1
         if (h < w * 0.75 || h > w * 1.35) return null
         // السهم: أبيض في وسط المربع، والباقي أحمر
         var white = 0; var reds = 0; var sx = 0.0
-        for (y in top..bot) for (x in a until b) { val c = f.px[y * f.w + x]; if (red(c)) reds++ else if (((c shr 16) and 255) > 190 && ((c shr 8) and 255) > 170 && (c and 255) > 170) { white++; sx += x } }
+        for (y in top..bot) for (x in a until e) { val c = f.px[y * f.w + x]; if (red(c)) reds++ else if (r(c) > 190 && g(c) > 170 && b(c) > 170) { white++; sx += x } }
         val all = w * h
-        if (white < all * 0.05 || white > all * 0.35 || reds < all * 0.45 || abs(sx / white - (a + b) / 2.0) > w * 0.18) return null
-        return TableQueue.Spot((a + b) / 2.0, (top + bot) / 2.0)
+        if (white < all * 0.05 || white > all * 0.35 || reds < all * 0.45 || abs(sx / white - (a + e) / 2.0) > w * 0.18) return null
+        return TableQueue.Spot((a + e) / 2.0, (top + bot) / 2.0)
     }
 
     /** مبلغ مكتوب على الزر أو ملاصق له (ومعه حرف K/M/B أو بلا حرف): زر دخول أو شراء، لا يُحفظ كزر تنقّل */
     fun priced(nums: List<NumberVision.Num>, f: RgbFrame, x: Double, y: Double): Boolean {
         val dx = f.w * 0.07; val dy = f.h * 0.05
         return nums.any { it.value >= 1000 && it.x0 - dx < x && it.x1 + dx > x && it.y0 - dy < y && it.y1 + dy > y } || NumberVision.priced(f, x - dx, y - dy, x + dx, y + dy)
-    }
-
-    /** نسبة اللون الذهبي في أفضل مربع بارتفاع الأيقونة على يسار الرقم، على السطر نفسه */
-    private fun gold(f: RgbFrame, n: NumberVision.Num): Double {
-        val side = (n.h * 1.6).toInt().coerceAtLeast(10)
-        val y0 = (n.cy - side / 2).toInt().coerceAtLeast(0); val y1 = (y0 + side).coerceAtMost(f.h)
-        var x = n.x0 - side; val end = (n.x0 - f.w * 0.12).toInt().coerceAtLeast(0)
-        var best = 0.0
-        while (x >= end) {
-            var t = 0; var all = 0
-            var y = y0
-            while (y < y1) {
-                var q = x
-                while (q < x + side && q < f.w) {
-                    val c = f.px[y * f.w + q]; val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
-                    all++
-                    if (r >= 150 && g in 75..225 && r - b >= 90 && r >= g + 12) t++
-                    q += 2
-                }
-                y += 2
-            }
-            if (all > 0) best = maxOf(best, t.toDouble() / all)
-            x -= side / 2
-        }
-        return best
-    }
-
-    /**
-     * رسوم القائمة مرتبة بترتيب الجدول، ومتباعدة بعرض بطاقة، والمتجاورتان على الشاشة متجاورتان في الجدول (طاولة العضوية
-     * بينهما قد لا تظهر). هكذا لا تُحسب حزم العملات في المتجر «10M، 25M، 100M» قائمةَ طاولات
-     */
-    private fun inOrder(row: List<NumberVision.Num>, w: Int): Boolean {
-        if (row.size < 2) return true
-        val gaps = row.zipWithNext { p, q -> q.cx - p.cx }
-        val pitch = gaps.min()
-        if (pitch < w * 0.10) return false
-        val up = row.last().value > row.first().value
-        return row.zipWithNext().withIndex().all { (i, e) ->
-            val (p, q) = e
-            val lo = minOf(p.value, q.value); val hi = maxOf(p.value, q.value)
-            (q.value > p.value) == up && p.value != q.value &&
-                TableList.ALL.count { it.kind == TableList.Kind.STANDARD && it.fee > lo && it.fee < hi } <= Math.round(gaps[i] / pitch) - 1
-        }
-    }
-
-    private fun round(v: Long): Boolean { var q = v; while (q >= 1000 && q % 10 == 0L) q /= 10; return q < 1000 }
-
-    /**
-     * بطاقات الطاولات: في كل بطاقة رسوم وجائزة (ضعف الرسوم، أو أقل قليلاً بعد الضريبة) فوق بعضهما. أو صف من رسوم الجدول
-     * المعروفة على سطر واحد إن لم تُكتب الجوائز. الزر في مكان كتابة الرسوم
-     */
-    fun cards(f: RgbFrame, nums: List<NumberVision.Num>, coins: Long? = null): List<TableQueue.Card> {
-        // موناكو: رسومها الرصيد كله (حتى 20 مليوناً)، وقد تُكتب مختصرة «3.69M»
-        val all = if (coins == null) 0L else minOf(coins, TableList.ALL_IN_CAP)
-        fun allIn(v: Long) = all > 0L && TableList.of(v) == null && abs(v - all) * 100 <= all
-        // الرسوم والجوائز أرقام مدوّرة: عدد اللاعبين (52,176) ونحوه ليس منها
-        val l = nums.filter { it.value >= 25 && !cut(f, it) && (round(it.value) || allIn(it.value) || allIn(it.value / 2)) && it.cy > f.h * 0.16 && it.cy < f.h * 0.98 }
-        val out = ArrayList<TableQueue.Card>()
-        val used = HashSet<NumberVision.Num>()
-        for (a in l.sortedByDescending { it.cy }) {
-            if (a in used) continue
-            val p = l.filter { it !== a && it !in used && abs(it.cx - a.cx) < f.w * 0.10 && it.value > a.value && it.value <= a.value * 2 + (if (allIn(a.value)) a.value / 50 else 0L) && it.value >= a.value / 5 * 8 }
-                .minByOrNull { abs(it.cx - a.cx) + abs(it.cy - a.cy) * 0.3 } ?: continue
-            // الرسوم نفسها مكتوبة مرتين في البطاقة (وصف وزر): الأسفل هو الزر
-            used.add(a); used.add(p)
-            l.filter { it !== a && it.value == a.value && abs(it.cx - a.cx) < f.w * 0.10 }.forEach { used.add(it) }
-            out.add(TableQueue.Card(if (allIn(a.value)) all else a.value, a.cx, a.cy, p.value))
-        }
-        // بطاقة لم تُقرأ جائزتها ورسومها على سطر رسوم البطاقات الأخرى
-        if (out.isNotEmpty()) {
-            val y = out.map { it.y }.sorted()[out.size / 2]
-            for (a in l) if (a !in used && TableList.of(a.value) != null && abs(a.cy - y) < f.h * 0.015 && out.none { abs(it.x - a.cx) < f.w * 0.10 }) out.add(TableQueue.Card(a.value, a.cx, a.cy))
-        }
-        if (out.isEmpty()) {
-            // صف واحد من رسوم الجدول
-            val t = l.filter { TableList.of(it.value) != null }
-            val row = t.map { a -> t.filter { abs(it.cy - a.cy) < f.h * 0.02 } }.maxByOrNull { it.size } ?: return out
-            val fees = row.sortedBy { it.cx }
-            // «200K، 2M، 8M» ليست رسوم أي طاولة بل جوائز: السطر سطر جوائز، و«100K» فيه ليست تورونتو
-            if (l.any { a -> TableList.of(a.value) == null && !allIn(a.value) && a.value % 2 == 0L && TableList.of(a.value / 2) != null && abs(a.cy - fees[0].cy) < f.h * 0.02 }) return out
-            val mon = l.filter { allIn(it.value) && abs(it.cy - fees[0].cy) < f.h * 0.02 && it.cx < fees[0].cx - f.w * 0.10 }.maxByOrNull { it.cx }
-            if (fees.size + (if (mon != null) 1 else 0) >= 2 && inOrder(fees, f.w))
-            {
-                mon?.let { out.add(TableQueue.Card(all, it.cx, it.cy)) }
-                for (a in fees) out.add(TableQueue.Card(a.value, a.cx, a.cy))
-            }
-        }
-        out.sortBy { it.x }
-        return out
     }
 }
