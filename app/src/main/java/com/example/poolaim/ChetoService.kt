@@ -95,6 +95,8 @@ class ChetoService : Service() {
         private const val PREF_AUTO_FAST = "cheto_auto_fast"
         /** مفتاح «الدخول التلقائي للطاولات» ظاهر فوق اللعبة (مطفأ افتراضياً) */
         private const val PREF_QUEUE_ICON = "queue_icon"
+        /** الخطوط تبقى مخفية هذه المدة بعد آخر صورة من شاشات البحث والفائز والقوائم */
+        private const val VEIL_MS = 1_500L
         /** أقصى وقت للبحث عن ضربة */
         private const val ADVISE_MS = 1000L
 
@@ -485,9 +487,28 @@ class ChetoService : Service() {
         showLines()
     }
 
-    /** خطوط التنبؤ ظاهرة؟ اختيار المستخدم، إلا فوق القائمة المفتوحة وقوائم اللعبة أثناء الدخول التلقائي */
+    /** خطوط التنبؤ ظاهرة؟ اختيار المستخدم، إلا فوق القائمة المفتوحة، وشاشات اللعبة التي لا طاولة فيها (veiled)، وأثناء تنقل الدخول التلقائي (hushed) */
     private var hushed = false
-    private fun showLines() { overlay?.visibility = if (linesOn && !hushed && !menuShown) View.VISIBLE else View.INVISIBLE }
+    private fun showLines() { overlay?.visibility = if (linesOn && !hushed && !veiled && !menuShown) View.VISIBLE else View.INVISIBLE }
+
+    /**
+     * شاشات البحث والفائز وقوائم الطاولات: خلفيتها صورة طاولة، والتنبؤ كان يرسم خطوطه فوقها أحياناً. الخطوط تُخفى من أول صورة لها،
+     * وتعود مع شريط المباراة فوراً، أو بعد VEIL_MS من آخر صورة لها (طاولة التدريب بلا شريط). الحساب نفسه لا يتأثر. على خيط الرؤية
+     */
+    @Volatile private var veiled = false
+    private var menuAt = 0L
+    /** آخر صورة كانت من هذه الشاشات: الشاشة الساكنة لا ترسل صوراً، فلا تعود الخطوط فوقها */
+    private var onMenu = false
+    private val unveil = Runnable { if (veiled && !onMenu) veil(false) }
+    private fun veil(on: Boolean) { if (veiled == on) return; veiled = on; main.post { if (running) showLines() } }
+    private fun watchMenus(f: RgbFrame, now: Long) {
+        onMenu = QueueEyes.menu(f)
+        workerH?.removeCallbacks(unveil)
+        if (onMenu) { menuAt = now; veil(true); return }
+        if (!veiled) return
+        val left = VEIL_MS - (now - menuAt)
+        if (left <= 0L || (tableSeen && BallTypes.isMatch(engine.liveSigns(f)))) veil(false) else workerH?.postDelayed(unveil, left)
+    }
 
     private fun setPowerMode(m: Int) {
         powerMode = m.coerceIn(AUTO, CueLearn.MAX_BARS)
@@ -792,7 +813,7 @@ class ChetoService : Service() {
     }
 
     private fun afterSuggest(r: ChetoEngine.Result) {
-        if (r.kind == ChetoEngine.Kind.SHOW) feel(r.frame?.hint) else if (r.kind == ChetoEngine.Kind.HIDE) feel(null)
+        if (r.kind == ChetoEngine.Kind.SHOW) feel(if (veiled) null else r.frame?.hint) else if (r.kind == ChetoEngine.Kind.HIDE) feel(null)
         if (engine.suggestPending && !sugTicking) { sugTicking = true; workerH?.postDelayed(sugTick, 170L) }
     }
 
@@ -1050,6 +1071,7 @@ class ChetoService : Service() {
         val r = engine.process(f, now, frameTime)
         tableSeen = engine.hasTable
         if (tableSeen) lastTableAt = now
+        watchMenus(f, now)
         present(r)
         if (engine.suggest) afterSuggest(r)
         queue?.onFrame(f, tableSeen, engine.cueListOpen, now) { engine.liveSigns(f) }
