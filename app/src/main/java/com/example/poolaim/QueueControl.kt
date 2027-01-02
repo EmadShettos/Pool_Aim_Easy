@@ -77,7 +77,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
     private var delayMin = sp.getInt(P + "min", 3)
     private var delayMax = sp.getInt(P + "max", 8)
     private var resultSec = sp.getInt(P + "result", 3)
-    @Volatile private var nine = sp.getBoolean(P + "nine", false)
+    private var nine = sp.getBoolean(P + "nine", false)
     private var member = sp.getBoolean(P + "member", false)
     private var nineTable = sp.getInt(P + "nine_table", 0).coerceIn(0, TableList.NINE.size - 1)
     private val chosen get() = if (nine) bets else tables
@@ -105,6 +105,8 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
 
     // على خيط الرؤية فقط
     private var queue: TableQueue? = null
+    /** إعدادات التشغيل الجاري: ما يغيّره المستخدم أثناءه يسري من التشغيل التالي */
+    private var live = TableQueue.Config(TableQueue.Mode.FIXED)
     private val keys = ScreenMemory()
     private var keysLoaded = false
     private var eyesAt = 0L
@@ -138,7 +140,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         addPill()
         vision.post {
             if (!keysLoaded) { keysLoaded = true; keys.load(sp.getString(P + "keys", "") ?: "") }
-            queue = TableQueue(c); seen = null; eyesAt = 0L; acting = false; shown = ""; hushAt = 0L
+            live = c; queue = TableQueue(c); seen = null; eyesAt = 0L; acting = false; shown = ""; hushAt = 0L
             vision.removeCallbacks(tick); vision.postDelayed(tick, 300L)
         }
         host.changed()
@@ -195,7 +197,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         if (f.w < f.h * 1.3) { seen = null; return }
         if (!host.handsLive()) { seen = null; say(t("إذن «تسديد تلقائي» متوقف", "the \"Auto shot\" permission is off"), false); eyesAt = now; return }
         if (now - eyesAt < (if (q.phase == TableQueue.Phase.ENTERED) EYES_SEARCH_MS else EYES_MS)) return
-        val s = QueueEyes.see(f, keys, nine)
+        val s = QueueEyes.see(f, keys, live.nine)
         val t = SystemClock.uptimeMillis()
         eyesAt = t; seen = s
         if (s.view != QueueEyes.View.NONE) hush(true) else if (hushAt > 0L && t - hushAt > HUSH_MS) hush(false)
@@ -259,7 +261,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
                 QueueEyes.View.DIALOG, QueueEyes.View.KEY -> t("يكمل من النافذة", "passing the window")
                 else -> t("يبحث عن الطاولة", "looking for the table")
             }
-        } + (if (cfgMax > 0) " · ${q.matches}/$cfgMax" else ""), false)
+        } + (if (live.maxMatches > 0) " · ${q.matches}/${live.maxMatches}" else ""), false)
     }
 
     private fun say(s: String, ask: Boolean) {
@@ -267,12 +269,11 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         shown = s
         main.post { if (on) setPill(s, ask) }
     }
-    private val cfgMax get() = maxMatches
 
     private fun nineName(i: Int) = TableList.NINE[i].let { if (isAr) it.first else it.second }
 
     private fun name(fee: Long): String = when {
-        nine -> nineName(nineTable) + " " + TableList.short(fee)
+        live.nine -> nineName(live.nineTable) + " " + TableList.short(fee)
         fee == TableList.ALL_IN -> t("موناكو", "Monaco")
         else -> TableList.of(fee)?.let { it.name(isAr) + " " + TableList.short(it.prize) } ?: TableList.short(fee)
     }
@@ -359,10 +360,10 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
 
     private fun learn(f: RgbFrame) {
         val q = queue ?: return
-        val view = QueueEyes.see(f, keys, nine).view
+        val view = QueueEyes.see(f, keys, live.nine).view
         val msg = if (view == QueueEyes.View.TABLES || view == QueueEyes.View.NINE || view == QueueEyes.View.BET) t("هذه أدخلها وحدي", "I enter these by myself")
         else if (QueueEyes.priced(NumberVision.read(f), f, teachX, teachY)) t("هذا زر عليه مبلغ، لا أضغطه", "that button has an amount on it, I won't press it")
-        else if (keys.learn(f, teachX, teachY, nine)) {
+        else if (keys.learn(f, teachX, teachY, live.nine)) {
             sp.edit().putString(P + "keys", keys.save()).apply()
             t("تعلّمت الزر", "learned the button")
         } else t("المكان فارغ، المس الزر نفسه", "that spot is empty, tap the button itself")

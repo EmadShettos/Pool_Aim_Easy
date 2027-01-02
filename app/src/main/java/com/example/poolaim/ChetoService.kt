@@ -690,9 +690,9 @@ class ChetoService : Service() {
     private fun setAuto(on: Boolean) {
         val go = on && autoWanted
         // أُطفئ الإذن من إعدادات الهاتف: نعود إلى طلبه
-        if (go && !PracticeHands.isEnabled(this)) { wantAuto(false); askHands(); return }
+        if (go && !PracticeHands.isEnabled(this)) { wantAuto(false); handsForQueue = false; askHands(); return }
         // الإذن مفعّل لكن الهاتف أوقف خدمته: لا يتحول الزر إلى ⏸ وهو لا يعمل
-        if (go && PracticeHands.isStopped(this)) { askHands(); return }
+        if (go && PracticeHands.isStopped(this)) { handsForQueue = false; askHands(); return }
         autoOn = go
         dock?.shotOn = go
         applySuggest()

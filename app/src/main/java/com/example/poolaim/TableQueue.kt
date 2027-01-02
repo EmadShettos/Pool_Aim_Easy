@@ -54,12 +54,13 @@ class TableQueue(private val cfg: Config) {
     /**
      * ما قُرئ من الشاشة. match: شريط مباراة حقيقية ظاهر. spot: زر الشاشة الذي نعرفه (القسم في الرئيسية، زر علّمنا المستخدم إياه،
      * أو الموافقة المعروفة في نافذة). ok: زر أخضر في وسط النافذة. close: زر ×. locked: لوحة المنتصف مقفلة.
-     * left وright وtone: جوار لوحة «9 كرات» ولونها.
+     * left وright وtone: جوار لوحة «9 كرات» ولونها. won: كلمة الفائز على شاشة اللاعبين. slot: ألوان مكان صورة الخصم فيها.
      */
     class Seen(
         val match: Boolean, val view: View = View.NONE, val coins: Long? = null, val cards: List<Card> = emptyList(), val bets: List<Bet> = emptyList(),
         val spot: Spot? = null, val ok: Spot? = null, val close: Spot? = null, val back: Spot? = null,
-        val locked: Boolean = false, val left: Boolean = false, val right: Boolean = false, val tone: Int = 0
+        val locked: Boolean = false, val left: Boolean = false, val right: Boolean = false, val tone: Int = 0,
+        val won: Boolean = false, val slot: IntArray? = null
     )
 
     enum class Why { USER, TARGET, RESERVE, NO_TABLE, LOCKED, MAX_MATCHES }
@@ -86,7 +87,7 @@ class TableQueue(private val cfg: Config) {
         private const val LOST_MS = 25_000L
         private const val ASK_MS = 6_000L
         private const val SEARCH_MS = 120_000L
-        /** شاشة اللاعبين ولم نضغط نحن الدخول: بحث بدأه المستخدم، أو شاشة فائز تُركت مفتوحة */
+        /** شاشة اللاعبين بلا كلمة الفائز: بحث عن خصم. لا نضغط رجوع إلا إن سكنت صورة الخصم هذه المدة كلها، فليس بحثاً */
         private const val IDLE_VS_MS = 25_000L
         /** نافذة بعد ضغط الطاولة ولم يعلّمنا المستخدم زرها: نغلقها ونجرب غير هذه الطاولة */
         private const val APPROVE_MS = 30_000L
@@ -169,6 +170,8 @@ class TableQueue(private val cfg: Config) {
     private var prevAt = 0L
     private var matchAt = 0L
     private var matchRun = 0
+    /** آخر لحظة دارت فيها صور الخصوم */
+    private var spinAt = 0L
     private var view = View.NONE
     private var viewAt = 0L
     private var enteredAt = 0L
@@ -245,7 +248,7 @@ class TableQueue(private val cfg: Config) {
         if (a.match != b.match || a.view != b.view || a.coins != b.coins || a.cards.size != b.cards.size || a.bets.size != b.bets.size) return false
         for (i in a.cards.indices) { val p = a.cards[i]; val q = b.cards[i]; if (p.prize != q.prize || abs(p.x - q.x) > 6 || abs(p.y - q.y) > 6) return false }
         for (i in a.bets.indices) { val p = a.bets[i]; val q = b.bets[i]; if (p.fee != q.fee || p.on != q.on || abs(p.x - q.x) > 6 || abs(p.y - q.y) > 6) return false }
-        return a.locked == b.locked && a.left == b.left && a.right == b.right && near(a.spot, b.spot) && near(a.close, b.close) && near(a.ok, b.ok)
+        return a.won == b.won && a.locked == b.locked && a.left == b.left && a.right == b.right && near(a.spot, b.spot) && near(a.close, b.close) && near(a.ok, b.ok)
     }
 
     /** width: عرض الصورة. يُستدعى مع كل قراءة للشاشة */
@@ -256,16 +259,15 @@ class TableQueue(private val cfg: Config) {
             // شريط المباراة وحده يكفي للسكون فوراً. ولتُحسب مباراة يلزم ثباته
             if (++matchRun >= 2 && phase != Phase.MATCH) {
                 // المباراة نفسها غاب شريطها وعاد: لا تُحسب مرتين. وطاولة دخلها المستخدم بنفسه لا تُحسب
-                if (if (phase == Phase.RESULT) pressed else enteredFee != 0L) { matches++; turn++ }
-                if (enteredFee != 0L) duo = TableList.of(enteredFee)?.rule == TableList.Rule.TWO_WINS_BANK_ALL && !cfg.nine
-                phase = Phase.MATCH; view = View.NONE; tries = 0; enteredFee = 0L; sure = false; goal = 0L; pressed = false
-                fails.clear(); missing.clear(); retries = 0; retryAt = 0L; nineAt = -1
+                played(if (phase == Phase.RESULT) pressed else enteredFee != 0L)
+                phase = Phase.MATCH; view = View.NONE; tries = 0
             }
             note = Note.MATCH
             return Do.Nothing
         }
         matchRun = 0
         val p = prev
+        if (s.view == View.VS && spins(p?.slot, s.slot)) { spinAt = now; if (!s.won) note = Note.SEARCH }
         if (p == null || !agree(p, s)) { prev = s; prevAt = now; return Do.Nothing }
         if (now - prevAt < LOOK_GAP_MS) return Do.Nothing
         prevAt = now; prev = s
@@ -276,6 +278,8 @@ class TableQueue(private val cfg: Config) {
             phase = Phase.RESULT; view = View.NONE
         }
         if (s.view != view) { view = s.view; viewAt = now; tries = 0; tapAt = 0L; tapped = null; if (s.view != View.TABLES && s.view != View.NINE && s.view != View.LIST) delayMs = -1L }
+        // شاشة الفائز بعد دخولنا، وشريط المباراة لم يُقرأ فيها كلها
+        if (enteredFee != 0L && phase != Phase.RESULT && s.view == View.VS && s.won) { played(true); phase = Phase.RESULT }
         if (phase == Phase.ENTERED) entered(s, now)?.let { return it }
         if (phase == Phase.RESULT && (s.view == View.TABLES || s.view == View.NINE || s.view == View.LIST || s.view == View.HOME)) { phase = Phase.LOBBY; duo = false }
         if (duo && phase == Phase.RESULT && !(s.view == View.DIALOG && s.close != null)) { note = Note.TWO_WINS; return Do.Nothing }
@@ -285,8 +289,8 @@ class TableQueue(private val cfg: Config) {
             View.LIST -> if (cfg.nine) press(s.back, now, 2_500L) else if (now - viewAt < 1_200L) Do.Nothing else checked(s, now) ?: tables(s, now, width)
             View.NINE -> if (!cfg.nine) press(s.back, now, 700L) else checked(s, now) ?: nine(s, now, width)
             View.BET -> if (cfg.nine && goal > 0L && phase == Phase.LOBBY) bet(s, now) else press(s.close, now, 700L)
-            View.VS -> if (phase == Phase.RESULT) { note = Note.RESULT; if (full()) stop(Why.MAX_MATCHES) else press(s.spot, now, cfg.resultMs) }
-                else { note = Note.SEARCH; press(s.spot, now, IDLE_VS_MS) }
+            View.VS -> if (s.won) { note = Note.RESULT; if (full()) stop(Why.MAX_MATCHES) else press(s.spot, now, cfg.resultMs) }
+                else { note = if (phase == Phase.RESULT && spinAt < matchAt) Note.RESULT else Note.SEARCH; if (now - spinAt < IDLE_VS_MS) Do.Nothing else press(s.spot, now, IDLE_VS_MS) }
             // عروض ومكافآت: تُغلق من ×. وبلا × زر الموافقة المعروف فقط
             View.DIALOG -> press(s.close ?: s.spot, now, 900L)
             View.HOME -> home(s, now, width)
@@ -294,6 +298,16 @@ class TableQueue(private val cfg: Config) {
             View.KEY -> press(s.spot, now, 600L)
             View.NONE -> ask(now)
         }
+    }
+
+    private fun spins(a: IntArray?, b: IntArray?) = a != null && b != null && a.size == b.size && a.indices.count { abs(a[it] - b[it]) > 12 } >= 2
+
+    /** لُعبت مباراة. ours: دخلناها نحن فتُحسب */
+    private fun played(ours: Boolean) {
+        if (ours) { matches++; turn++ }
+        if (enteredFee != 0L) duo = TableList.of(enteredFee)?.rule == TableList.Rule.TWO_WINS_BANK_ALL && !cfg.nine
+        enteredFee = 0L; sure = false; goal = 0L; pressed = false
+        fails.clear(); missing.clear(); retries = 0; retryAt = 0L; nineAt = -1
     }
 
     /** بعد ضغط الطاولة وقبل المباراة. null = أكمل بالمسار العادي */

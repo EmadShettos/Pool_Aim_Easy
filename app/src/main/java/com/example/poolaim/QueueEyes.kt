@@ -267,9 +267,27 @@ object QueueEyes {
         sheet(f)?.let { return TableQueue.Seen(false, View.SHEET, c?.value, spot = it) }
         if (back == null) { val (on, at) = home(f, nineSection); if (on) return TableQueue.Seen(false, View.HOME, c?.value, spot = at) }
         keys.find(f, nineSection)?.let { return TableQueue.Seen(false, View.KEY, c?.value, spot = it, back = back) }
-        if (back != null) return if (c?.lobby == true) TableQueue.Seen(false, View.LIST, c.value, back = back) else TableQueue.Seen(false, View.VS, c?.value, spot = back, back = back)
+        if (back != null) return if (c?.lobby == true) TableQueue.Seen(false, View.LIST, c.value, back = back)
+            else TableQueue.Seen(false, View.VS, c?.value, spot = back, back = back, won = winner(f), slot = slot(f))
         g?.let { return TableQueue.Seen(false, View.DIALOG, c?.value, spot = it.takeIf { s -> ScreenMemory.isConfirm(f, s.x, s.y) }, ok = it) }
         return TableQueue.Seen(false, View.NONE, c?.value)
+    }
+
+    /** كلمة الفائز الذهبية فوق صورة أحد اللاعبين: المباراة انتهت. في شاشة البحث عن خصم مكانها خلفية داكنة */
+    private fun winner(f: RgbFrame): Boolean {
+        val u = f.h / 864.0; val cx = f.w / 2.0
+        fun side(a: Int, z: Int) = share(f, cx + a * u, 154 * u, cx + z * u, 216 * u) { r(it) >= 150 && g(it) in 100..235 && r(it) - b(it) >= 90 && r(it) >= g(it) + 8 } >= 0.11
+        return side(-514, -226) || side(226, 514)
+    }
+
+    /** لون 24 خانة حيث صورة الخصم: أثناء البحث تدور الصور بلا توقف */
+    private fun slot(f: RgbFrame): IntArray {
+        val u = f.h / 864.0; val cx = f.w / 2.0
+        return IntArray(24) { i ->
+            val x0 = (cx + (40 + i % 8 * 80) * u).toInt(); val y0 = ((270 + i / 8 * 87) * u).toInt(); var s = 0; var n = 0
+            for (y in y0 until min(f.h, y0 + (87 * u).toInt()) step 4) for (x in x0 until min(f.w, x0 + (80 * u).toInt()) step 4) { val c = f.px[y * f.w + x]; s += r(c) + g(c) + b(c); n++ }
+            if (n == 0) 0 else s / 3 / n
+        }
     }
 
     /** زر الرجوع: مربع أحمر أسفل اليسار فيه سهم أبيض. في قوائم الطاولات وفي شاشة اللاعبين */
