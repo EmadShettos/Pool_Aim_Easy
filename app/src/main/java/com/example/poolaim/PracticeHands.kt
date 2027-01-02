@@ -15,7 +15,7 @@ import android.view.accessibility.AccessibilityEvent
 /**
  * إصبع التسديد التلقائي على طاولة التدريب. إذن اختياري (إمكانية الوصول) يفعّله المستخدم بنفسه من إعدادات الهاتف.
  *
- * يُستخدم لشيئين: تنفيذ حركات AutoShot على طاولة التدريب، وضغط أزرار القوائم في «دخول تلقائي» (QueueControl).
+ * يُستخدم لشيئين: تنفيذ حركات AutoShot على طاولة التدريب، وضغط أزرار القوائم وإغلاق الإعلانات في «دخول تلقائي» (QueueControl).
  * لا يطلب أي أحداث ولا يقرأ محتوى الشاشة (canRetrieveWindowContent=false)، ولا يتحرك إلا بطلب من ChetoService أثناء عملها.
  */
 class PracticeHands : AccessibilityService() {
@@ -66,6 +66,9 @@ class PracticeHands : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) { }
 
     override fun onInterrupt() { }
+
+    /** زر الرجوع في الهاتف نفسه. للإعلانات أثناء الدخول التلقائي (QueueControl) */
+    fun back(): Boolean = runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
 
     // آخر حركة ما زال إصبعها على الشاشة، وموضع نهايتها كما يحسبه النظام (التكملة تُرفض إن لم تبدأ منه تماماً)
     private var held: GestureDescription.StrokeDescription? = null

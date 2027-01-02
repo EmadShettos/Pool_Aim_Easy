@@ -111,6 +111,10 @@ class AutoDock(private val ctx: Context, private val wm: WindowManager, private 
         }
     }
 
+    /** إعلان مفتوح: تبتعدان عن أركان الشاشة حيث أزرار إغلاقه، ولا يتغير المكان المحفوظ */
+    var aside = false
+        set(v) { if (field != v) { field = v; place() } }
+
     /** مكانهما كنسبة من الشاشة (يبقى صحيحاً بعد التدوير). الافتراضي: أسفل اليمين */
     fun place() {
         val p = lp ?: return
@@ -120,6 +124,7 @@ class AutoDock(private val ctx: Context, private val wm: WindowManager, private 
         val first = if (right && kotlin.math.abs(yf - 0.76f) < 0.17f) yf - 0.18f else 0.76f
         val y = (sp.getFloat(Y, first).coerceIn(0f, 1f) * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt() - (if (showQueue) dp(38f) else 0)
         p.y = y.coerceIn(0, (real.y - height()).coerceAtLeast(0))
+        if (aside) p.y = p.y.coerceAtLeast((real.y * 0.32f).roundToInt()).coerceAtMost((real.y - height()).coerceAtLeast(0))
         root?.let { v -> if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, p) } }
     }
 

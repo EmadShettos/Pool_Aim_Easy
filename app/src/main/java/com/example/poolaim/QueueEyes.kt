@@ -16,9 +16,9 @@ object QueueEyes {
     /**
      * TABLES طاولات «1 ضد 1»، NINE طاولات «9 كرات»، BET نافذة الرهان، DIALOG أي نافذة أخرى فوق اللعبة، VS شاشة اللاعبين (البحث
      * عن خصم قبل المباراة، والفائز بعدها)، HOME الرئيسية، SHEET درج «اللعب الخاص»، KEY شاشة علّمنا المستخدم زرها،
-     * LIST قائمة طاولات تتحرك أو لوحتها غير مقروءة (معتمة بقفلها).
+     * LIST قائمة طاولات تتحرك أو لوحتها غير مقروءة (معتمة بقفلها)، BREAK شاشة «فاصل إعلاني»، AD إعلان فوق اللعبة.
      */
-    enum class View { NONE, LIST, TABLES, NINE, BET, DIALOG, VS, HOME, SHEET, KEY }
+    enum class View { NONE, LIST, TABLES, NINE, BET, DIALOG, VS, HOME, SHEET, KEY, BREAK, AD }
 
     private fun r(c: Int) = (c shr 16) and 255
     private fun g(c: Int) = (c shr 8) and 255
@@ -248,7 +248,39 @@ object QueueEyes {
 
     // ---------- الوصف الكامل ----------
 
-    /** وصف الشاشة للعقل. nineSection: القسم المختار «9 كرات» */
+    /** شريط أزرار الهاتف يظهر مع شاشات اللعبة نفسها في هذا الهاتف، فلا يدل على إعلان */
+    private var barInGame = 0
+    /** رأينا شاشة من اللعبة بلا شريط الأزرار. قبلها لا نعرف عادة هذا الهاتف، فلا يُعد الشريط دليلاً */
+    private var hides = false
+    fun reset() { barInGame = 0; hides = false }
+    /** شريط أزرار الهاتف ظاهر، واللعبة تخفيه: شاشة فوق اللعبة */
+    fun overlaid(f: RgbFrame, ours: List<DoubleArray>) = hides && barInGame < 3 && AdEyes.bar(f, ours) != AdEyes.Bar.NONE
+
+    /**
+     * وصف الشاشة للعقل، ومعها الإعلانات. ours: نوافذ شيتو على الصورة، لا تُقرأ. adOpen: الإعلان مفتوح من القراءة السابقة.
+     * hunt: شاشة مجهولة منذ مدة، نبحث فيها عن زر إغلاق ولو بلا دليل آخر. due: اللعبة أعلنت إعلاناً ولم تعد بعده
+     */
+    fun look(f: RgbFrame, keys: ScreenMemory, nineSection: Boolean, ours: List<DoubleArray>, adOpen: Boolean, hunt: Boolean, due: Boolean): TableQueue.Seen {
+        val short = min(f.w, f.h).toDouble(); val tall = f.h > f.w
+        val bar = AdEyes.bar(f, ours)
+        val sure = bar != AdEyes.Bar.NONE && hides && barInGame < 3
+        fun ad(l: List<AdEyes.Button>) = TableQueue.Seen(false, View.AD, ad = AdPass.Look(due || sure, tall, l, short))
+        fun buttons(): List<AdEyes.Button> { val l = AdEyes.buttons(f, ours, bar); return if (l.isNotEmpty() || tall) l else keys.find(f, nineSection)?.let { listOf(AdEyes.Button(it.x, it.y, 40.0, AdEyes.Kind.KEY)) } ?: l }
+        if (tall) return ad(buttons())
+        if (AdEyes.breaking(f)) { if (bar == AdEyes.Bar.NONE) hides = true; return TableQueue.Seen(false, View.BREAK) }
+        // الإعلان مستمر: لا حاجة لقراءة شاشات اللعبة
+        if (sure && adOpen) return ad(buttons())
+        val s = see(f, keys, nineSection)
+        val game = s.view == View.TABLES || s.view == View.NINE || s.view == View.BET || s.view == View.HOME
+        if (game) { if (bar != AdEyes.Bar.NONE) { if (barInGame < 3) barInGame++ } else if (barInGame in 1..2) barInGame-- }
+        if (bar == AdEyes.Bar.NONE && (game || s.view == View.VS)) hides = true
+        if (sure && !game) return ad(buttons())
+        // إعلان يخفي شريط الأزرار: يُعرف من زر إغلاقه في شاشة لا نعرفها
+        if (s.view == View.NONE && (hunt || due)) { val l = AdEyes.buttons(f, ours, bar); if (l.isNotEmpty() || due) return ad(l) }
+        return s
+    }
+
+    /** شاشات اللعبة. nineSection: القسم المختار «9 كرات» */
     fun see(f: RgbFrame, keys: ScreenMemory, nineSection: Boolean): TableQueue.Seen {
         val nums = NumberVision.read(f)
         val x = close(f); val g = ok(f)

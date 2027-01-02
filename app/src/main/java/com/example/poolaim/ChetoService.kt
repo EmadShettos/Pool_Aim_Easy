@@ -459,6 +459,9 @@ class ChetoService : Service() {
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification()) }
     }
 
+    /** إعلان مفتوح أثناء الدخول التلقائي: الأيقونة تبتعد عن أزرار إغلاقه */
+    private var adOpen = false
+
     /** يضع الأيقونة ملتصقة بحافتها، على نفس النسبة من ارتفاع الشاشة (يبقى صحيحاً بعد تدوير الشاشة) */
     private fun arrangeFab() {
         val p = fabLp ?: return
@@ -466,6 +469,11 @@ class ChetoService : Service() {
         p.gravity = Gravity.TOP or (if (fabRight) Gravity.END else Gravity.START)
         p.x = 0
         p.y = (fabYFrac * (real.y - dp(46f)).coerceAtLeast(0)).roundToInt()
+        // إعلان مفتوح: أزرار إغلاقه في الركنين العلويين. الأيقونة تنزل تحتهما، وتحت المفتاح إن كان في مكانها
+        if (adOpen && p.y < real.y * 0.32f) {
+            p.y = (real.y * 0.32f).roundToInt()
+            dock?.bounds()?.let { b -> val x = if (fabRight) real.x - dp(46f) else 0; if (b[0] < x + dp(46f) && b[2] > x && b[1] < p.y + dp(46f) && b[3] > p.y) p.y = b[3].coerceAtMost((real.y - dp(46f)).coerceAtLeast(0)) }
+        }
         if (fab?.isAttachedToWindow == true) runCatching { wm?.updateViewLayout(fab, p) }
     }
 
@@ -742,6 +750,13 @@ class ChetoService : Service() {
             return false
         }
         override fun hide(on: Boolean) { val s = if (on) View.GONE else View.VISIBLE; fab?.visibility = s; dock?.view?.visibility = s }
+        override fun windows(): List<IntArray> {
+            val out = ArrayList<IntArray>(); val l = IntArray(2)
+            for (v in listOf<View?>(fab, dock?.view)) { if (v == null || v.visibility != View.VISIBLE) continue; v.getLocationOnScreen(l); out.add(intArrayOf(l[0], l[1], l[0] + v.width, l[1] + v.height)) }
+            return out
+        }
+        override fun aside(on: Boolean) { if (!running) return; adOpen = on; dock?.aside = on; arrangeFab() }
+        override fun back(): Boolean = PracticeHands.live?.back() ?: false
         override fun redraw() { main.post { fab?.invalidate() } }
         override fun changed() { dock?.queueOn = queue?.on == true; refreshFab() }
         override fun lines(show: Boolean) { if (running) { hushed = !show; showLines() } }

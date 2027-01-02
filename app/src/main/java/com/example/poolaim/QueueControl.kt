@@ -19,6 +19,7 @@ import kotlin.math.roundToInt
 /**
  * «الدخول التلقائي للطاولات» على الهاتف: إعداداته داخل القائمة العائمة، وشريط الحالة الصغير، وتعلّم زر بلمسة، وتنفيذ أوامر
  * TableQueue بالإذن نفسه الذي يستخدمه «تسديد تلقائي». لا تُرسل لمسة واحدة أثناء البحث عن خصم أو أثناء المباراة.
+ * الإعلانات التي تفتحها اللعبة بين المباريات يغلقها من زر إغلاقها حين يظهر (AdPass)، فلا تقف الدورة عندها.
  */
 class QueueControl(private val ctx: Context, private val wm: WindowManager, private val main: Handler, private val vision: Handler, private val host: Host) {
 
@@ -34,6 +35,12 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         /** أماكن نوافذ شيتو الأخرى الآن (بكسلات الشاشة)، وإخفاؤها لحظة اللمس إن كانت فوق الزر */
         fun covers(x: Float, y: Float): Boolean
         fun hide(on: Boolean)
+        /** مستطيلات نوافذ شيتو الظاهرة (بكسلات الشاشة): يسار، أعلى، يمين، أسفل */
+        fun windows(): List<IntArray>
+        /** إعلان مفتوح: أيقونات شيتو تبتعد عن أركان الشاشة حيث أزرار الإغلاق، وتعود بعده */
+        fun aside(on: Boolean)
+        /** زر الرجوع في الهاتف */
+        fun back(): Boolean
         /** شاشة ساكنة لا ترسل صوراً: إعادة رسم نافذة من نوافذنا تطلب صورة جديدة */
         fun redraw()
         /** تغيّرت الحالة أو الإعدادات: المفتاح العائم والقائمة */
@@ -53,8 +60,9 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         val AMOUNTS: LongArray = ArrayList<Long>().apply { add(0L); var u = 100L; while (u < 100_000_000_000L) { add(u); add(u * 5 / 2); add(u * 5); u *= 10 }; add(u) }.toLongArray()
         const val EYES_MS = 300L
         const val EYES_SEARCH_MS = 900L
-        /** آخر قائمة معروفة مضى عليها هذا الوقت: الخطوط تعود */
+        /** آخر قائمة معروفة مضى عليها هذا الوقت: الخطوط تعود. وبعد المباراة تنتظر المباراة التالية */
         const val HUSH_MS = 2_500L
+        const val AD_LOST_MS = 4_000L
     }
 
     private val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -140,7 +148,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         addPill()
         vision.post {
             if (!keysLoaded) { keysLoaded = true; keys.load(sp.getString(P + "keys", "") ?: "") }
-            live = c; queue = TableQueue(c); seen = null; eyesAt = 0L; acting = false; shown = ""; hushAt = 0L
+            live = c; queue = TableQueue(c); seen = null; eyesAt = 0L; acting = false; shown = ""; hushAt = 0L; QueueEyes.reset(); oursAt = 0L; left = false; adAt = 0L
             vision.removeCallbacks(tick); vision.postDelayed(tick, 300L)
         }
         host.changed()
@@ -152,16 +160,18 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
         if (!on) return
         on = false; last = why; endLine = line
         endTeach()
-        vision.post { queue?.stop(why); queue = null; seen = null; teachAt = 0L; NumberVision.release(); hush(false) }
+        vision.post { queue?.stop(why); queue = null; seen = null; teachAt = 0L; free(); hush(false) }
         if (why == TableQueue.Why.USER) removePill() else setPill(whyText(why) + line, false)
         host.changed()
     }
 
     fun close() {
         closed = true; on = false
-        vision.post { queue = null; NumberVision.release() }
+        vision.post { queue = null; free() }
         endTeach(); removePill()
     }
+
+    private fun free() { NumberVision.release(); AdEyes.release(); if (away) { away = false; main.post { host.aside(false) } } }
 
     private fun whyText(w: TableQueue.Why): String = when (w) {
         TableQueue.Why.USER -> t("توقف", "stopped")
@@ -176,32 +186,65 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
 
     /**
      * كل صورة جديدة. table: طاولة اللعب مقروءة، وsigns: ما يظهر من شريط المباراة فوقها. الاثنان معاً بلا زر رجوع أحمر = مباراة حقيقية،
-     * فالطاولة وحدها قد تبقى من المباراة السابقة على شاشتي البحث والفائز، وفيهما رصيد قد يشبه عملات الشريط. cues: قائمة العصيان مفتوحة، وهي أثناء المباراة جزء منها
+     * فالطاولة وحدها قد تبقى من المباراة السابقة على شاشتي البحث والفائز، وفيهما رصيد قد يشبه عملات الشريط.
+     * وخارج المباراة لا تُحسب صورة إعلان مباراة. cues: قائمة العصيان مفتوحة، وهي أثناء المباراة جزء منها
      */
     fun onFrame(f: RgbFrame, table: Boolean, cues: Boolean, now: Long, signs: () -> Int) {
         val q = queue ?: return
         width = f.w.toDouble()
-        if ((cues && q.phase == TableQueue.Phase.MATCH) || (table && signs() != 0 && QueueEyes.back(f) == null)) {
+        val playing = table && signs() != 0 && QueueEyes.back(f) == null
+        if ((cues && q.phase == TableQueue.Phase.MATCH) || (playing && (q.phase == TableQueue.Phase.MATCH || !QueueEyes.overlaid(f, ours)))) {
+            // إعلان مفتوح قبل لحظة: لا مباراة تبدأ من إعلان. صورته قد تشبه الطاولة، فننتظر بلا أي لمسة
+            if (q.ads.open && q.phase != TableQueue.Phase.MATCH && now - adAt < AD_LOST_MS) return
             if (seen?.match != true) { seen = TableQueue.Seen(true); eyesAt = 0L }
-            teachAt = 0L
+            teachAt = 0L; left = false
             hush(false)
             if (now - eyesAt < EYES_MS) return
             eyesAt = now
             run(q.step(seen!!, now, width), q)
             return
         }
+        // مباراة ظهر فوقها شريط أزرار الهاتف لحظة: لا لمسة واحدة حتى تتضح
+        if (playing) { seen = null; return }
         if (seen?.match == true) { seen = null; eyesAt = 0L }
         if (teachAt > 0L) { if (now >= teachAt) { teachAt = 0L; learn(f) }; return }
         if (paused || menuOpen || acting) { seen = null; return }
-        // اللعبة أفقية: شاشة رأسية = خرج منها، ننتظر عودته
-        if (f.w < f.h * 1.3) { seen = null; return }
+        // اللعبة أفقية: شاشة رأسية = خرج منها، ننتظر عودته. إلا إعلاناً رأسياً، أو متجراً فتحه الإعلان
+        if (f.w < f.h * 1.3 && !q.tallIsOurs(now)) { seen = null; left = true; return }
         if (!host.handsLive()) { seen = null; say(t("إذن «تسديد تلقائي» متوقف", "the \"Auto shot\" permission is off"), false); eyesAt = now; return }
         if (now - eyesAt < (if (q.phase == TableQueue.Phase.ENTERED) EYES_SEARCH_MS else EYES_MS)) return
-        val s = QueueEyes.see(f, keys, live.nine)
+        var s = QueueEyes.look(f, keys, live.nine, ours, q.ads.open, q.hunting(now), q.ads.due(now))
+        // خرج المستخدم من اللعبة بنفسه: ما يظهر بعدها تطبيق آخر لا إعلان، حتى نرى شاشة من اللعبة
+        if (left) when (s.view) {
+            QueueEyes.View.AD -> s = TableQueue.Seen(false)
+            QueueEyes.View.NONE, QueueEyes.View.DIALOG, QueueEyes.View.KEY -> Unit
+            else -> left = false
+        }
         val t = SystemClock.uptimeMillis()
         eyesAt = t; seen = s
-        if (s.view != QueueEyes.View.NONE) hush(true) else if (hushAt > 0L && t - hushAt > HUSH_MS) hush(false)
+        if (s.view != QueueEyes.View.NONE) hush(true) else if (hushAt > 0L && t - hushAt > HUSH_MS && q.phase != TableQueue.Phase.RESULT && !q.ads.open) hush(false)
         run(q.step(s, t, width), q)
+        if (s.view == QueueEyes.View.AD || s.view == QueueEyes.View.BREAK) adAt = t
+        // الأيقونات تبتعد عن الركنين العلويين أثناء الإعلان، وأثناء البحث عن زر إغلاق في شاشة لا نعرفها
+        val ad = s.view == QueueEyes.View.AD || s.view == QueueEyes.View.BREAK || q.ads.open || q.hunting(t)
+        if (ad != away) { away = ad; main.post { host.aside(ad); where() } } else if (t - oursAt > 1_500L) { oursAt = t; main.post { where() } }
+    }
+
+    /** أماكن نوافذ شيتو على الصورة: لا يقرؤها شيتو ظناً أنها من الإعلان (كلمة «الإغلاق» في شريطه مثلاً) */
+    @Volatile private var ours: List<DoubleArray> = emptyList()
+    private var oursAt = 0L
+    /** خرج المستخدم من اللعبة ولم يعد إليها بعد */
+    private var left = false
+    /** آخر صورة إعلان */
+    private var adAt = 0L
+    /** الأيقونات مبتعدة عن الأركان */
+    private var away = false
+    private fun where() {
+        val w = width; if (w <= 0) return
+        val k = w / host.size().x; val l = ArrayList<DoubleArray>()
+        for (r in host.windows()) l.add(DoubleArray(4) { r[it] * k })
+        pill?.let { v -> if (v.visibility == View.VISIBLE) { val a = IntArray(2); v.getLocationOnScreen(a); l.add(doubleArrayOf(a[0] * k, a[1] * k, (a[0] + v.width) * k, (a[1] + v.height) * k)) } }
+        ours = l
     }
 
     private fun hush(on: Boolean) {
@@ -227,6 +270,7 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
             is TableQueue.Do.Nothing -> Unit
             is TableQueue.Do.Tap -> touch(d.x, d.y)
             is TableQueue.Do.Drag -> drag(d.dx)
+            is TableQueue.Do.Back -> goBack()
             // السؤال يظهر في الشريط من Note
             is TableQueue.Do.Ask -> Unit
             is TableQueue.Do.Stop -> {
@@ -255,6 +299,9 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
             TableQueue.Note.RESULT -> t("انتهت المباراة", "match ended")
             TableQueue.Note.NO_COINS -> t("لا أرى الرصيد", "I can't see the balance")
             TableQueue.Note.TWO_WINS -> t("ماوي مباراتان: أكمل أنت حتى قائمة الطاولات", "Maui is two matches: continue yourself until the tables list")
+            TableQueue.Note.AD -> t("إعلان · ينتظر زر الإغلاق", "ad · waiting for its close button")
+            TableQueue.Note.AD_CLOSE -> t("يغلق الإعلان", "closing the ad")
+            TableQueue.Note.AD_HELP -> t("لا أرى زر إغلاق هذا الإعلان. أغلقه أنت وأكمل أنا", "I can't see this ad's close button. Close it and I'll carry on")
             TableQueue.Note.RETRY -> t("الدخول لم يفتح، أعيد المحاولة بعد قليل", "entry did not open, retrying soon")
             else -> when (seen?.view) {
                 QueueEyes.View.BET -> t("يختار الرهان", "choosing the bet")
@@ -292,6 +339,13 @@ class QueueControl(private val ctx: Context, private val wm: WindowManager, priv
                 if (!ok) after(under)
             }, if (under) 180L else 0L)
         }
+    }
+
+    /** زر الرجوع في الهاتف. على الإعلان نفسه فقط: آخر صورة قُرئت إعلان، لا شاشة من اللعبة */
+    private fun goBack() {
+        if (acting || !allowedNow() || seen?.view != QueueEyes.View.AD) return
+        host.back()
+        seen = null; eyesAt = SystemClock.uptimeMillis()
     }
 
     /** آخر فحص قبل اللمس نفسه: لم تبدأ مباراة ولم يوقفه المستخدم */

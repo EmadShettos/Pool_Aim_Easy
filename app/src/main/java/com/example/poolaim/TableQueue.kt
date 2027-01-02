@@ -13,6 +13,7 @@ import kotlin.math.min
  * - إدارة الرصيد: نسبة الدخول القصوى، الحد الأدنى للرصيد، هدف الربح، أقصى عدد مباريات.
  * - التوقيت: تأخير ثابت أو عشوائي قبل كل دخول، ومهلة قابلة للضبط على شاشة الفائز.
  * - أثناء البحث عن خصم وأثناء المباراة: سكون تام، لا لمسة واحدة.
+ * - إعلان فوق اللعبة: AdPass ينتظر زر إغلاقه ويضغطه، ثم تكمل الدورة من حيث كانت.
  *
  * ملف Kotlin خالص بلا أي استيراد من Android: يرى ما تصفه له القراءة (Seen) ويعيد أمراً واحداً (Do).
  */
@@ -55,17 +56,18 @@ class TableQueue(private val cfg: Config) {
      * ما قُرئ من الشاشة. match: شريط مباراة حقيقية ظاهر. spot: زر الشاشة الذي نعرفه (القسم في الرئيسية، زر علّمنا المستخدم إياه،
      * أو الموافقة المعروفة في نافذة). ok: زر أخضر في وسط النافذة. close: زر ×. locked: لوحة المنتصف مقفلة.
      * left وright وtone: جوار لوحة «9 كرات» ولونها. won: كلمة الفائز على شاشة اللاعبين. slot: ألوان مكان صورة الخصم فيها.
+     * ad: الشاشة إعلان (AD)
      */
     class Seen(
         val match: Boolean, val view: View = View.NONE, val coins: Long? = null, val cards: List<Card> = emptyList(), val bets: List<Bet> = emptyList(),
         val spot: Spot? = null, val ok: Spot? = null, val close: Spot? = null, val back: Spot? = null,
         val locked: Boolean = false, val left: Boolean = false, val right: Boolean = false, val tone: Int = 0,
-        val won: Boolean = false, val slot: IntArray? = null
+        val won: Boolean = false, val slot: IntArray? = null, val ad: AdPass.Look? = null
     )
 
     enum class Why { USER, TARGET, RESERVE, NO_TABLE, LOCKED, MAX_MATCHES }
     /** ماذا يفعل الآن (للعرض فقط) */
-    enum class Note { NONE, LOOKING, WAITING, SEARCH, MATCH, RESULT, NO_COINS, UNKNOWN, APPROVE, RETRY, TWO_WINS }
+    enum class Note { NONE, LOOKING, WAITING, SEARCH, MATCH, RESULT, NO_COINS, UNKNOWN, APPROVE, RETRY, TWO_WINS, AD, AD_CLOSE, AD_HELP }
 
     sealed class Do {
         object Nothing : Do()
@@ -75,6 +77,8 @@ class TableQueue(private val cfg: Config) {
         /** شاشة لا نعرف زرها: يلمسه المستخدم مرة فنتعلمه. approve: نافذة ظهرت بعد ضغط الطاولة */
         class Ask(val approve: Boolean) : Do()
         class Stop(val why: Why) : Do()
+        /** زر الرجوع في الهاتف: لإعلان لا يظهر زر إغلاقه، أو متجر فتحه الإعلان */
+        object Back : Do()
     }
 
     companion object {
@@ -85,6 +89,11 @@ class TableQueue(private val cfg: Config) {
         private const val GONE_MS = 1_500L
         /** غاب ولا شيء معروف مكانه (نافذة التدوير، قائمة العصيان): ننتظر أطول */
         private const val LOST_MS = 25_000L
+        /** غاب وظهر إعلان: المباراة انتهت */
+        private const val AD_AFTER_MATCH_MS = 4_000L
+        /** شاشة مجهولة هذه المدة: قد تكون إعلاناً يخفي شريط أزرار الهاتف */
+        private const val HUNT_MS = 2_500L
+        private const val TALL_MS = 6_000L
         private const val ASK_MS = 6_000L
         private const val SEARCH_MS = 120_000L
         /** شاشة اللاعبين بلا كلمة الفائز: بحث عن خصم. لا نضغط رجوع إلا إن سكنت صورة الخصم هذه المدة كلها، فليس بحثاً */
@@ -157,6 +166,15 @@ class TableQueue(private val cfg: Config) {
         private set
     var stopped: Why? = null
         private set
+
+    /** الإعلانات */
+    val ads = AdPass()
+
+    /** نبحث عن زر إغلاق إعلان في هذه الشاشة المجهولة؟ في القوائم وبعد المباراة فقط */
+    fun hunting(now: Long): Boolean = ads.open || ads.due(now) || ((phase == Phase.LOBBY || phase == Phase.RESULT) && view == View.NONE && viewAt > 0L && now - viewAt >= HUNT_MS)
+
+    /** شاشة رأسية: إعلان أو متجر فتحه، لا تطبيق فتحه المستخدم بنفسه. وإعلان رأسي قد يفتحه زر الرجوع من شاشة الفائز مباشرة */
+    fun tallIsOurs(now: Long): Boolean = ads.tallIsOurs(now) || (phase == Phase.RESULT && tapAt > 0L && now - tapAt < TALL_MS)
 
     private val rnd = java.util.Random()
     private var turn = 0
@@ -243,9 +261,9 @@ class TableQueue(private val cfg: Config) {
 
     private fun near(a: Spot?, b: Spot?) = if (a == null || b == null) a == b else abs(a.x - b.x) <= 6 && abs(a.y - b.y) <= 6
 
-    /** قراءتان متتاليتان تقولان الشيء نفسه، والشاشة ساكنة */
+    /** قراءتان متتاليتان تقولان الشيء نفسه، والشاشة ساكنة. الرصيد يُقارن في قوائم الطاولات فقط، فهو يُعدّ متحركاً على شاشة الفائز */
     private fun agree(a: Seen, b: Seen): Boolean {
-        if (a.match != b.match || a.view != b.view || a.coins != b.coins || a.cards.size != b.cards.size || a.bets.size != b.bets.size) return false
+        if (a.match != b.match || a.view != b.view || (a.coins != b.coins && (b.view == View.TABLES || b.view == View.NINE || b.view == View.LIST)) || a.cards.size != b.cards.size || a.bets.size != b.bets.size) return false
         for (i in a.cards.indices) { val p = a.cards[i]; val q = b.cards[i]; if (p.prize != q.prize || abs(p.x - q.x) > 6 || abs(p.y - q.y) > 6) return false }
         for (i in a.bets.indices) { val p = a.bets[i]; val q = b.bets[i]; if (p.fee != q.fee || p.on != q.on || abs(p.x - q.x) > 6 || abs(p.y - q.y) > 6) return false }
         return a.won == b.won && a.locked == b.locked && a.left == b.left && a.right == b.right && near(a.spot, b.spot) && near(a.close, b.close) && near(a.ok, b.ok)
@@ -263,9 +281,12 @@ class TableQueue(private val cfg: Config) {
                 phase = Phase.MATCH; view = View.NONE; tries = 0
             }
             note = Note.MATCH
+            ads.game()
             return Do.Nothing
         }
         matchRun = 0
+        if (s.view == View.BREAK || s.view == View.AD) return advert(s, now)
+        if (s.view == View.NONE) ads.absent(now) else resumed(now)
         val p = prev
         if (s.view == View.VS && spins(p?.slot, s.slot)) { spinAt = now; if (!s.won) note = Note.SEARCH }
         if (p == null || !agree(p, s)) { prev = s; prevAt = now; return Do.Nothing }
@@ -277,7 +298,7 @@ class TableQueue(private val cfg: Config) {
             if (now - matchAt < (if (known) GONE_MS else LOST_MS)) return Do.Nothing
             phase = Phase.RESULT; view = View.NONE
         }
-        if (s.view != view) { view = s.view; viewAt = now; tries = 0; tapAt = 0L; tapped = null; if (s.view != View.TABLES && s.view != View.NINE && s.view != View.LIST) delayMs = -1L }
+        if (s.view != view || viewAt == 0L) { view = s.view; viewAt = now; tries = 0; tapAt = 0L; tapped = null; if (s.view != View.TABLES && s.view != View.NINE && s.view != View.LIST) delayMs = -1L }
         // شاشة الفائز بعد دخولنا، وشريط المباراة لم يُقرأ فيها كلها
         if (enteredFee != 0L && phase != Phase.RESULT && s.view == View.VS && s.won) { played(true); phase = Phase.RESULT }
         if (phase == Phase.ENTERED) entered(s, now)?.let { return it }
@@ -297,8 +318,28 @@ class TableQueue(private val cfg: Config) {
             View.SHEET -> if (cfg.nine) press(s.spot, now, 600L) else ask(now)
             View.KEY -> press(s.spot, now, 600L)
             View.NONE -> ask(now)
+            // عولجا في advert
+            View.BREAK, View.AD -> Do.Nothing
         }
     }
+
+    /** «فاصل إعلاني» أو إعلان: المراحل والمهل تقف حتى ينتهي */
+    private fun advert(s: Seen, now: Long): Do {
+        prev = null; note = Note.AD
+        if (s.ad == null) ads.onBreak(now)
+        if (phase == Phase.MATCH) {
+            if (now - matchAt < AD_AFTER_MATCH_MS) { note = Note.MATCH; return Do.Nothing }
+            phase = Phase.RESULT
+        }
+        if (view != s.view) { view = s.view; viewAt = now; tries = 0; tapAt = 0L; tapped = null; delayMs = -1L }
+        val l = s.ad ?: return Do.Nothing
+        val d = ads.step(l, now)
+        note = if (ads.help) Note.AD_HELP else if (ads.ready) Note.AD_CLOSE else Note.AD
+        return when (d) { is AdPass.Act.Wait -> Do.Nothing; is AdPass.Act.Back -> Do.Back; is AdPass.Act.Tap -> Do.Tap(d.x, d.y) }
+    }
+
+    /** انتهى الإعلان وظهرت شاشة من اللعبة: وقته لا يُحسب من مهلة الدخول */
+    private fun resumed(now: Long) { if (ads.open && phase == Phase.ENTERED) enteredAt += (now - ads.startAt).coerceAtLeast(0L); ads.game() }
 
     private fun spins(a: IntArray?, b: IntArray?) = a != null && b != null && a.size == b.size && a.indices.count { abs(a[it] - b[it]) > 12 } >= 2
 
@@ -336,6 +377,7 @@ class TableQueue(private val cfg: Config) {
     /** شاشة لا نعرف زرها. اكتمل العدد = لا حاجة للمتابعة، نتوقف هنا */
     private fun ask(now: Long): Do {
         note = if (phase == Phase.RESULT) Note.RESULT else Note.LOOKING
+        if (ads.open) { note = Note.AD; viewAt = now; return Do.Nothing }
         if (now - viewAt < ASK_MS) return Do.Nothing
         if (full()) return stop(Why.MAX_MATCHES)
         note = Note.UNKNOWN
